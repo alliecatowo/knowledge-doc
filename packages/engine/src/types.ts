@@ -119,6 +119,7 @@ export interface Policy {
   quality_gates?: {
     mode: string;
     on_incomplete?: "fail" | "warn";
+    minimum_coverage?: number;
     scope: string;
     baseline: { strategy: string };
     fail_on_severity: string[];

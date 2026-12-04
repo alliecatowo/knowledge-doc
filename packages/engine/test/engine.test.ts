@@ -349,7 +349,7 @@ test("a template literal type that would break inline Markdown cannot produce a 
   assert.equal(a.findings.length,1);assert.deepEqual(a.proposals,[]);
 });
 test("required changed public contract is incomplete when the prose cannot establish the configured rule",async()=>{
-  const policy={...defaultPolicy,quality_gates:{mode:"required",scope:"new_drift",baseline:{strategy:"merge_base"},fail_on_severity:["high"],on_incomplete:"fail",minimum_coverage:1,checks:{public_api_docs:true}}};
+  const policy: Policy={...defaultPolicy,quality_gates:{mode:"required",scope:"new_drift",baseline:{strategy:"merge_base"},fail_on_severity:["high"],on_incomplete:"fail",minimum_coverage:1,checks:{public_api_docs:true}}};
   const a=await run({"README.md":"See the documentation."},{"README.md":"See the documentation.","src/public.js":"export function ping(host){return host}"},policy);
   assert.equal(a.report.status,"incomplete");assert.match(a.report.coverage!.limitations[0]!.reason,/no_supported_documentation_claim/);
 });
