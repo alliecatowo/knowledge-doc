@@ -5,10 +5,13 @@ import {readFileSync} from 'node:fs'
 import {resolve} from 'node:path'
 import {bindSecrets,deployment,localState,cf} from './lib/deploy.mjs'
 
-const {values}=parseArgs({options:{env:{type:'string',default:'stage'},restore:{type:'boolean'},config:{type:'string'},org:{type:'string'}}})
+const {values}=parseArgs({options:{env:{type:'string',default:'stage'},restore:{type:'boolean'},config:{type:'string'},org:{type:'string'},name:{type:'string'},checks:{type:'boolean'},'issue-dashboard':{type:'boolean'}}})
 const target=deployment(values.env)
 const file=values.config?resolve(values.config):target.file,config=values.config?JSON.parse(readFileSync(file,'utf8')):target.config,env=target.env
 const origin=config.vars.APP_ORIGIN
+const selfhost=config.vars.DEPLOYMENT_MODE==='selfhost'
+const name=values.name ?? (selfhost?config.name:env==='prod'?'Knowledge Doc':'Knowledge Doc Staging')
+if(!name?.trim() || name.length>34) throw new Error('Use --name with a unique GitHub App name of 1–34 characters.')
 const receipt='github-'+(values.config?encodeURIComponent(config.name):env)+'-registration.json'
 const keys=['GITHUB_APP_ID','GITHUB_APP_SLUG','GITHUB_CLIENT_ID','GITHUB_CLIENT_SECRET','GITHUB_APP_PRIVATE_KEY','GITHUB_WEBHOOK_SECRET']
 if(values.restore) {
@@ -37,12 +40,13 @@ const server=createServer(async(req,res)=>{
   if(req.headers.host!==new URL(here).host || req.method!=='GET') {res.writeHead(403).end();return}
   if(url.pathname==='/start/'+ticket) {
     const manifest={
-      name:env==='prod'?'Knowledge Doc':'Knowledge Doc Staging',url:origin,public:env==='prod',
+      name,url:origin,public:!selfhost && env==='prod',
       description:'Review evidence-backed documentation changes in selected repositories.',
       redirect_url:here+'/registered',callback_urls:[origin+'/api/auth/callback/github'],
       setup_url:origin+'/connect',setup_on_update:true,
       hook_attributes:{url:origin+'/webhooks/github',active:true},
-      default_permissions:{contents:'write',pull_requests:'write',metadata:'read',emails:'read',members:'read'},
+      default_permissions:{contents:'write',pull_requests:'write',metadata:'read',emails:'read',members:'read',
+        ...(values.checks?{checks:'write'}:{}),...(values['issue-dashboard']?{issues:'write'}:{})},
       // GitHub sends installation and installation_repositories automatically.
       default_events:['push','pull_request']
     }

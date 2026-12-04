@@ -64,14 +64,14 @@ export function Billing({
           Your subscription updates here after Stripe confirms any changes.
         </p>
       )}
-      <section className="panel section-body" aria-labelledby="current-plan">
+      <section className="max-w-3xl border-b border-[var(--line)] pb-5" aria-labelledby="current-plan">
         <div className="title-line">
-          <h2 id="current-plan">{planTitle(account.plan_id)} plan</h2>
+          <h2 id="current-plan" className="text-2xl font-semibold tracking-tight">{planTitle(account.plan_id)} plan</h2>
           {account.status !== 'free' && <Badge value={account.status} />}
         </div>
         {currentPlan && (
-          <p>
-            This workspace can maintain up to {currentPlan.active_repositories} active{' '}
+          <p className="mt-2 text-[var(--muted)]">
+            This plan covers {currentPlan.active_repositories} active{' '}
             {currentPlan.active_repositories === 1 ? 'repository' : 'repositories'}.
           </p>
         )}
@@ -101,7 +101,7 @@ export function Billing({
                 : 'Plans renew monthly. You can change or cancel your subscription in the Stripe customer portal.'
               : 'Paid plans are unavailable. Prices below show the planned monthly rates.'}
           </p>
-          <table className="my-4 w-full border-collapse text-left text-sm" aria-labelledby="plan-comparison">
+          <table className="my-4 w-full max-w-3xl border-collapse text-left text-sm" aria-labelledby="plan-comparison">
             <thead>
               <tr className="border-y border-[var(--line)] text-[var(--muted)]">
                 <th scope="col" className="py-3 pr-2 font-medium">Plan</th>

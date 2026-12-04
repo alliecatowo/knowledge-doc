@@ -1,14 +1,5 @@
 import { useEffect, useState } from 'react'
-import {
-  ArrowLeft,
-  ArrowRight,
-
-  Check,
-  Copy,
-
-
-
-} from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, Copy } from 'lucide-react'
 import { Button } from '../components/ui/button'
 import { Empty, Fault, GitHub, Loading, Logo, useAction } from '../components/common'
 import { api, safeExternal, useResource, wsPath, type AvailableRepo, type List, type Model } from '../lib/api'
@@ -22,8 +13,11 @@ export function SignIn({ error, retry }: { error?: Error; retry?: () => void }) 
         <Logo />
       </div>
       <div className="auth-card">
-        <div className="signin-context"><GitHub size={26}/><h1>Sign in with GitHub</h1>
-        <p>Open your workspace to review documentation changes across the repositories you maintain.</p></div>
+        <div className="signin-context">
+          <GitHub size={26} />
+          <h1>Sign in with GitHub</h1>
+          <p>Open your workspace to review documentation changes across the repositories you maintain.</p>
+        </div>
         {error && <Fault error={error} retry={retry} />}
         <Button
           disabled={action.pending}
@@ -44,8 +38,14 @@ export function SignIn({ error, retry }: { error?: Error; retry?: () => void }) 
         {action.feedback}
         <section className="signin-permissions">
           <h2>When you connect a repository</h2>
-          <p>You select repositories on GitHub. The app receives content access across each one. Your first assessment only reads files.</p>
-          <p>You can authorize a proposal after reviewing the evidence. Recurring maintenance needs its own approval.</p>
+          <p>
+            You select repositories on GitHub. The app receives content access across each one. Your first
+            assessment only reads files.
+          </p>
+          <p>
+            You can authorize a proposal after reviewing the evidence. Recurring maintenance needs its own
+            approval.
+          </p>
         </section>
         <Link className="back" href="/sample">
           <ArrowLeft size={14} />

@@ -1,7 +1,6 @@
 import {
   ArrowLeft,
   ArrowRight,
-
   Braces,
   Check,
   ChevronRight,
@@ -12,7 +11,6 @@ import {
   GitCommitHorizontal,
   GitPullRequest,
   Layers,
-
 } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '../components/ui/button'
@@ -75,9 +73,7 @@ export function Sample() {
           </Link>
           <div className="sample-heading">
             <div>
-              <span className="eyebrow">
-                Sample repository
-              </span>
+              <span className="eyebrow">Sample repository</span>
               <h1>Client SDK</h1>
               <div className="meta">
                 <span>
@@ -108,11 +104,27 @@ export function Sample() {
             <div className="review-grid">
               <div className="panel main-panel">
                 <div className="section-body sample-finding">
-                  <div className="meta"><span><FileText size={15}/>docs/api-reference.md · Line 7</span></div>
-                  <h2>The reference for <code>createClient</code> leaves out a required token.</h2>
-                  <p>The guide still describes the previous signature. A caller following it would pass only an endpoint.</p>
-                  <div className="finding-line"><span>Guide</span><code>{oldLine.split('`')[1]}</code></div>
-                  <div className="finding-line"><span>Source</span><code>{newLine.split('`')[1]}</code></div>
+                  <div className="meta">
+                    <span>
+                      <FileText size={15} />
+                      docs/api-reference.md · Line 7
+                    </span>
+                  </div>
+                  <h2>
+                    The reference for <code>createClient</code> leaves out a required token.
+                  </h2>
+                  <p>
+                    The guide still describes the previous signature. A caller following it would pass only an
+                    endpoint.
+                  </p>
+                  <div className="finding-line">
+                    <span>Guide</span>
+                    <code>{oldLine.split('`')[1]}</code>
+                  </div>
+                  <div className="finding-line">
+                    <span>Source</span>
+                    <code>{newLine.split('`')[1]}</code>
+                  </div>
                 </div>
                 <div className="panel-caption">
                   <GitPullRequest size={17} />
@@ -163,8 +175,16 @@ export function Sample() {
                     </pre>
                   </div>
                 </div>
-                <div className="source-caption"><GitCommitHorizontal size={16}/><code>{(evidence === 'Previous contract' ? sample.report.base_sha : sample.report.head_sha).slice(0,7)}</code>
-                <span>{evidence === 'Previous contract' ? 'Previous revision' : 'Current revision'}</span></div>
+                <div className="source-caption">
+                  <GitCommitHorizontal size={16} />
+                  <code>
+                    {(evidence === 'Previous contract'
+                      ? sample.report.base_sha
+                      : sample.report.head_sha
+                    ).slice(0, 7)}
+                  </code>
+                  <span>{evidence === 'Previous contract' ? 'Previous revision' : 'Current revision'}</span>
+                </div>
               </aside>
             </div>
           ) : tab === 'Documentation map' ? (

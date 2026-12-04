@@ -9,10 +9,16 @@ import { Button } from './ui/button'
 export function Logo() {
   return (
     <Link href="/" aria-label={brand.name + ' home'} className="logo">
-      <picture>
-        <source media="(prefers-color-scheme: dark)" srcSet={brand.logoDark} />
-        <img src={brand.logoLight} width="34" height="34" alt="" />
-      </picture>
+      <img
+        className={brand.logoLight === brand.logoDark ? undefined : 'brand-light'}
+        src={brand.logoLight}
+        width="34"
+        height="34"
+        alt=""
+      />
+      {brand.logoLight !== brand.logoDark && (
+        <img className="brand-dark" src={brand.logoDark} width="34" height="34" alt="" />
+      )}
       <span>{brand.name}</span>
     </Link>
   )
@@ -25,25 +31,35 @@ export function GitHub({ size = 18 }: { size?: number }) {
   )
 }
 export function Badge({ value }: { value: string }) {
-  const tone = [
-    'succeeded',
-    'active',
-    'pass',
-    'validated',
-    'approved',
-    'open',
-    'complete',
-  ].includes(value)
+  const tone = ['succeeded', 'active', 'pass', 'validated', 'approved', 'open', 'complete'].includes(value)
     ? 'positive'
-    : ['verified_drift', 'incomplete', 'warn', 'possible_drift', 'needs_owner', 'past_due', 'paused', 'grace'].includes(value)
+    : [
+          'verified_drift',
+          'incomplete',
+          'warn',
+          'possible_drift',
+          'needs_owner',
+          'past_due',
+          'paused',
+          'grace',
+        ].includes(value)
       ? 'amber'
       : ['error', 'failed', 'revoked', 'fail'].includes(value)
         ? 'red'
         : ''
-  const label = value === 'verified_drift' ? 'Verified mismatch' : value === 'possible_drift' ? 'Possible mismatch' : human(value)
+  const label =
+    value === 'verified_drift'
+      ? 'Verified mismatch'
+      : value === 'possible_drift'
+        ? 'Possible mismatch'
+        : human(value)
   return (
     <span className={'badge ' + tone}>
-      {tone === 'positive' ? <Check size={11} aria-hidden/> : <Circle size={7} fill="currentColor" aria-hidden />}
+      {tone === 'positive' ? (
+        <Check size={11} aria-hidden />
+      ) : (
+        <Circle size={7} fill="currentColor" aria-hidden />
+      )}
       {label.charAt(0).toUpperCase() + label.slice(1)}
     </span>
   )

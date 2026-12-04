@@ -152,11 +152,11 @@ export default {
     ctx: ExecutionContext,
   ) {
     // Independent tasks keep payment reconciliation available during an upstream GitHub outage.
+    // Dispatch after newly due work is durable. Even a scheduler failure must allow earlier outbox rows to drain.
+    ctx.waitUntil(schedules(env).finally(() => dispatch(env)));
     for (const task of [
       billingTick,
-      dispatch,
       retention,
-      schedules,
       feedbackTick,
       reconcilePullRequests,
     ])

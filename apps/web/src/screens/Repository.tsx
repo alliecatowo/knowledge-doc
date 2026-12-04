@@ -461,7 +461,13 @@ export function Repository({
           </Button>
         )}
       </div>
-      <nav className="tabs" aria-label="Repository sections">
+      <label className="repo-tab-select">
+        <span>Repository section</span>
+        <select aria-label="Repository section" value={tab} onChange={event => navigate(href(event.target.value))}>
+          {Object.entries(allTabs).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+        </select>
+      </label>
+      <nav className="tabs repository-tabs" aria-label="Repository sections">
         {Object.entries(allTabs).map(([key, label]) => (
           <Link key={key} href={href(key)} aria-current={tab === key ? 'page' : undefined}>
             {label}

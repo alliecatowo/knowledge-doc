@@ -1,3 +1,4 @@
+import * as Drawer from '@radix-ui/react-dialog'
 import { useEffect, useState } from 'react'
 import {
   Activity as ActivityIcon,
@@ -194,7 +195,11 @@ function WorkspaceShell({
           GitHub.
         </Empty>
       )
-    const rows = list.data.data.filter((r) => (repoStatus === 'all' || r.status === repoStatus) && r.full_name.toLowerCase().includes(filter.toLowerCase()))
+    const rows = list.data.data.filter(
+      (r) =>
+        (repoStatus === 'all' || r.status === repoStatus) &&
+        r.full_name.toLowerCase().includes(filter.toLowerCase()),
+    )
     return (
       <>
         {rows.length ? (
@@ -209,236 +214,292 @@ function WorkspaceShell({
               </span>
               <span className="grow">
                 <strong>{r.full_name}</strong>
-                <small>
-                  {r.visibility}
-                </small>
+                <small>{r.visibility}</small>
               </span>
-              <span className="repo-branch"><GitBranch size={14}/>{r.default_branch}</span>
+              <span className="repo-branch">
+                <GitBranch size={14} />
+                {r.default_branch}
+              </span>
               <Badge value={r.status} />
               <ChevronRight size={15} />
             </Link>
           ))
         ) : (
-          <Empty title="No matching repositories" action={<Button size="small" variant="outline" onClick={() => { setRepoStatus('all'); setFilter('') }}>Clear filters</Button>}>Try another name or maintenance state.</Empty>
+          <Empty
+            title="No matching repositories"
+            action={
+              <Button
+                size="small"
+                variant="outline"
+                onClick={() => {
+                  setRepoStatus('all')
+                  setFilter('')
+                }}
+              >
+                Clear filters
+              </Button>
+            }
+          >
+            Try another name or maintenance state.
+          </Empty>
         )}
       </>
     )
   }
   const canView = allowed.some((s) => s.id === view) || (view === 'connect' && canInstall)
-  return (
-    <div className="workspace-shell">
-      <aside className={'sidebar ' + (menu ? 'visible' : '')}>
-        <div className="sidebar-brand">
-          <Logo />
-          <button className="mobile-menu icon" aria-label="Close navigation" onClick={() => setMenu(false)}>
-            <X size={18} />
-          </button>
-        </div>
-        <label className="workspace-switch">
-          <span>Workspace</span>
-          <select
-            aria-label="Current workspace"
-            value={w.id}
-            onChange={(e) =>
-              navigate(
-                e.target.value === 'new'
-                  ? '/workspace?view=new'
-                  : links(
-                      e.target.value,
-                      workspaces.find((x) => x.id === e.target.value)?.role === 'billing'
-                        ? 'billing'
-                        : 'overview',
-                    ),
-              )
-            }
-          >
-            {workspaces.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.display_name}
-              </option>
-            ))}
-            <option value="new">Create workspace…</option>
-          </select>
-        </label>
-        <nav aria-label="Workspace navigation">
-          {allowed.map(({ id, label, Icon }) => (
-            <Link key={id} aria-current={id === view ? 'page' : undefined} href={go(id)}>
-              <Icon size={17} />
-              {label}
-            </Link>
-          ))}
-        </nav>
-        <div className="sidebar-foot">
-          <Link href="/check">
-            <BookOpen size={16} />
-            Local checker
-          </Link>
-          <button
-            disabled={action.pending}
-            onClick={() =>
-              void action.execute(async () => {
-                await api('/api/auth/sign-out', { method: 'POST', body: {} })
-                location.replace('/')
-              })
-            }
-          >
-            <LogOut size={16} />
-            Sign out
-          </button>
-          <small>
-            {user.display_name} · {w.role}
-          </small>
-          {action.feedback}
-        </div>
-      </aside>
-      <div className="workspace-body">
-        <header className="workspace-top">
-          <button className="mobile-menu icon" aria-label="Open navigation" onClick={() => setMenu(true)}>
-            <Menu size={19} />
-          </button>
-          <span>
-            <GitBranch size={15} />
-            {w.display_name}
-          </span>
-          <ChevronRight size={13} />
-          <span>{title}</span>
-          <button className="palette-button" onClick={() => setOpen(true)} aria-label="Search workspace">
-            <Search size={15} />
-            <span>Search</span><kbd aria-hidden="true">⌘ K</kbd>
-          </button>
-          <ThemeSelect/>
-        </header>
-        <main id="main" className="workspace-main">
-          {!canView ? (
-            <Empty title="Access restricted">Choose a section available for your workspace role.</Empty>
-          ) : repoId && view === 'repos' ? (
-            list.error ? (
-              <Fault error={list.error} retry={list.refresh} />
-            ) : !list.data ? (
-              <Loading />
-            ) : repo ? (
-              <Repository
-                key={repo.id}
-                workspace={w}
-                repo={repo}
-                tab={tab}
-                href={(t) => go('repos', repo.id, t)}
-                back={go('repos')}
-              />
-            ) : (
-              <Empty title="Repository unavailable">
-                Check your repository grants and GitHub installation access.
-              </Empty>
-            )
-          ) : (
-            <>
-              <div className="page-heading">
-                <div>
-
-                  <h1>{view === 'overview' ? 'Workspace overview' : title}</h1>
-                </div>
-                {canInstall && ['overview', 'repos'].includes(view) && (
-                  <Button asChild>
-                    <Link href={go('connect')}>
-                      <Plus size={16} />
-                      Connect repository
-                    </Link>
-                  </Button>
-                )}
-              </div>
-              {view === 'connect' ? (
-                <Connection
-                  workspace={w}
-                  selected={(id) => {
-                    list.refresh()
-                    navigate(go('repos', id))
-                  }}
-                />
-              ) : view === 'billing' ? (
-                <Billing workspace={w} returnState={q.get('billing')} />
-              ) : view === 'activity' ? (
-                <Activity workspace={w} />
-              ) : view === 'usage' ? (
-                <Usage workspace={w} />
-              ) : view === 'settings' ? (
-                <Settings workspace={w} />
-              ) : (
-                <>
-                  {view === 'overview' && (
-                    <Invitations
-                      accepted={(id) => {
-                        reload()
-                        navigate(links(id, 'overview'))
-                      }}
-                    />
-                  )}
-                  <section className="panel">
-                    <div className="panel-caption">
-                      <FolderGit2 size={17} />
-                      {view === 'findings' ? 'Choose a repository to review' : 'Your repositories'}
-                      <label className="repo-search">
-                        <Search size={14} />
-                        <input
-                          aria-label="Filter repositories"
-                          placeholder="Filter repositories"
-                          value={filter}
-                          onChange={(e) => setFilter(e.target.value)}
-                        />
-                      </label>
-                    </div>
-                    {list.data && list.data.data.length > 0 && <div className="repo-tools">
-                      <label>Maintenance state <select aria-label="Filter by maintenance state" value={repoStatus} onChange={e => setRepoStatus(e.target.value)}>
-                        <option value="all">All states</option>
-                        {Array.from(new Set(list.data.data.map(r => r.status))).sort().map(state => <option key={state} value={state}>{state}</option>)}
-                      </select></label>
-                    </div>}
-                    {repositoryRows(view === 'findings')}
-                  </section>
-                  {view === 'overview' && canInstall && <section className="overview-activity"><h2>Recent activity</h2><Activity workspace={w}/></section>}
-                </>
-              )}
-            </>
-          )}
-        </main>
+  const sidebarContent = (
+    <>
+      <div className="sidebar-brand">
+        <Logo />
+        <button className="mobile-menu icon" aria-label="Close navigation" onClick={() => setMenu(false)}>
+          <X size={18} />
+        </button>
       </div>
-      {open && (
-        <Dialog
-          open
-          onOpenChange={setOpen}
-          title="Search workspace"
-          description="Find a repository or jump to a workspace section."
+      <label className="workspace-switch">
+        <span>Workspace</span>
+        <select
+          aria-label="Current workspace"
+          value={w.id}
+          onChange={(e) =>
+            navigate(
+              e.target.value === 'new'
+                ? '/workspace?view=new'
+                : links(
+                    e.target.value,
+                    workspaces.find((x) => x.id === e.target.value)?.role === 'billing'
+                      ? 'billing'
+                      : 'overview',
+                  ),
+            )
+          }
         >
-          <label className="field">
-            <span className="sr-only">Search commands</span>
-            <input
-              autoFocus
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search commands or repositories…"
-            />
-          </label>
-          <div className="commands">
-            {allowed
-              .filter((s) => s.label.toLowerCase().includes(query.toLowerCase()))
-              .map((s) => (
-                <Link key={s.id} href={go(s.id)} onClick={() => setOpen(false)}>
-                  <s.Icon size={16} />
-                  {s.label}
-                  <ArrowRight size={14} />
-                </Link>
-              ))}
-            {list.data?.data
-              .filter((r) => r.full_name.toLowerCase().includes(query.toLowerCase()))
-              .map((r) => (
-                <Link key={r.id} href={go('repos', r.id)} onClick={() => setOpen(false)}>
-                  <BookMarked size={16} />
-                  {r.full_name}
-                  <ArrowRight size={14} />
-                </Link>
-              ))}
-          </div>
-        </Dialog>
-      )}
-    </div>
+          {workspaces.map((item) => (
+            <option key={item.id} value={item.id}>
+              {item.display_name}
+            </option>
+          ))}
+          <option value="new">Create workspace…</option>
+        </select>
+      </label>
+      <nav aria-label="Workspace navigation">
+        {allowed.map(({ id, label, Icon }) => (
+          <Link key={id} aria-current={id === view ? 'page' : undefined} href={go(id)}>
+            <Icon size={17} />
+            {label}
+          </Link>
+        ))}
+      </nav>
+      <div className="sidebar-foot">
+        <Link href="/check">
+          <BookOpen size={16} />
+          Local checker
+        </Link>
+        <button
+          disabled={action.pending}
+          onClick={() =>
+            void action.execute(async () => {
+              await api('/api/auth/sign-out', { method: 'POST', body: {} })
+              location.replace('/')
+            })
+          }
+        >
+          <LogOut size={16} />
+          Sign out
+        </button>
+        <small>
+          {user.display_name} · {w.role}
+        </small>
+        {action.feedback}
+      </div>
+    </>
+  )
+  return (
+    <Drawer.Root open={menu} onOpenChange={setMenu}>
+      <div className="workspace-shell">
+        <aside className="sidebar">{sidebarContent}</aside>
+        <Drawer.Portal>
+          <Drawer.Overlay className="scrim" />
+          <Drawer.Content className="sidebar visible mobile-drawer" aria-describedby={undefined}>
+            <Drawer.Title className="sr-only">Workspace navigation</Drawer.Title>
+            {sidebarContent}
+          </Drawer.Content>
+        </Drawer.Portal>
+        <div className="workspace-body">
+          <header className="workspace-top">
+            <Drawer.Trigger asChild>
+              <button className="mobile-menu icon" aria-label="Open navigation">
+                <Menu size={19} />
+              </button>
+            </Drawer.Trigger>
+            <span>
+              <GitBranch size={15} />
+              {w.display_name}
+            </span>
+            <ChevronRight size={13} />
+            <span>{title}</span>
+            <button
+              className="palette-button"
+              onClick={() => setOpen(true)}
+              aria-label="Search workspace"
+              aria-keyshortcuts="Control+K Meta+K"
+              title="Search workspace (⌘K or Ctrl+K)"
+            >
+              <Search size={15} />
+              <span>Search</span>
+            </button>
+            <ThemeSelect />
+          </header>
+          <main id="main" className="workspace-main">
+            {!canView ? (
+              <Empty title="Access restricted">Choose a section available for your workspace role.</Empty>
+            ) : repoId && view === 'repos' ? (
+              list.error ? (
+                <Fault error={list.error} retry={list.refresh} />
+              ) : !list.data ? (
+                <Loading />
+              ) : repo ? (
+                <Repository
+                  key={repo.id}
+                  workspace={w}
+                  repo={repo}
+                  tab={tab}
+                  href={(t) => go('repos', repo.id, t)}
+                  back={go('repos')}
+                />
+              ) : (
+                <Empty title="Repository unavailable">
+                  Check your repository grants and GitHub installation access.
+                </Empty>
+              )
+            ) : (
+              <>
+                <div className="page-heading">
+                  <div>
+                    <h1>{view === 'overview' ? 'Workspace overview' : title}</h1>
+                  </div>
+                  {canInstall && ['overview', 'repos'].includes(view) && (
+                    <Button asChild>
+                      <Link href={go('connect')}>
+                        <Plus size={16} />
+                        Connect repository
+                      </Link>
+                    </Button>
+                  )}
+                </div>
+                {view === 'connect' ? (
+                  <Connection
+                    workspace={w}
+                    selected={(id) => {
+                      list.refresh()
+                      navigate(go('repos', id))
+                    }}
+                  />
+                ) : view === 'billing' ? (
+                  <Billing workspace={w} returnState={q.get('billing')} />
+                ) : view === 'activity' ? (
+                  <Activity workspace={w} />
+                ) : view === 'usage' ? (
+                  <Usage workspace={w} />
+                ) : view === 'settings' ? (
+                  <Settings workspace={w} />
+                ) : (
+                  <>
+                    {view === 'overview' && (
+                      <Invitations
+                        accepted={(id) => {
+                          reload()
+                          navigate(links(id, 'overview'))
+                        }}
+                      />
+                    )}
+                    <section className="panel">
+                      <div className="panel-caption">
+                        <FolderGit2 size={17} />
+                        {view === 'findings' ? 'Choose a repository to review' : 'Your repositories'}
+                        <label className="repo-search">
+                          <Search size={14} />
+                          <input
+                            aria-label="Filter repositories"
+                            placeholder="Filter repositories"
+                            value={filter}
+                            onChange={(e) => setFilter(e.target.value)}
+                          />
+                        </label>
+                      </div>
+                      {list.data && list.data.data.length > 0 && (
+                        <div className="repo-tools">
+                          <label>
+                            Maintenance state{' '}
+                            <select
+                              aria-label="Filter by maintenance state"
+                              value={repoStatus}
+                              onChange={(e) => setRepoStatus(e.target.value)}
+                            >
+                              <option value="all">All states</option>
+                              {Array.from(new Set(list.data.data.map((r) => r.status)))
+                                .sort()
+                                .map((state) => (
+                                  <option key={state} value={state}>
+                                    {state}
+                                  </option>
+                                ))}
+                            </select>
+                          </label>
+                        </div>
+                      )}
+                      {repositoryRows(view === 'findings')}
+                    </section>
+                    {view === 'overview' && canInstall && (
+                      <section className="overview-activity">
+                        <h2>Recent activity</h2>
+                        <Activity workspace={w} />
+                      </section>
+                    )}
+                  </>
+                )}
+              </>
+            )}
+          </main>
+        </div>
+        {open && (
+          <Dialog
+            open
+            onOpenChange={setOpen}
+            title="Search workspace"
+            description="Find a repository or jump to a workspace section."
+          >
+            <label className="field">
+              <span className="sr-only">Search commands</span>
+              <input
+                autoFocus
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search commands or repositories…"
+              />
+            </label>
+            <div className="commands">
+              {allowed
+                .filter((s) => s.label.toLowerCase().includes(query.toLowerCase()))
+                .map((s) => (
+                  <Link key={s.id} href={go(s.id)} onClick={() => setOpen(false)}>
+                    <s.Icon size={16} />
+                    {s.label}
+                    <ArrowRight size={14} />
+                  </Link>
+                ))}
+              {list.data?.data
+                .filter((r) => r.full_name.toLowerCase().includes(query.toLowerCase()))
+                .map((r) => (
+                  <Link key={r.id} href={go('repos', r.id)} onClick={() => setOpen(false)}>
+                    <BookMarked size={16} />
+                    {r.full_name}
+                    <ArrowRight size={14} />
+                  </Link>
+                ))}
+            </div>
+          </Dialog>
+        )}
+      </div>
+    </Drawer.Root>
   )
 }

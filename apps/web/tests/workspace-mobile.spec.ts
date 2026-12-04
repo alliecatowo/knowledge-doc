@@ -12,19 +12,36 @@ async function signInOwner(page: Page) {
       data: [{ id: workspaceId, display_name: 'Platform', role: 'owner', status: 'active', revision: 1 }],
     },
     [base + '/repos']: {
-      data: [{
-        id: 'bdf41839-b289-48a3-a5a0-fb4d352837ae', full_name: repositoryName,
-        github_repo_id: '1054', visibility: 'private', default_branch: 'main', active: false,
-        status: 'preview', revision: 0,
-      }],
+      data: [
+        {
+          id: 'bdf41839-b289-48a3-a5a0-fb4d352837ae',
+          full_name: repositoryName,
+          github_repo_id: '1054',
+          visibility: 'private',
+          default_branch: 'main',
+          active: false,
+          status: 'preview',
+          revision: 0,
+        },
+      ],
     },
     [base + '/billing']: { plan_id: 'free', status: 'free', source: 'none', revision: 0, renews_at: null },
     [base + '/audit']: {
-      data: [{ id: 'cap-change', at: '2026-12-01T12:00:00Z', actor_id: null, resource_id: workspaceId,
-        action: 'budget.updated', summary: 'budget.updated' }],
+      data: [
+        {
+          id: 'cap-change',
+          at: '2026-12-01T12:00:00Z',
+          actor_id: null,
+          resource_id: workspaceId,
+          action: 'budget.updated',
+          summary: 'budget.updated',
+        },
+      ],
     },
     '/api/v1/catalog': {
-      mode: 'test', currency: 'usd', checkout_enabled: true,
+      mode: 'test',
+      currency: 'usd',
+      checkout_enabled: true,
       plans: [
         { plan_id: 'free', monthly_cents: 0, active_repositories: 1 },
         { plan_id: 'plus', monthly_cents: 500, active_repositories: 3 },
@@ -65,7 +82,8 @@ async function openSection(page: Page, label: string, width: number) {
     await page.getByRole('button', { name: 'Open navigation' }).focus()
     await page.keyboard.press('Enter')
   }
-  const link = page.getByRole('navigation', { name: 'Workspace navigation' }).getByRole('link', { name: label, exact: true })
+  const link = page.getByRole('navigation', { name: 'Workspace navigation' })
+    .getByRole('link', { name: label, exact: true })
   await link.focus()
   await page.keyboard.press('Enter')
 }

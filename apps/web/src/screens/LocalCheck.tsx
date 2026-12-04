@@ -1,14 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import {
-  ArrowRight,
-  Check,
-  Download,
-  FileCode2,
-
-  ShieldCheck,
-  Play,
-  RotateCw,
-} from 'lucide-react'
+import { ArrowRight, Check, Download, FileCode2, ShieldCheck, Play, RotateCw } from 'lucide-react'
 import { useLocalAssessment } from '../lib/use-local-assessment'
 import type { Inputs } from '../lib/check-worker'
 import { Badge, Empty, Fault, Loading } from '../components/common'
@@ -44,8 +35,13 @@ export function LocalCheck() {
       <PublicHeader />
       <main id="main" className="shell local-page">
         <div className="page-heading checker-heading">
-          <div><h1>Local checker</h1>
-          <p>Compare two versions of a function with the Markdown that describes it. Edit the example or paste your own.</p></div>
+          <div>
+            <h1>Local checker</h1>
+            <p>
+              Compare two versions of a function with the Markdown that describes it. Edit the example or
+              paste your own.
+            </p>
+          </div>
         </div>
         <form
           onSubmit={(e) => {
@@ -54,42 +50,43 @@ export function LocalCheck() {
           }}
         >
           <div className="checker-toolbar">
-          <div className="local-selects">
-            <label className="field">
-              Source language
-              <select
-                value={input.language}
-                onChange={(e) => change({ ...input, language: e.target.value as Inputs['language'] })}
-              >
-                <option value="ts">TypeScript</option>
-                <option value="js">JavaScript</option>
-                <option value="py">Python</option>
-              </select>
-            </label>
-            <label className="field">
-              Document kind
-              <select
-                value={input.kind}
-                onChange={(e) => change({ ...input, kind: e.target.value as Inputs['kind'] })}
-              >
-                <option value="reference">Handwritten API reference</option>
-                <option value="decision">Protected decision record</option>
-              </select>
-            </label>
+            <div className="local-selects">
+              <label className="field">
+                Source language
+                <select
+                  value={input.language}
+                  onChange={(e) => change({ ...input, language: e.target.value as Inputs['language'] })}
+                >
+                  <option value="ts">TypeScript</option>
+                  <option value="js">JavaScript</option>
+                  <option value="py">Python</option>
+                </select>
+              </label>
+              <label className="field">
+                Document kind
+                <select
+                  value={input.kind}
+                  onChange={(e) => change({ ...input, kind: e.target.value as Inputs['kind'] })}
+                >
+                  <option value="reference">Handwritten API reference</option>
+                  <option value="decision">Protected decision record</option>
+                </select>
+              </label>
+            </div>
+            <div className="button-row">
+              <Button disabled={busy}>
+                <Play size={15} />
+                Run local check
+              </Button>
+              <Button type="button" variant="outline" onClick={() => change(initial)}>
+                <RotateCw size={15} />
+                Restore example
+              </Button>
+            </div>
           </div>
-          <div className="button-row">
-            <Button disabled={busy}>
-              <Play size={15} />
-              Run local check
-            </Button>
-            <Button type="button" variant="outline" onClick={() => change(initial)}>
-              <RotateCw size={15} />
-              Restore example
-            </Button>
-
+          <div className="checker-privacy">
+            <ShieldCheck size={15} /> Text stays in this browser. Each input can hold up to 64 KiB.
           </div>
-          </div>
-          <div className="checker-privacy"><ShieldCheck size={15}/> Text stays in this browser. Each input can hold up to 64 KiB.</div>
           <div className="input-grid">
             {(['before', 'after', 'guide'] as const).map((k, i) => (
               <label key={k} className={'editor-field ' + (k === 'guide' ? 'wide' : '')}>
@@ -108,7 +105,10 @@ export function LocalCheck() {
             ))}
           </div>
 
-          <p className="checker-hint">For a reference check, begin the Markdown line with <code>Declared signature:</code> and wrap the previous signature in backticks.</p>
+          <p className="checker-hint">
+            For a reference check, begin the Markdown line with <code>Declared signature:</code> and wrap the
+            previous signature in backticks.
+          </p>
         </form>
         {busy && <Loading>Evaluating selected text…</Loading>}
         {error && <Fault error={error} />}
@@ -143,7 +143,13 @@ export function LocalCheck() {
                   {f.evidence.map((e, i) => (
                     <details key={i} className="map-detail">
                       <summary>
-                        {e.path.startsWith('docs/') ? 'Documentation' : e.snapshot_digest === f.evidence.find(x => x.path.startsWith('docs/'))?.snapshot_digest ? 'Current source' : 'Previous source'} · {e.path} · {e.locator}
+                        {e.path.startsWith('docs/')
+                          ? 'Documentation'
+                          : e.snapshot_digest ===
+                              f.evidence.find((x) => x.path.startsWith('docs/'))?.snapshot_digest
+                            ? 'Current source'
+                            : 'Previous source'}{' '}
+                        · {e.path} · {e.locator}
                       </summary>
                       <pre className="snippet">{e.excerpt}</pre>
                     </details>

@@ -10,8 +10,10 @@ import {
   validateSourceDocEdit,
   suggestSourceDoc,
   readPolicy,
+  secretOrVendor,
   type Policy,
 } from "../src/index.ts";
+import { createAdvisoryProvider } from "../src/advisory.ts";
 import { fixture, snapshot } from "./fixture.ts";
 import reportSchema from "../../../contracts/evaluation-report.schema.json" with { type: "json" };
 
@@ -361,4 +363,25 @@ test("a protected glob with unsupported syntax is rejected and normal double-sta
   const policy={...defaultPolicy,docs:{include:["packages/*/docs/**/*.md"],protected:["packages/private/docs/**"]}};
   const a=await run({"packages/private/docs/README.md":"old"},{"packages/private/docs/README.md":"new"},policy);
   assert.equal(a.report.status,"fail");
+});
+
+test("excluded path segments distinguish credentials, extensions and ordinary file names", () => {
+  for (const name of ["root/.env.local", "env", "config.ENV.backup", "service/Secrets.toml", "credentials", "keys/id_ed25519.pub", ".pem", "backup.P12", "public/dist/index.md", ".venv/lib"]) {
+    assert.equal(secretOrVendor(name), true, name);
+  }
+  for (const name of ["docs/environments.md", "docs/secretary.md", "pem", "docs/credentials-guide.md", "src/envoy.ts", "distilled/guide.md"]) {
+    assert.equal(secretOrVendor(name), false, name);
+  }
+});
+
+test("advisory extraction uses bounded source lines and drops function bodies", async () => {
+  const [finding] = (await evaluate({base:fixture("base"),head:fixture("head")})).findings;
+  const asError = (message:string) => new Error(message);
+  const {approvedSnippets} = createAdvisoryProvider({ invalid:asError, unavailable:asError, invalidCredential:asError });
+  const withSource = (line:string) => approvedSnippets({...finding!, evidence:finding!.evidence.map((e,i) => i === 2 ? {...e,excerpt:line} : e)});
+  assert.equal(withSource("export async function fetchItem(value: string)  { return value }")[2]!.declaration, "fetchItem(value: string)");
+  assert.equal(withSource("async def fetch_item(value: str) -> str:")[2]!.declaration, "fetch_item(value: str) -> str");
+  assert.throws(() => withSource("def fetch_item(value: str) -> str"));
+  assert.throws(() => withSource("def fetch_item(): return 1"));
+  assert.throws(() => withSource("a".repeat(501)));
 });

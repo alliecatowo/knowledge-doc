@@ -245,7 +245,7 @@ test('a quota failure preserves the repository preview; activation requires expl
   await page.getByRole('checkbox', { name: /I authorize/ }).check()
   await activate.click()
   await expect(page.getByRole('alert')).toContainText('Repository allowance reached')
-  await expect(page.locator('.page-heading')).toContainText('preview')
+  await expect(page.locator('.page-heading')).toContainText(/preview/i)
   expect(requests).toEqual([
     {
       state: 'active',
@@ -313,20 +313,34 @@ test('billing refuses an unexpected redirect destination', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Free plan' })).toBeVisible()
 })
 
-test('landing revision tabs support keyboard comparison and the proposed edit clears its finding', async ({page}) => {
+test('landing revision tabs support keyboard comparison and the proposed edit clears its finding', async ({
+  page,
+}) => {
   await guest(page)
-  await page.setViewportSize({width:320,height:800})
+  await page.setViewportSize({ width: 320, height: 800 })
   await page.goto('/')
-  const current = page.getByRole('tab', {name:'Current'})
+  const current = page.getByRole('tab', { name: 'Current' })
   await current.focus()
   await page.keyboard.press('ArrowLeft')
-  await expect(page.getByRole('tab',{name:'Previous'})).toBeFocused()
+  await expect(page.getByRole('tab', { name: 'Previous' })).toBeFocused()
   await expect(page.getByRole('tabpanel')).toContainText('Original signature')
   await page.keyboard.press('ArrowRight')
   await expect(page.getByRole('tabpanel')).toContainText('Required token added')
-  await page.getByRole('button',{name:'Test proposed edit'}).click()
+  await page.getByRole('button', { name: 'Test proposed edit' }).click()
   await expect(page.getByRole('status')).toHaveText('No remaining finding')
-  await page.getByRole('button',{name:'Restore example'}).click()
-  await expect(page.getByRole('button',{name:'Test proposed edit'})).toBeVisible()
+  await page.getByRole('button', { name: 'Restore example' }).click()
+  await expect(page.getByRole('button', { name: 'Test proposed edit' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+})
+
+test('phone repository section selector opens runs and the incomplete report', async ({ page }) => {
+  await account(page)
+  await page.setViewportSize({ width: 320, height: 800 })
+  await page.goto('/workspace?workspace=' + workspace + '&view=repos&repo=' + repo)
+  const sections = page.getByRole('combobox', { name: 'Repository section' })
+  await expect(sections).toBeVisible()
+  await sections.selectOption('runs')
+  await page.getByRole('button', { name: 'Report', exact: true }).click()
+  await expect(page.getByRole('dialog')).toContainText('Dynamic exports require owner review.')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
 })

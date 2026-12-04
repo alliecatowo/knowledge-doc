@@ -62,14 +62,22 @@ export function safePath(path: string): boolean {
       .every((p) => !!p && p !== "." && p !== ".." && !/[ .]$/.test(p) && !/^\.git(?:$|~)/i.test(p))
   );
 }
+const excludedNames = new Set([
+  "node_modules", "vendor", "dist", "build", ".venv", "venv", ".netrc", ".ssh",
+  ".aws", ".npmrc", ".pypirc", "id_rsa", "id_rsa.pub", "id_ed25519", "id_ed25519.pub",
+]);
+const sensitiveStems = new Set(["secret", "secrets", "credentials"]);
+const sensitiveExtensions = new Set(["pem", "key", "p12", "pfx"]);
+
 export function secretOrVendor(path: string): boolean {
-  return path
-    .split("/")
-    .some((p) =>
-      /^(?:node_modules|vendor|dist|build|\.venv|venv|(?:.*\.)?env(?:\..*)?|\.env(?:\..*)?|\.netrc|secrets?(?:\..*)?|\.ssh|\.aws|\.npmrc|\.pypirc|credentials(?:\..*)?|id_(?:rsa|ed25519)(?:\.pub)?|.*\.(?:pem|key|p12|pfx))$/i.test(
-        p,
-      ),
-    );
+  return path.split("/").some((segment) => {
+    const name = segment.toLowerCase();
+    if (excludedNames.has(name)) return true;
+    const parts = name.split(".");
+    return parts.includes("env") ||
+      sensitiveStems.has(parts[0]!) ||
+      (parts.length > 1 && sensitiveExtensions.has(parts[parts.length - 1]!));
+  });
 }
 // Match repository globs as tokens. No user pattern is compiled as a regular expression.
 // A remembered star retries a later literal at the next position, with bounded indices.

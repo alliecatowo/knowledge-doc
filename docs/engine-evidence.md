@@ -13,7 +13,7 @@ The sample's base commit is `cf1972fa0e517cc82300105626e45e97695d689c`. Its head
 
 ## Measurements
 
-The December 4, 2026 local run used Node 24.22.2 on arm64 macOS. All 23 engine behavior tests and seven CLI/stdio integration tests passed. The composite Action's evaluation step was also run against the two-commit Git fixture. It recorded one warning and a JSON report. The CLI tests start fresh Git repositories, exercise actual index/worktree reads and run the MCP commands over stdio. The contract test validates canonical report JSON with draft-2020-12 JSON Schema. An actual Zola 0.23.6 build of the generated site produced index, getting-started and reference pages.
+The December 4, 2026 local run used Node 24.22.2 on arm64 macOS. The engine behavior and CLI/stdio integration suites passed, including local authorization, provider failure and state-recovery cases. The composite Action's evaluation step was also run against the two-commit Git fixture. It recorded one warning and a JSON report. The CLI tests start fresh Git repositories, exercise actual index/worktree reads and run the MCP commands over stdio. The contract test validates canonical report JSON with draft-2020-12 JSON Schema. An actual Zola 0.23.6 build of the generated site produced index, getting-started and reference pages.
 
 The timing suite alternates six small synthetic repository pairs twenty times each. Every pair produced its expected finding count in 120 evaluations. An observed run had median 0.41 ms and p95 1.39 ms in the already-loaded engine process. Startup, Git traversal, network and storage costs have different denominators. Rerun the benchmark for measurements on the target machine. This suite has no independently labeled holdout or production precision estimate.
 
