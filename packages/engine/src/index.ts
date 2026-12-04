@@ -11,7 +11,7 @@ import {
   secretOrVendor,
   stableId,
 } from "./policy.ts";
-import { declarations, markdownFacts, relativePath, relativeTarget, type Span, type Declaration } from "./parse.ts";
+import { declarations, selectedSourceLanguage, markdownFacts, relativePath, relativeTarget, type Span, type Declaration } from "./parse.ts";
 import { withinProposalLimits } from "./write-policy.ts";
 export { reservedWritePath, withinProposalLimits } from "./write-policy.ts";
 import type {
@@ -356,7 +356,7 @@ export async function evaluate({
   }
   const sources = [...new Set([...old.files.keys(), ...now.files.keys()])]
     .filter(
-      (p) => inScope(p, policy.source) && !p.endsWith(".md") && old.hashes.get(p) !== now.hashes.get(p),
+      (p) => inScope(p, policy.source) && selectedSourceLanguage(p, policy) && !p.endsWith(".md") && old.hashes.get(p) !== now.hashes.get(p),
     )
     .sort();
   const maxSources = policy.limits?.max_changed_source_files ?? 50;
@@ -367,18 +367,6 @@ export async function evaluate({
     return parsedBase.get(file.path)!;
   }
   for (const path of sources.slice(0, maxSources)) {
-    const language = /\.py$/.test(path)
-      ? "python"
-      : /\.[cm]?ts$/.test(path)
-        ? "typescript"
-        : /\.[cm]?js$/.test(path)
-          ? "javascript"
-          : /\.(?:graphql|gql)$/.test(path)
-            ? "graphql"
-            : /(?:^|\/)(?:openapi|swagger)[.-]/.test(path)
-              ? "openapi"
-              : null;
-    if (language && policy.source.languages && !policy.source.languages.includes(language)) continue;
     const before = old.files.get(path),
       after = now.files.get(path);
     const oldDecl = before ? oldSymbols(before) : { symbols: [] },

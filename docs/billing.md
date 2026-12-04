@@ -32,7 +32,7 @@ The merchant must finish account activation, approve prices, tax treatment, supp
 mise exec -- node scripts/stripe-setup.mjs --env prod --cli --open-sales --approved-release FULL_APPROVED_GIT_SHA --tax-behavior YOUR_APPROVED_BEHAVIOR
 ```
 
-For the maintained repository, open the **Production checkout** workflow on the main branch, choose **open** and run it. Closing uses the same workflow with **close**. Opening verifies the deployed commit, charge-enabled live account, three active recurring Prices, portal plan-change settings, signed endpoint registration and the Worker catalog fingerprint. The action reads the tax policy approved during provisioning. The CLI needs the identical tax options, including `--automatic-tax` if enabled. [Production checkout workflow](https://github.com/alliecatowo/knowledge-doc/actions/workflows/checkout.yml)
+For the maintained repository, open the **Production checkout** workflow on the main branch, choose **open** and run it. Closing uses the same workflow with **close**. Opening verifies the deployed commit, live account with charges and payouts enabled and no overdue verification, three active recurring Prices, portal plan-change settings, signed endpoint registration and the Worker catalog fingerprint. The action reads the tax policy approved during provisioning. The CLI needs the identical tax options, including `--automatic-tax` if enabled. [Production checkout workflow](https://github.com/alliecatowo/knowledge-doc/actions/workflows/checkout.yml)
 
 Configure these once in GitHub's **prod** environment. The Cloudflare account ID is already present for the maintained deployment.
 

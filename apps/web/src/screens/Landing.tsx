@@ -116,7 +116,8 @@ export function Landing() {
                 From a finding to
                 <br />a pull request.
               </h2>
-              <p>Your first assessment is read-only. You choose when the app can propose changes.</p>
+              <p>Your first assessment is read-only. Commit <code>docs-maintenance.yaml</code> to choose which files to check and when to propose changes.</p>
+              <a className="text-link" href={brand.repository + '/blob/main/docs/repository-configuration.md'}>Repository configuration <ArrowUpRight size={14} /></a>
             </div>
             <dl className="workflow-list">
               <div>

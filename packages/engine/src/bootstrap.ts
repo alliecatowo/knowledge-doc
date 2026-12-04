@@ -1,4 +1,4 @@
-import { declarations, markdownFacts } from "./parse.ts";
+import { declarations, markdownFacts, selectedSourceLanguage } from "./parse.ts";
 import { inScope, safePath } from "./policy.ts";
 import { reservedWritePath, withinProposalLimits } from "./write-policy.ts";
 import type { Policy, Snapshot } from "./types.ts";
@@ -14,9 +14,9 @@ export function planBootstrap(snapshot: Snapshot, policy: Policy) {
     throw new Error("existing_site_preserved");
   if (snapshot.limitations?.length) throw new Error("incomplete_snapshot");
   if(paths.some(p=>/^(?:docs\/)?(?:zola\.toml|mkdocs\.ya?ml|docusaurus\.config\.[cm]?[jt]s|\.vitepress\/config\.[cm]?[jt]s)$/.test(p)))throw new Error("existing_site_preserved");
-  const guides = snapshot.files.filter(f=>inScope(f.path,policy.docs)&&/\.md$/.test(f.path)).map(f=>({path:f.path,headings:markdownFacts(f).headings})).filter(f=>f.headings.length);
+  const guides = snapshot.files.filter(f=>inScope(f.path,policy.docs)&&(!policy.docs.formats || policy.docs.formats.includes("markdown"))&&/\.md$/.test(f.path)).map(f=>({path:f.path,headings:markdownFacts(f).headings})).filter(f=>f.headings.length);
   const symbols:{name:string;signature:string;path:string}[]=[];
-  for(const f of snapshot.files.filter(f=>inScope(f.path,policy.source))){
+  for(const f of snapshot.files.filter(f=>inScope(f.path,policy.source) && selectedSourceLanguage(f.path,policy))){
     const parsed=declarations(f);
     if(parsed.limitation)continue;
     for(const symbol of parsed.symbols) {

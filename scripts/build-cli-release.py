@@ -72,7 +72,8 @@ def build(output, version):
             shutil.copyfile(ROOT / required, package / required)
         shutil.copyfile(CLI / "src/secure-files.py", package / "secure-files.py")
         references = ("docs/local-tools.md", "docs/repository-configuration.md", "docs/policy-coverage.md",
-                      "docs-maintenance.yaml", "contracts/docs-maintenance.schema.json")
+                      "docs/byok.md", "docs/hosted-workflows.md", "docs-maintenance.yaml",
+                      "contracts/docs-maintenance.schema.json")
         for reference in references:
             destination = package / "reference" / reference
             destination.parent.mkdir(parents=True, exist_ok=True)

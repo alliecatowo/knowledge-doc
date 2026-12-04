@@ -7,8 +7,6 @@ import {
   policyDigest,
   readPolicy,
   renderPolicyCandidate,
-  safePath,
-  secretOrVendor,
   suggestSourceDoc,
   validatePolicy,
   validateSourceDocEdit,

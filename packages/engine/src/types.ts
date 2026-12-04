@@ -135,6 +135,14 @@ export interface Policy {
     max_fetched_bytes?: number;
     max_changed_source_files?: number;
   };
+  inference?: {
+    enabled: boolean;
+    profile_ref?: string;
+    credential_ref?: string;
+    fallback?: false;
+    max_cost_usd_per_run?: number;
+    max_units_per_run?: number;
+  };
   pull_requests?: { maintenance?: boolean; review?: boolean; draft?: boolean; max_files?: number; max_changed_lines?: number };
   source_docstrings?: {
     enabled?: boolean;
