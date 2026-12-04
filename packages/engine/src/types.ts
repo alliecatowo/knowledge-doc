@@ -118,6 +118,7 @@ export interface Policy {
   mappings?: { id: string; sources: string[]; documents: string[]; symbols?: string[] }[];
   quality_gates?: {
     mode: string;
+    on_incomplete?: "fail" | "warn";
     scope: string;
     baseline: { strategy: string };
     fail_on_severity: string[];

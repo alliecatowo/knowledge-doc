@@ -461,6 +461,37 @@ test("a policy-only merge receives a protected comparison and a separate read-on
     await sql(env.DB,"UPDATE repository SET policy_digest=?,source_sha=? WHERE id=?",r.policy_digest,r.source_sha,r.id).run();
   }
 });
+test("repository flags independently prevent activation of PR writes and PR checks", async () => {
+  const { defaultPolicy, policyDigest } = await import("@doc-maintain/engine");
+  const { registerReviews } = await import("../src/reviews");
+  const routed = new Hono<Service>();
+  routed.use("*", async (c, next) => { c.set("actor", {id:owner, name:"Fixture"}); await next(); });
+  routed.onError((e,c) => c.json({code:e instanceof Fault ? e.code : "internal"},e instanceof Fault ? e.status : 500));
+  registerReviews(routed);
+  const repo = (await repository())!;
+  const runId = crypto.randomUUID(), artifactKey = workspace + "/" + repo.id + "/policy-flag-test";
+  try {
+    await sql(env.DB,`INSERT INTO run(id,workspace_id,repository_id,actor_id,request_key,request_hash,created_at,status,generation,artifact_key,expires_at)
+      VALUES(?,?,?,?,?,?,?,'succeeded',?,?,?)`,
+      runId,workspace,repo.id,owner,"policy-flags","hash",new Date().toISOString(),repo.generation,artifactKey,Date.now()+60000).run();
+    for (const [maintenance, review] of [[false,true],[true,false]]) {
+      const policy = {...defaultPolicy,pull_requests:{maintenance,review}}, hash=await policyDigest(policy);
+      await env.ARTIFACTS.put(artifactKey,JSON.stringify({policy,report:{completed:true,policy_digest:hash}}));
+      await sql(env.DB,"UPDATE repository SET policy_digest=? WHERE id=?",hash,repo.id).run();
+      const response = await routed.request("/api/v1/workspaces/"+workspace+"/repos/"+repo.id+"/activation",{
+        method:"PATCH",headers:{"Content-Type":"application/json","If-Match":'"'+repo.revision+'"'},
+        body:JSON.stringify({state:"active",recurring_write_consent:true,policy_digest:hash,maintenance_enabled:!maintenance,review_enabled:!review}),
+      },env);
+      assert.equal(response.status,422);
+      assert.equal((await response.json() as {code:string}).code,"PUBLISHING_NOT_AUTHORIZED");
+      assert.equal((await repository())!.revision,repo.revision);
+    }
+  } finally {
+    await sql(env.DB,"DELETE FROM run WHERE id=?",runId).run();
+    await sql(env.DB,"UPDATE repository SET policy_digest=? WHERE id=?",repo.policy_digest,repo.id).run();
+    await env.ARTIFACTS.delete(artifactKey);
+  }
+});
 test("request retry, partial queue dispatch, evaluation, publish timeout and exact PR reconciliation", async () => {
   const r = (await repository())!;
   const [first, duplicate] = await Promise.all(

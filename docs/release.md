@@ -11,6 +11,8 @@
 - Running the catalog discovery again found exactly three existing products, three matching Prices, one portal and one webhook endpoint. Production has a separate, closed checkout switch.
 - The public production App also completed actual GitHub sign-in, installation on the single synthetic repository and a successful check on its first queue attempt. The repository stayed in read-only preview. The founder approved Apache-2.0 on December 4, 2026. The public repository contains implementation, synthetic fixtures and public contracts. The original handoff is retained in the local workspace.
 
+On staging, a [policy-only pull request](https://github.com/alliecatowo/knowledge-doc-staging-fixture/pull/4) changed the repository's YAML. The service evaluated the change under the earlier rules, then read the merged configuration from that same default-branch commit. The Policy tab linked the exact revision and displayed the new exclusion. The previous write approval stayed tied to its earlier digest. A proposed edit in the workspace produced a one-file policy diff. The fixture link is private. [Configuration guide](repository-configuration.md)
+
 ## Acceptance coverage
 
 | Acceptance IDs | Evidence or outstanding requirement |
@@ -31,6 +33,6 @@
 ## Before opening sales
 
 1. Complete the staged Stripe Checklist in [billing.md](billing.md). The sandbox lifecycle now has seven verified entitlement revisions. The production checklist covers the separate live merchant, catalog, policies and release approval.
-2. Complete independent held-out precision and factual-support evaluation, ten-maintainer onboarding and a screen-reader review. Record denominators, failure cases and correction effort. The synthetic timings in [engine evidence](engine-evidence.md) measure a narrow adapter set.
+2. Run the [independent quality and onboarding protocol](launch-evaluation.md), including a screen-reader review. Record denominators, failure cases and correction effort. The synthetic timings in [engine evidence](engine-evidence.md) measure a narrow adapter set.
 3. Complete a hosted disaster-recovery cutover, credentials and legal review, budget alert ownership, an independent self-host rehearsal, and incident escalation. Marketplace submission requires owner/publisher information and separate approval.
 4. Use the production merchant account to approve catalog, currency, tax treatment, business identity, contact, legal terms and cancellation/refund policy. Attach a restricted live runtime key, verify the production portal and signed destination, and enable checkout only for the approved release. A genuine first customer sale is the evidence for live revenue.

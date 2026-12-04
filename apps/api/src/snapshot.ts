@@ -83,7 +83,7 @@ export async function snapshots(
       fatal: true,
       ignoreBOM: true,
     }).decode(bytes);
-    if (bytes.byteLength !== blob.size || value.includes("\0"))
+    if (bytes.byteLength !== blob.size || bytes.byteLength !== entry.size || value.includes("\0"))
       throw new Error("invalid_blob");
     cache.set(entry.sha, value);
     return value;
@@ -137,6 +137,9 @@ export async function snapshots(
   const fileLimit = Math.min(18, policy.limits?.max_candidate_files ?? 18);
   const fileBytes = Math.min(65536, policy.limits?.max_file_bytes ?? 65536);
   const byteLimit = Math.min(768000, policy.limits?.max_fetched_bytes ?? 768000);
+  // Reading the trusted policy precedes discovery of its own limits. Count those bytes
+  // once, then charge each uncached blob request across both immutable revisions.
+  let fetchedBytes = [...cache.values()].reduce((sum,text) => sum + new TextEncoder().encode(text).byteLength,0);
   const snapshot = async (c: Commit, tree: Tree): Promise<Snapshot> => {
     const result: Snapshot = {
       sha: c.sha,
@@ -170,15 +173,18 @@ export async function snapshots(
         limited("Symlinks and special entries were skipped.");
         continue;
       }
+      const fetchCost = cache.has(entry.sha) ? 0 : (entry.size ?? Infinity);
       if (
         (entry.size ?? Infinity) > fileBytes ||
         total + (entry.size ?? 0) > byteLimit ||
+        fetchedBytes + fetchCost > byteLimit ||
         result.files.length >= fileLimit
       ) {
         limited("The hosted file or byte limit was reached.");
         continue;
       }
       total += entry.size ?? 0;
+      fetchedBytes += fetchCost;
       try {
         result.files.push({
           path: entry.path,

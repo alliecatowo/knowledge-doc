@@ -52,3 +52,37 @@ test('hosted capture refuses oversized blobs before fetching them', async () => 
   assert.equal(calls.some(path=>path.endsWith('/blobs/' + large)),false)
   assert.equal(result.head.files.some(file=>file.path==='docs/reference.md'),false)
 })
+
+test('an incomplete GitHub check retains verified violations and follows repository enforcement mode', async () => {
+  const { checkConclusion } = await import('../src/feedback')
+  const incomplete = { completed:false, status:'incomplete' as const }
+  const gates = {mode:'advisory',scope:'new_drift',baseline:{strategy:'merge_base'},fail_on_severity:['high'],checks:{}}
+  assert.equal(checkConclusion(incomplete,{...defaultPolicy,quality_gates:{...gates,on_incomplete:'warn'}}),'neutral')
+  assert.equal(checkConclusion(incomplete,{...defaultPolicy,quality_gates:{...gates,on_incomplete:'fail'}}),'action_required')
+  assert.equal(checkConclusion(incomplete,{...defaultPolicy,quality_gates:{...gates,mode:'required',on_incomplete:'warn'}}),'action_required')
+  assert.equal(checkConclusion({...incomplete,status:'fail'},defaultPolicy),'failure')
+})
+
+test('hosted byte cap covers unique blob requests across both revisions', async () => {
+  const { snapshots } = await import('../src/snapshot')
+  const head='a'.repeat(40), base='b'.repeat(40), policySha='c'.repeat(40)
+  const previousBlob='d'.repeat(40), currentBlob='e'.repeat(40)
+  const config=JSON.stringify({...defaultPolicy,limits:{max_fetched_bytes:1024}})
+  const sizes=new Map([[policySha,config],[previousBlob,'p'.repeat(650)],[currentBlob,'c'.repeat(650)]])
+  const blobEntry=(path:string, sha:string)=>({path,sha,type:'blob',mode:'100644',size:sizes.get(sha)!.length})
+  const fetched:string[]=[]
+  const git=async <T>(path:string):Promise<T>=>{
+    if(path.endsWith('/commits/'+head)) return {sha:head,tree:{sha:head},parents:[{sha:base}]} as T
+    if(path.endsWith('/commits/'+base)) return {sha:base,tree:{sha:base},parents:[]} as T
+    if(path.includes('/trees/')) return {truncated:false,tree:[
+      blobEntry('docs-maintenance.yaml',policySha),blobEntry('src/client.ts',path.includes(head)?currentBlob:previousBlob),
+    ]} as T
+    const sha=path.split('/').at(-1)!, text=sizes.get(sha)
+    if(text===undefined) throw Error('Unexpected Git request')
+    fetched.push(sha)
+    return {sha,size:text.length,encoding:'base64',content:Buffer.from(text).toString('base64')} as T
+  }
+  const result=await snapshots(git,'fiction/sample',head)
+  assert.deepEqual(fetched,[policySha,currentBlob])
+  assert.ok(result.base.limitations?.some(l=>l.reason.includes('byte limit')))
+})

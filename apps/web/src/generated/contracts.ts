@@ -1166,6 +1166,8 @@ export interface components {
             source_sha: string;
             capabilities: string[];
             config: components["schemas"]["docs-maintenance.schema"];
+            /** @description This change was compared with its parent policy. The merged revision receives a separate read-only assessment. */
+            policy_comparison_only?: boolean;
             /** @description Exact trusted policy path. Null selects repository defaults. */
             policy_file?: string | null;
             policy_revision?: string;

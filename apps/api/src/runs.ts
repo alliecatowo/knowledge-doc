@@ -25,6 +25,7 @@ import {
 export type Artifact = Assessment & {
   policy: Policy;
   policySource?: PolicySource;
+  policyComparisonOnly?: boolean;
   authored?: AuthoredProposal[];
 };
 export const runFields = (r: Run) => ({
@@ -210,6 +211,7 @@ export async function assess(env: Bindings, runId: string) {
     ...assessment,
     policy: snapshotsAtHead.policy,
     policySource: snapshotsAtHead.policySource,
+    policyComparisonOnly: snapshotsAtHead.policyChanged,
     authored,
   };
   if (review) await pullContext(git, repo, run);
@@ -237,7 +239,8 @@ export async function assess(env: Bindings, runId: string) {
   const updates = [
     sql(
       env.DB,
-      `UPDATE run SET status=?,revision=revision+1,quality_gate=?,evaluation_id=?,completed_at=?,expires_at=?,artifact_key=?
+      `UPDATE run SET status=?,revision=revision+1,quality_gate=?,evaluation_id=?,completed_at=?,expires_at=?,artifact_key=?,
+      options_json=CASE WHEN mode='configuration' THEN NULL ELSE options_json END
       WHERE id=? AND status='running' AND EXISTS(SELECT 1 FROM repository WHERE id=run.repository_id AND generation=run.generation AND state!='revoked') AND NOT EXISTS(SELECT 1 FROM deletion_tombstone WHERE workspace_id=run.workspace_id)`,
       report.completed ? "succeeded" : "incomplete",
       report.status,

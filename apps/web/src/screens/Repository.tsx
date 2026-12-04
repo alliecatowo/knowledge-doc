@@ -327,6 +327,11 @@ export function Repository({
   }, [tab])
   const latest = runs.data?.data[0]
   const pending = runs.data?.data.find((run) => run.status === 'running' || run.status === 'queued')
+  const lastAssessment = runs.data?.data.find(run => run.status === 'succeeded' || run.status === 'incomplete')?.id
+  const refreshPolicy = policy.refresh
+  useEffect(() => {
+    if (tab === 'policy' && lastAssessment) refreshPolicy()
+  }, [lastAssessment, tab, refreshPolicy])
   async function check() {
     const run = await api<Run>(base + '/runs', {
       method: 'POST',
@@ -633,6 +638,7 @@ export function Repository({
               {policy.data.policy_file && policy.data.policy_file_url
                 ? <p>GitHub supplied <a href={policy.data.policy_file_url} target="_blank" rel="noreferrer">{policy.data.policy_file}</a> at commit <code>{policy.data.policy_revision?.slice(0, 12)}</code>.</p>
                 : <p>This revision uses the built-in policy. Add <code>docs-maintenance.yaml</code> at the repository root to set its documentation rules.</p>}
+              {policy.data.policy_comparison_only && <p>The parent policy governs this change comparison. <a href={href('runs')}>View runs</a> to see the separate assessment of the merged file.</p>}
               <small className="mono">Assessed head {policy.data.source_sha}</small>
               <pre className="snippet" aria-label="Effective policy YAML">{policy.data.policy_yaml ?? JSON.stringify(policy.data.config, null, 2)}</pre>
             </>
@@ -674,7 +680,7 @@ export function Repository({
                       I authorize recurring maintenance writes under this policy.
                     </label>
                     <Button
-                      disabled={!consent || (!scheduleWrites && !prChecks) || !policy.data || act.pending}
+                      disabled={!consent || (!scheduleWrites && !prChecks) || !policy.data || policy.data.policy_comparison_only || act.pending}
                       onClick={() => void act.execute(() => toggle(true))}
                     >
                       {activation.data.state === 'active' ? 'Approve updated maintenance' : 'Activate maintenance'}
@@ -686,7 +692,7 @@ export function Repository({
           )}
         </div>
       )}
-      {tab === 'policy' && policy.data && admin && (
+      {tab === 'policy' && policy.data && !policy.data.policy_comparison_only && admin && (
         <PolicyEditor
           key={policy.data.source_sha + policy.data.policy_digest}
           base={base}
