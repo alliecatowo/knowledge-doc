@@ -2,12 +2,12 @@ import { useEffect, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
-  BookOpen,
+
   Check,
   Copy,
-  GitBranch,
-  LockKeyhole,
-  ShieldCheck,
+
+
+
 } from 'lucide-react'
 import { Button } from '../components/ui/button'
 import { Empty, Fault, GitHub, Loading, Logo, useAction } from '../components/common'
@@ -17,30 +17,13 @@ import { Link, navigate } from '../lib/nav'
 export function SignIn({ error, retry }: { error?: Error; retry?: () => void }) {
   const action = useAction()
   return (
-    <main id="main" className="auth-page">
+    <main id="main" className="auth-page signin-page">
       <div className="auth-top">
         <Logo />
       </div>
       <div className="auth-card">
-        <div className="block-icon">
-          <GitBranch />
-        </div>
-        <h1>Connect your workspace.</h1>
-        <p>Sign in with GitHub, then choose the repositories you’d like to assess.</p>
-        <div className="permissions">
-          <span>
-            <LockKeyhole />
-            Choose exactly which repositories to install on.
-          </span>
-          <span>
-            <BookOpen />
-            Read an assessment before activating maintenance.
-          </span>
-          <span>
-            <ShieldCheck />
-            Review documentation changes in pull requests.
-          </span>
-        </div>
+        <div className="signin-context"><GitHub size={26}/><h1>Sign in with GitHub</h1>
+        <p>Open your workspace to review documentation changes across the repositories you maintain.</p></div>
         {error && <Fault error={error} retry={retry} />}
         <Button
           disabled={action.pending}
@@ -59,9 +42,14 @@ export function SignIn({ error, retry }: { error?: Error; retry?: () => void }) 
           <ArrowRight size={16} />
         </Button>
         {action.feedback}
+        <section className="signin-permissions">
+          <h2>When you connect a repository</h2>
+          <p>You select repositories on GitHub. The app receives content access across each one. Your first assessment only reads files.</p>
+          <p>You can authorize a proposal after reviewing the evidence. Recurring maintenance needs its own approval.</p>
+        </section>
         <Link className="back" href="/sample">
           <ArrowLeft size={14} />
-          Explore the sample instead
+          View a sample review
         </Link>
       </div>
     </main>

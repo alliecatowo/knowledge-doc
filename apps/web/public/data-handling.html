@@ -1,12 +1,82 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Data handling · Knowledge Doc</title><style>body{margin:4rem auto;padding:0 1.25rem;max-width:46rem;background:#faf9f5;color:#272621;font:1.06rem/1.65 system-ui}h1,h2{line-height:1.2}h1{font:3rem/1.1 Georgia,serif}h2{font-size:1.2rem;margin-top:2rem}a{color:#3f4940}footer{margin:3rem 0}</style>
-<main><a href="/">Knowledge Doc</a><h1>How repository data is handled</h1>
-<p>The browser checker evaluates the text you supply on your device. The hosted workspace reads the repositories you select through the GitHub App.</p>
-<h2>Account and repository access</h2><p>GitHub provides identity, account email and authorized repository access. Cloudflare Workers runs the API. Cloudflare D1 holds sessions, encrypted OAuth credentials, memberships, repository grants, run history, proposal metadata and operational records. Repository access is checked against GitHub as well as workspace grants.</p>
-<h2>Temporary analysis material</h2><p>Cloudflare R2 holds private assessment reports and proposed patches. The application gives these artifacts a 24-hour access window. Exports expire after one hour. The service runs cleanup jobs and configures one-day bucket expiration. Backup retention and provider billing records have separate lifecycles.</p>
-<h2>Model processing</h2><p>The browser, CLI and default hosted assessment use static analysis. The current deployment has no hosted model route enabled.</p>
-<h2>Subscriptions</h2><p>When checkout is open, Stripe hosts payment collection and the customer portal. The service keeps the Stripe customer and subscription identifiers, event receipts and workspace entitlements. Card details go directly to Stripe. Production checkout is closed during the initial release.</p>
-<h2>Export, deletion and support</h2><p>Workspace owners can request an export or deletion from Settings. A deletion request removes access immediately and queues cleanup of stored artifacts and workspace records. The billing cleanup expires open checkout sessions and cancels the workspace subscription. Revoke or uninstall the App in GitHub to end repository access. GitHub retains the repository and its pull requests under your account.</p>
-<p>For product support, open a <a href="https://github.com/alliecatowo/knowledge-doc/issues">GitHub issue</a> with a synthetic example. Use <a href="https://github.com/alliecatowo/knowledge-doc/security/advisories/new">private security reporting</a> for security-sensitive information.</p>
-<footer>Updated December 4, 2026</footer></main></html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <link rel="icon" href="/mark.svg" type="image/svg+xml">
+    <script src="/theme.js"></script>
+    <title>Repository data handling</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --paper: light-dark(#fff, #101721);
+        --ink: light-dark(#17212f, #e8edf4);
+        --muted: light-dark(#526174, #acb9cb);
+        --line: light-dark(#d1d9e3, #354351);
+        --link: light-dark(#1749a9, #a8c6ff);
+        font: 100%/1.65 ui-sans-serif, system-ui, sans-serif;
+        color: var(--ink);
+        background: var(--paper);
+      }
+      :root[data-theme="light"] { color-scheme: light; }
+      :root[data-theme="dark"] { color-scheme: dark; }
+      * { box-sizing: border-box; }
+      body { margin: 0; }
+      header { border-bottom: 1px solid var(--line); }
+      header nav, main { margin-inline: auto; width: min(100% - 2.5rem, 44rem); }
+      header nav { padding-block: 1rem; }
+      header a { display: inline-flex; gap: .65rem; align-items: center; }
+      header img { width: 1.75rem; height: 1.75rem; }
+      main { padding-block: clamp(2rem, 5vw, 4rem); }
+      h1, h2 { line-height: 1.16; letter-spacing: -.035em; }
+      h1 { font-size: clamp(2.125rem, 5vw, 3.25rem); margin: 0; }
+      h2 { font-size: 1.3rem; margin: 0 0 .75rem; }
+      p { margin: .65rem 0 0; }
+      .updated { color: var(--muted); font-size: .9rem; }
+      .intro { font-size: 1.125rem; margin-block: 1.3rem 2rem; }
+      section { border-top: 1px solid var(--line); padding-block: 1.5rem; }
+      a { color: var(--link); text-decoration-thickness: .08em; text-underline-offset: .2em; }
+      a:focus-visible { outline: .17rem solid var(--link); outline-offset: .25rem; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <nav aria-label="Main navigation">
+        <a href="/"><img src="/mark.svg" alt="" width="28" height="28">Return to home</a>
+      </nav>
+    </header>
+    <main>
+      <h1>Repository data handling</h1>
+      <p class="updated">Updated <time datetime="2026-12-04">December 4, 2026</time></p>
+      <p class="intro">Text you paste into the browser checker stays on your device. The hosted workspace reads the repositories you select through the GitHub App.</p>
+      <section>
+        <h2>Account and repository access</h2>
+        <p>GitHub provides your identity, account email, and the repository permissions you grant. The service checks both GitHub permissions and workspace permissions when someone opens a repository.</p>
+        <p>Cloudflare Workers runs the API. Cloudflare D1 stores sessions, encrypted GitHub sign-in credentials, workspace memberships, repository permissions, run history, proposal metadata, and operational records.</p>
+      </section>
+      <section>
+        <h2>Reports, patches, and exports</h2>
+        <p>Private reports and proposed patches are available for 24 hours. Exports expire after one hour. The service stores these files in Cloudflare R2, runs cleanup jobs, and sets bucket expiration to one day. Backups and provider billing records have separate retention periods.</p>
+      </section>
+      <section>
+        <h2>Optional OpenAI review</h2>
+        <p>The browser checker, CLI, and default hosted assessment use static analysis. OpenAI review is off by default. Where it is available, a repository administrator must grant access to a verified project key and approve the recipient, data categories, and cost shown in the workspace. The service encrypts the key.</p>
+        <p>When someone requests a review, the service sends up to three source declarations to OpenAI for token counting and review. The request disables response storage. OpenAI’s account policies apply. OpenAI may retain abuse-monitoring data for up to 30 days, or longer where legally required. The hosted workspace records the advisory category and estimated cost.</p>
+      </section>
+      <section>
+        <h2>Subscription payments</h2>
+        <p>Stripe hosts checkout and the customer portal. Card details go directly to Stripe. The workspace keeps Stripe customer and subscription identifiers, event receipts, and the features included in your plan. Your Billing page shows whether checkout is open.</p>
+      </section>
+      <section>
+        <h2>Exporting or deleting a workspace</h2>
+        <p>Workspace owners can request an export or deletion in Settings. A deletion request removes access immediately and queues the stored files and workspace records for cleanup. Billing cleanup expires open checkout sessions and cancels the workspace subscription.</p>
+        <p>To stop repository access, revoke or uninstall the app in GitHub. Your GitHub account retains the repository and its pull requests.</p>
+      </section>
+      <section>
+        <h2>Contact and reporting</h2>
+        <p>For product support, <a href="https://github.com/alliecatowo/knowledge-doc/issues">open a GitHub issue</a> with a synthetic example. For security-sensitive information, <a href="https://github.com/alliecatowo/knowledge-doc/security/advisories/new">send a private security report</a>.</p>
+      </section>
+    </main>
+  </body>
+</html>

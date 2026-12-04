@@ -21,6 +21,10 @@ jobs:
           cache: true
       - run: mise run setup
       - run: pnpm --filter @docmaint/web exec playwright install --with-deps chromium
+      - name: Check generated client contracts
+        run: |
+          pnpm --filter @docmaint/web contracts
+          git diff --exit-code -- apps/web/src/generated/contracts.ts
       - run: mise run check
       - run: pnpm exec wrangler deploy --dry-run --config wrangler.stage.json --outdir .local/worker
       - run: pnpm audit --prod --audit-level high

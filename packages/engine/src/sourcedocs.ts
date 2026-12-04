@@ -126,7 +126,7 @@ export function validateSourceDocEdit(
   return true;
 }
 export function suggestSourceDoc(file: SourceFile, policy: Policy) {
-  if (!allowed(file, policy) || policy.source_docstrings?.document_supported_failures === false) return [];
+  if (file.text.length>131_072 || !allowed(file, policy) || policy.source_docstrings?.document_supported_failures === false) return [];
   const python = file.path.endsWith(".py");
   const patches: { path: string; symbol: string; before: string; after: string; summary: string }[] = [];
   for (const s of slots(file)) {
@@ -174,7 +174,7 @@ export function suggestSourceDoc(file: SourceFile, policy: Policy) {
         });
       break;
     }
-    if (patches.length >= (policy.source_docstrings?.max_symbols_per_proposal ?? 1)) break;
+    if (patches.length >= Math.min(10,policy.source_docstrings?.max_symbols_per_proposal ?? 1)) break;
   }
   return patches;
 }

@@ -23,7 +23,7 @@
     "DEPLOYMENT_MODE": "hosted",
     "DEPLOYMENT_NAMESPACE": "doc-maintain-prod",
     "STRIPE_MODE": "live",
-    "WRITES_ENABLED": "false"
+    "WRITES_ENABLED": "true"
   },
   "d1_databases": [
     {

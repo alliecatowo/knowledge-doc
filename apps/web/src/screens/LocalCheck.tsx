@@ -4,12 +4,12 @@ import {
   Check,
   Download,
   FileCode2,
-  FlaskConical,
-  LockKeyhole,
+
+  ShieldCheck,
   Play,
   RotateCw,
 } from 'lucide-react'
-import type { Assessment } from '@doc-maintain/engine'
+import { useLocalAssessment } from '../lib/use-local-assessment'
 import type { Inputs } from '../lib/check-worker'
 import { Badge, Empty, Fault, Loading } from '../components/common'
 import { Button } from '../components/ui/button'
@@ -29,86 +29,31 @@ function save(text: string, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 export function LocalCheck() {
-  const [input, setInput] = useState<Inputs>(initial),
-    [result, setResult] = useState<Assessment>(),
-    [error, setError] = useState<Error>(),
-    [busy, setBusy] = useState(false)
-  const ref = useRef<Worker | null>(null),
-    timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  function stop() {
-    ref.current?.terminate()
-    ref.current = null
-    if (timer.current) clearTimeout(timer.current)
-  }
-  useEffect(() => stop, [])
+  const [input, setInput] = useState<Inputs>(initial)
+  const { result, busy, error, run, reset } = useLocalAssessment()
+  const resultHeading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => {
+    if (result) resultHeading.current?.focus()
+  }, [result])
   function change(next: Inputs) {
-    stop()
+    reset()
     setInput(next)
-    setResult(undefined)
-    setError(undefined)
-    setBusy(false)
-  }
-  function check() {
-    stop()
-    setBusy(true)
-    setResult(undefined)
-    setError(undefined)
-    try {
-      const w = new Worker(new URL('../lib/check-worker.ts', import.meta.url), { type: 'module' })
-      ref.current = w
-      function fail(message: string) {
-        stop()
-        setBusy(false)
-        setError(new Error(message))
-      }
-      w.onerror = () => fail('The browser could not load the local engine. Refresh this page and try again.')
-      w.onmessage = (e: MessageEvent<{ data?: Assessment; error?: string }>) => {
-        if (e.data.error) {
-          fail(e.data.error)
-          return
-        }
-        stop()
-        setResult(e.data.data)
-        setBusy(false)
-      }
-      timer.current = setTimeout(
-        () => fail('The local check timed out. Reduce the selected source and try again.'),
-        15000,
-      )
-      w.postMessage(input)
-    } catch {
-      stop()
-      setBusy(false)
-      setError(new Error('This browser could not start a local worker.'))
-    }
   }
   return (
     <>
       <PublicHeader />
       <main id="main" className="shell local-page">
-        <div className="page-heading">
-          <div>
-            <span className="eyebrow">
-              <FlaskConical size={15} />
-              Local assessment
-            </span>
-            <h1>Check a contract change.</h1>
-            <p>
-              Compare a public function before and after a change with its Markdown reference. Run the example
-              or replace the text with your own.
-            </p>
-          </div>
-        </div>
-        <div className="local-note">
-          <LockKeyhole size={17} />
-          Runs entirely in this browser. Inputs stay in memory and clear when you leave.
+        <div className="page-heading checker-heading">
+          <div><h1>Local checker</h1>
+          <p>Compare two versions of a function with the Markdown that describes it. Edit the example or paste your own.</p></div>
         </div>
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            check()
+            run(input)
           }}
         >
+          <div className="checker-toolbar">
           <div className="local-selects">
             <label className="field">
               Source language
@@ -132,10 +77,19 @@ export function LocalCheck() {
               </select>
             </label>
           </div>
-          <p className="help">
-            For a reference check, use a Markdown line beginning with “Declared signature:” followed by the
-            previous signature in inline code.
-          </p>
+          <div className="button-row">
+            <Button disabled={busy}>
+              <Play size={15} />
+              Run local check
+            </Button>
+            <Button type="button" variant="outline" onClick={() => change(initial)}>
+              <RotateCw size={15} />
+              Restore example
+            </Button>
+
+          </div>
+          </div>
+          <div className="checker-privacy"><ShieldCheck size={15}/> Text stays in this browser. Each input can hold up to 64 KiB.</div>
           <div className="input-grid">
             {(['before', 'after', 'guide'] as const).map((k, i) => (
               <label key={k} className={'editor-field ' + (k === 'guide' ? 'wide' : '')}>
@@ -153,17 +107,8 @@ export function LocalCheck() {
               </label>
             ))}
           </div>
-          <div className="button-row">
-            <Button disabled={busy}>
-              <Play size={15} />
-              Run local check
-            </Button>
-            <Button type="button" variant="outline" onClick={() => change(initial)}>
-              <RotateCw size={15} />
-              Restore example
-            </Button>
-            <small>64 KiB per input · Static declarations only</small>
-          </div>
+
+          <p className="checker-hint">For a reference check, begin the Markdown line with <code>Declared signature:</code> and wrap the previous signature in backticks.</p>
         </form>
         {busy && <Loading>Evaluating selected text…</Loading>}
         {error && <Fault error={error} />}
@@ -173,7 +118,7 @@ export function LocalCheck() {
               <Check size={17} /> Assessment result <Badge value={result.report.status} />
             </div>
             <div className="section-body">
-              <h2>
+              <h2 tabIndex={-1} ref={resultHeading}>
                 {result.findings.length
                   ? result.findings.length + ' finding' + (result.findings.length === 1 ? '' : 's')
                   : result.report.completed
@@ -198,7 +143,7 @@ export function LocalCheck() {
                   {f.evidence.map((e, i) => (
                     <details key={i} className="map-detail">
                       <summary>
-                        {e.path} · {e.locator} · {e.content_digest.slice(0, 8)}
+                        {e.path.startsWith('docs/') ? 'Documentation' : e.snapshot_digest === f.evidence.find(x => x.path.startsWith('docs/'))?.snapshot_digest ? 'Current source' : 'Previous source'} · {e.path} · {e.locator}
                       </summary>
                       <pre className="snippet">{e.excerpt}</pre>
                     </details>

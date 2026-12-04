@@ -7,6 +7,7 @@ export const brand = {
   logoDark: manifest.logo_dark,
   repository: manifest.repository_url,
   support: import.meta.env.VITE_SUPPORT_URL || manifest.support_url,
+  refunds: import.meta.env.VITE_REFUNDS_URL || manifest.refunds_url,
   terms: import.meta.env.VITE_TERMS_URL || manifest.terms_url,
   privacy: import.meta.env.VITE_PRIVACY_URL || manifest.privacy_url,
 }

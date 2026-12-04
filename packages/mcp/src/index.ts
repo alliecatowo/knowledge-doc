@@ -1,10 +1,12 @@
 import { Server } from "@modelcontextprotocol/server";
-import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { serveStdio, StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { digest, ENGINE_VERSION, type Assessment, type Proposal } from "@doc-maintain/engine";
+import { digest, ENGINE_VERSION, type Assessment, type EvaluationReport,type Proposal } from "@doc-maintain/engine";
 import registry from "../../../contracts/mcp-tools.json" with { type: "json" };
 
 export interface LocalHost {
+  inspect():Promise<string>;
+  review?:(options:{base:string;head:string;assessment:Assessment;provider:string;grant:string;budget:number;idempotency:string;finding?:string})=>Promise<{decision:string|null;report:EvaluationReport}>;
   check(base?: string, head?: string): Promise<Assessment>;
   authorize(): void;
   write?: {
@@ -21,7 +23,7 @@ export async function serve(host: LocalHost, project = "local") {
   const validators = new Map(
     tools.map((t) => [t.name, { input: ajv.compile(t.inputSchema), output: ajv.compile(t.outputSchema) }]),
   );
-  const history = new Map<string, { assessment: Assessment; base: string }>();
+  const history = new Map<string, { assessment: Assessment; base: string;head:string }>();
   const jobs = new Map<string, Record<string, unknown>>();
   const receipts = new Map<string, { body: string; result: Record<string, unknown> }>();
   return serveStdio(() => {
@@ -41,7 +43,10 @@ export async function serve(host: LocalHost, project = "local") {
     }));
     // Serialize local operations to bind each idempotency key before another request can reuse it.
     let tail = Promise.resolve();
+    let queued=0;
     server.setRequestHandler("tools/call", async (req) => {
+      if(queued>=8)return {isError:true,content:[{type:"text",text:"session_busy_retry"}]};
+      queued++;
       const run = async () => {
         try {
           host.authorize();
@@ -58,10 +63,9 @@ export async function serve(host: LocalHost, project = "local") {
             if (replay.body !== body) throw new Error("idempotency_key_conflict");
             result = replay.result;
           } else if (name === "doc_inspect") {
-            const a = await host.check("HEAD", "HEAD");
             result = {
               project_id: project,
-              policy_digest: a.report.policy_digest,
+              policy_digest: await host.inspect(),
               engine_version: ENGINE_VERSION,
               adapters: [
                 "markdown",
@@ -73,13 +77,13 @@ export async function serve(host: LocalHost, project = "local") {
                 "graphql",
               ],
               allowed_operations: tools.map((t) => t.name),
-              semantic_available: false,
+              semantic_available: !!host.review,
               write_available: !!host.write,
             };
           } else if (name === "doc_check") {
             const a = await host.check(String(args.base), String(args.head));
-            if (history.size >= 8) history.delete(history.keys().next().value!);
-            history.set(a.report.evaluation_id, { assessment: a, base: String(args.base) });
+            if (history.size >= 4) history.delete(history.keys().next().value!);
+            history.set(a.report.evaluation_id, { assessment: a, base: String(args.base),head:String(args.head) });
             result = { ...a.report };
           } else if (name === "doc_explain") {
             const item = [...history.values()].find((x) =>
@@ -137,15 +141,24 @@ export async function serve(host: LocalHost, project = "local") {
               ids.length === 1
                 ? saved.assessment.proposals.find((p) => p.finding_ids.includes(String(ids[0])))
                 : undefined;
-            const ok = !semantic && !!p;
+            if(semantic && name==="doc_propose" && ids.length!==1)throw new Error("one_scoped_finding_required");
+            let reviewed:{decision:string|null;report:EvaluationReport}|undefined;
+            let problem="provider_unavailable";
+            if(semantic && host.review && args.execution==="local_provider"){
+              try {reviewed=await host.review({base:saved.base,head:saved.head,assessment:saved.assessment,provider:String(args.provider_profile_id),grant:String(args.egress_grant_id),budget:Number(args.budget_usd),idempotency:id,finding:ids.length===1?String(ids[0]):undefined})}
+              catch(e){problem=e instanceof Error&&/^[a-z_]{1,90}$/.test(e.message)?e.message:"provider_unavailable_or_uncertain"}
+            }
+            if(semantic && args.execution==="hosted_service")problem="hosted_execution_unavailable";
+            const validPatch=!!p&&(!semantic||reviewed?.decision==="review_reference");
+            const ok=name==="doc_review"?reviewed?.report.completed===true:validPatch;
             const jobId = await digest(body);
             result = {
               project_id: project,
               job_id: jobId,
               kind: name === "doc_review" ? "semantic_review" : "proposal",
               state: ok ? "succeeded" : "incomplete",
-              evaluation: null,
-              proposal: ok
+              evaluation: name==="doc_review"?(reviewed?.report??null):null,
+              proposal: name==="doc_propose" && validPatch && p
                 ? {
                     proposal_id: p.id,
                     proposal_digest: p.proposal_digest,
@@ -168,9 +181,9 @@ export async function serve(host: LocalHost, project = "local") {
               error: ok
                 ? null
                 : {
-                    code: semantic ? "provider_unavailable" : "no_validated_proposal",
+                    code: semantic ? (reviewed?"insufficient_evidence":problem) : "no_validated_proposal",
                     message: semantic
-                      ? "No approved local semantic provider is configured."
+                      ? "Advisory review could not produce an authorized action for this snapshot."
                       : "Select one finding with a validated patch.",
                     retryable: false,
                   },
@@ -195,7 +208,7 @@ export async function serve(host: LocalHost, project = "local") {
           return { isError: true, content: [{ type: "text" as const, text: code }] };
         }
       };
-      const pending = tail.then(run);
+      const pending = tail.then(run).finally(()=>{queued--});
       tail = pending.then(
         () => {},
         () => {},
@@ -206,5 +219,5 @@ export async function serve(host: LocalHost, project = "local") {
       );
     });
     return server;
-  });
+  },{transport:new StdioServerTransport(process.stdin,process.stdout,{maxBufferSize:65536})});
 }

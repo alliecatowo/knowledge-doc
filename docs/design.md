@@ -1,0 +1,19 @@
+# Product design review
+
+The December 4 review examined the public landing page, sample, checker, and sign-in in isolated Chromium at 1440 × 960 and 390 × 844. The workspace and billing views used synthetic account responses. Baseline images are in the workspace under `.local/design/before`. The synthetic account shows an accessible preview repository and a Free plan.
+
+| Observation | Design decision |
+| --- | --- |
+| The landing illustration abbreviates both signatures and cannot establish whether the suggested edit works. | Put the actual two-commit fixture in the first screen. Compare source revisions, inspect the precise changed reference, and run the corrected guide through the same local engine. |
+| A row of format icons and three generic process cards postpone the first usable evidence. | Use one review surface on the landing page. Explain installation alongside the steps a maintainer actually authorizes and show repository limits in a compact price table. |
+| In the mobile checker, the heading and privacy panel consume much of the viewport before the first input. | Put privacy next to the run action and identify each editor by its input. Keep the control and result accessible without horizontal page scrolling. |
+| The workspace repeats the selected workspace, page name and an explanatory promotional banner. | Let the repository list lead. Put activity or a concrete first action in the space below it. Reuse this hierarchy for findings, policy, access and billing. |
+| Serif display copy, pale card stacks and equally prominent badges make marketing and operational controls hard to distinguish. | Use a self-hosted sans display face, tabular monospace evidence, ink navigation and one cobalt action color. Reserve status colors for actual outcomes. |
+
+GitHub Primer connects empty states to the next useful action. Here, an empty repository list leads to installation, whereas a filter with no matches invites a different search. [Primer empty states](https://primer.style/product/ui-patterns/empty-states/)
+
+Stripe Workbench associates an object with its inspector. In this application, the related objects are a public declaration, a guide line and a proposed change. Their paths and revisions stay adjacent to the actual text. [Stripe Workbench](https://docs.stripe.com/workbench/overview)
+
+The GOV.UK Design System advises using plain, specific language for interface controls. Actions in the review use verbs that name their effect, including checking a replacement locally or connecting a repository. [Writing for user interfaces](https://design-system.service.gov.uk/styles/writing-for-user-interfaces/)
+
+Radix supplies keyboard navigation on revision tabs and focus management for modal dialogs. Use native selects for short, single-choice inputs. Check the final layout with keyboard input, dark mode, narrow screens and automated accessibility analysis. [Radix tabs](https://www.radix-ui.com/primitives/docs/components/tabs) · [Radix accessibility](https://www.radix-ui.com/primitives/docs/overview/accessibility)

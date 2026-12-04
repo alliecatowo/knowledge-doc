@@ -1,0 +1,52 @@
+# Hosted repository workflows
+
+A GitHub user signs in, creates or opens a workspace, and installs the registered App. Installation state expires after ten minutes and is bound to that user and workspace. Personal-account installation requires a matching GitHub user ID. Organization installation requires an active organization owner. The repository picker shows currently administered repositories available to that installation. Selection starts a read-only assessment.
+
+The Worker uses Better Auth with encrypted GitHub OAuth tokens, a Drizzle SQLite adapter and Cloudflare D1. Repository reads require an active workspace membership, an explicit repository grant, current GitHub access and a current installation for the same numeric repository. A billing member can manage the subscription without receiving repository data. The Worker uses repository-scoped installation tokens when acquiring Git objects or performing writes.
+
+## Review and maintenance
+
+1. Open an assessment to inspect its scope, reader impact, source revision, file digest and evidence.
+2. Review the effective policy. Activate maintenance to approve recurring PRs under that policy digest. Pausing the repository prevents new publication.
+3. Inspect an individual proposal and approve its exact content and source revision. Publishing creates a reviewed PR on a new `docbot/` branch. The service never merges the PR.
+4. A later scheduled assessment may prepare a PR under the previously approved digest. The default window opens Monday at 09:00 UTC. Repository policy can configure a five-field cron expression, IANA timezone, window length and minimum interval.
+5. Reassess when a source revision or the policy changes. A change that edits its own policy is evaluated under its parent policy and publication is withheld. The next assessment with a stable trusted policy can be approved.
+
+A publication resolves the default branch immediately before creating a branch and PR. The commit is built from immutable Git objects and each file's preimage. The service only creates refs. A human-modified branch remains intact. A retry identifies a managed PR by repository, branch, target, App identity and effect marker. A repository permits one open or in-progress maintenance PR. Signed close events release that slot.
+
+The hosted adapter inspects up to 18 regular files per snapshot, 64 KiB per file and 768,000 candidate bytes. It fetches immutable blobs, skips symlinks and excluded paths, and executes no project code. File-limit or unsupported scope findings carry incomplete coverage. Truncated trees or unreadable trusted configuration prevent publication. Use a narrower policy or the local CLI for a larger scope.
+
+## Optional repository features
+
+- An owner can request a dedicated configuration proposal for a single canonical policy file. Reviewers see its diff before a human merges it.
+- In a paid workspace or self-hosted deployment, a repository administrator can prepare a Zola scaffold or request public source documentation patches. Source documentation requires repository policy opt-in. The writer validates the AST-scoped comment or docstring edit again before creating its PR. Zola prepares site files for review. Publishing the site remains a separate owner action.
+- A workspace owner can invite a GitHub account by numeric ID and grant specific repository roles. Each recipient signs in with the invited GitHub identity. Granting a workspace or repository role does not expand upstream GitHub permissions.
+- Pull request review requires a repository activation with review enabled and a GitHub installation granting Checks write permission. Signed events for the default target branch select same-repository PRs, pin the merge base and head, and use policy from the trusted target commit. An advisory check summarizes coverage and links the assessment. Fork PRs are outside the hosted review adapter. A clean review produces no discussion comment.
+- When approved policy explicitly enables the issue dashboard and the installation grants Issues write permission, maintenance creates one issue linking the current workspace. Maintainers can pin and edit that issue. The service does not overwrite human text. An uncertain creation is reconciled by its durable marker. A workspace can continue using the web dashboard without Issues access.
+
+GitHub permissions are installation-wide. Contents write and Pull requests write grant repository-wide capabilities even though the writer applies narrower path and action checks. Membership read supports organization ownership checks. Email read supports GitHub login. No Pages, Actions workflow write or repository administration permission is required by the core App.
+
+## Operation and recovery
+
+`WRITES_ENABLED=false` stops new GitHub branch, PR, check and issue effects. It does not prevent read-only evaluation. `CHECKOUT_ENABLED` independently controls new subscription checkout. Configure the app origin and credentials for each deployment. The GitHub callback is `/api/auth/callback/github`, installation setup is `/connect`, and signed deliveries target `/webhooks/github`.
+
+A signed GitHub delivery commits a hashed receipt and routed work in one D1 batch. Queue messages contain short work IDs. Consumers reload current state, lease work, retry dependency failures and use generation checks after revocation. The five-minute scheduler repairs missed outbox sends, dispatches eligible maintenance, reconciles feedback and processes retention. The database distinguishes accepted, running, failed and completed work. After permissions change, rebind the installation and select the repository again.
+
+Versioned D1 migrations create application and authentication state. Restore the current deletion/revocation controls before admitting traffic to a restored database. Workspace deletion immediately blocks tenant access, cancels scoped billing as part of purge, deletes R2 objects and removes tenant rows. GitHub PRs already created and processor records are managed at their respective providers. Owner-requested exports expire after one hour. Source-bearing exports require live repository access both when generated and when downloaded.
+
+## Verification
+
+Run the backend suite from a clean checkout after installing the mise toolchain and workspace dependencies.
+
+```sh
+mise exec -- pnpm --filter @doc-maintain/api typecheck
+mise exec -- pnpm --filter @doc-maintain/api test
+```
+
+The suite exercises signed sessions, one-time installation claims, current repository authority, duplicate deliveries, immutable Git objects, stale bases, edited branches, reconciliation after an uncertain PR creation, authoring entitlements, PR review, dashboard ownership, export and purge. A compiled workerd test covers the RSA key format returned by GitHub App registration and the Worker's supported outbound fetch redirect mode. Billing and advisory providers have separate verification requirements.
+
+During the December 4, 2026 staging rehearsal, a signed-in maintainer selected a private synthetic GitHub repository and completed one staged D1/Queues/R2 assessment. It returned one finding and one proposed change. After activation and approval, the actual GitHub App opened one PR, with the external URL recorded by the writer. Fixture results for optional Checks, Issues and authoring capabilities remain distinct from that live maintenance receipt.
+
+In the same rehearsal, the signed-in owner downloaded a metadata export and repeated the export in an isolated workspace. The owner entered that workspace’s name to request deletion. After the queued purge, D1 showed a completed deletion tombstone and zero workspace, membership or export-job rows. R2 confirmed removal of the previously downloaded export object. The original workspace’s draft PR remained open.
+
+Platform references cover [GitHub App permissions](https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/choosing-permissions-for-a-github-app), [Better Auth GitHub login](https://better-auth.com/docs/authentication/github), [D1 batch transactions](https://developers.cloudflare.com/d1/worker-api/d1-database/) and [Cloudflare Workers cryptography](https://developers.cloudflare.com/workers/runtime-apis/nodejs/crypto/).

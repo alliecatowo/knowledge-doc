@@ -29,22 +29,22 @@ export function Badge({ value }: { value: string }) {
     'succeeded',
     'active',
     'pass',
-    'verified_drift',
     'validated',
     'approved',
     'open',
     'complete',
   ].includes(value)
-    ? 'green'
-    : ['incomplete', 'warn', 'possible_drift', 'needs_owner', 'past_due', 'paused', 'grace'].includes(value)
+    ? 'positive'
+    : ['verified_drift', 'incomplete', 'warn', 'possible_drift', 'needs_owner', 'past_due', 'paused', 'grace'].includes(value)
       ? 'amber'
       : ['error', 'failed', 'revoked', 'fail'].includes(value)
         ? 'red'
         : ''
+  const label = value === 'verified_drift' ? 'Verified mismatch' : value === 'possible_drift' ? 'Possible mismatch' : human(value)
   return (
     <span className={'badge ' + tone}>
-      <Circle size={7} fill="currentColor" aria-hidden />
-      {human(value)}
+      {tone === 'positive' ? <Check size={11} aria-hidden/> : <Circle size={7} fill="currentColor" aria-hidden />}
+      {label.charAt(0).toUpperCase() + label.slice(1)}
     </span>
   )
 }

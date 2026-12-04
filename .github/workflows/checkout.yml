@@ -1,0 +1,47 @@
+name: Production checkout
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        type: choice
+        description: Open or close new production subscriptions
+        options: [close, open]
+        default: close
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: deploy-prod
+  cancel-in-progress: false
+jobs:
+  checkout:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: prod
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4
+      - run: mise run setup
+      - name: Change checkout availability
+        env:
+          ACTION: ${{ inputs.action }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          STRIPE_PROVISION_KEY: ${{ secrets.STRIPE_CATALOG_READ_KEY }}
+          STRIPE_ACCOUNT_ID: ${{ vars.STRIPE_ACCOUNT_ID }}
+          AUTOMATIC_TAX: ${{ vars.STRIPE_AUTOMATIC_TAX }}
+          TAX_BEHAVIOR: ${{ vars.STRIPE_TAX_BEHAVIOR }}
+        shell: bash
+        run: |
+          if [[ "$ACTION" == close ]]; then
+            node scripts/stripe-setup.mjs --env prod --close-sales
+          else
+            [[ "$TAX_BEHAVIOR" == inclusive || "$TAX_BEHAVIOR" == exclusive ]]
+            [[ "$AUTOMATIC_TAX" == true || "$AUTOMATIC_TAX" == false ]]
+            flags=(--tax-behavior "$TAX_BEHAVIOR")
+            if [[ "$AUTOMATIC_TAX" == true ]]; then flags+=(--automatic-tax); fi
+            node scripts/stripe-setup.mjs --env prod --open-sales --approved-release "$GITHUB_SHA" "${flags[@]}"
+          fi

@@ -1,17 +1,13 @@
 import { useState } from 'react'
 import {
   ArrowUpRight,
-  CreditCard,
   Download,
-  LockKeyhole,
-  ShieldCheck,
   SlidersHorizontal,
   Wallet,
 } from 'lucide-react'
 import {
   api,
   date,
-  human,
   safeExternal,
   useResource,
   wsPath,
@@ -22,6 +18,7 @@ import {
 import { Badge, Dialog, Empty, Fault, Loading, useAction } from '../components/common'
 import { Button } from '../components/ui/button'
 import { planTitle } from './Landing'
+import { ProviderKeys } from './Provider'
 import { Team } from './Team'
 import { navigate } from '../lib/nav'
 
@@ -39,10 +36,21 @@ export function Billing({
   if (bill.error) return <Fault error={bill.error} retry={bill.refresh} />
   if (!bill.data) return <Loading>Loading subscription…</Loading>
   const account = bill.data
+  const currentPlan = catalog.data?.plans.find((plan) => plan.plan_id === account.plan_id)
+  const checkoutAvailable =
+    catalog.data?.checkout_enabled && (account.source === 'none' || account.status === 'canceled')
   const portal = () =>
     act.execute(async () => {
       const r = await api<Model<'Redirect'>>(base + '/billing/portal', { method: 'POST', body: {} })
       location.assign(safeExternal(r.url, ['billing.stripe.com']))
+    })
+  const checkout = (planId: string) =>
+    act.execute(async () => {
+      const res = await api<Model<'Redirect'>>(base + '/billing/checkout', {
+        method: 'POST',
+        body: { plan_id: planId, interval: 'monthly' },
+      })
+      location.assign(safeExternal(res.url, ['checkout.stripe.com']))
     })
   return (
     <>
@@ -56,15 +64,17 @@ export function Billing({
           Your subscription updates here after Stripe confirms any changes.
         </p>
       )}
-      <div className="panel section-body">
-        <span className="eyebrow">
-          <CreditCard size={15} />
-          Current subscription
-        </span>
+      <section className="panel section-body" aria-labelledby="current-plan">
         <div className="title-line">
-          <h2>{planTitle(account.plan_id)} plan</h2>
-          <Badge value={account.status} />
+          <h2 id="current-plan">{planTitle(account.plan_id)} plan</h2>
+          {account.status !== 'free' && <Badge value={account.status} />}
         </div>
+        {currentPlan && (
+          <p>
+            This workspace can maintain up to {currentPlan.active_repositories} active{' '}
+            {currentPlan.active_repositories === 1 ? 'repository' : 'repositories'}.
+          </p>
+        )}
         {account.renews_at && <p>Current billing period ends {date(account.renews_at)}.</p>}
         {['past_due', 'grace', 'paused'].includes(account.status) && (
           <p>Review your invoices and payment method in the customer portal to restore billing.</p>
@@ -74,58 +84,57 @@ export function Billing({
             Manage subscription and invoices <ArrowUpRight size={16} />
           </Button>
         )}
-      </div>
+      </section>
       {catalog.error ? (
         <Fault error={catalog.error} retry={catalog.refresh} />
       ) : !catalog.data ? (
         <Loading>Loading plans…</Loading>
       ) : (
         <>
-          <h2 className="sub-heading">Workspace plans</h2>
+          <h2 id="plan-comparison" className="sub-heading">
+            Compare plans
+          </h2>
           <p className="help">
             {catalog.data.checkout_enabled
               ? catalog.data.mode === 'test'
-                ? 'Test mode. Use Stripe sandbox payment details.'
-                : 'Monthly subscriptions renew until canceled. Manage cancellation in the customer portal.'
-              : 'Paid checkout is closed. Planned monthly prices are shown below.'}
+                ? 'Sandbox checkout accepts Stripe test payment details. No money changes hands.'
+                : 'Plans renew monthly. You can change or cancel your subscription in the Stripe customer portal.'
+              : 'Paid plans are unavailable. Prices below show the planned monthly rates.'}
           </p>
-          <div className="billing-plans">
-            {catalog.data.plans.map((p) => (
-              <div key={p.plan_id} className="panel price">
-                <h3>{planTitle(p.plan_id)}</h3>
-                <p className="amount">
-                  ${p.monthly_cents / 100}
-                  <small>/mo</small>
-                </p>
-                <p>
-                  {p.active_repositories} active {p.active_repositories === 1 ? 'repository' : 'repositories'}
-                </p>
-                {p.plan_id === account.plan_id ? (
-                  <span className="badge">Current plan</span>
-                ) : p.plan_id !== 'free' && (account.source === 'none' || account.status === 'canceled') ? (
-                  <Button
-                    disabled={!catalog.data?.checkout_enabled || act.pending}
-                    variant="outline"
-                    size="small"
-                    onClick={() =>
-                      void act.execute(async () => {
-                        const res = await api<Model<'Redirect'>>(base + '/billing/checkout', {
-                          method: 'POST',
-                          body: { plan_id: p.plan_id, interval: 'monthly' },
-                        })
-                        location.assign(safeExternal(res.url, ['checkout.stripe.com']))
-                      })
-                    }
-                  >
-                    {catalog.data?.checkout_enabled ? 'Choose ' + planTitle(p.plan_id) : 'Checkout closed'}
-                  </Button>
-                ) : null}
-              </div>
-            ))}
-          </div>
+          <table className="my-4 w-full border-collapse text-left text-sm" aria-labelledby="plan-comparison">
+            <thead>
+              <tr className="border-y border-[var(--line)] text-[var(--muted)]">
+                <th scope="col" className="py-3 pr-2 font-medium">Plan</th>
+                <th scope="col" className="px-2 font-medium">Monthly price (USD)</th>
+                <th scope="col" className="pl-2 text-right font-medium">Active repositories</th>
+              </tr>
+            </thead>
+            <tbody>
+              {catalog.data.plans.map((p) => (
+                <tr key={p.plan_id} className="border-b border-[var(--line)]">
+                  <th scope="row" aria-label={planTitle(p.plan_id)} className="py-3 pr-2 font-semibold">
+                    {planTitle(p.plan_id)}
+                    {checkoutAvailable && p.plan_id !== account.plan_id && p.plan_id !== 'free' && (
+                      <div className="mt-2">
+                        <Button
+                          disabled={act.pending}
+                          variant="outline"
+                          size="small"
+                          onClick={() => void checkout(p.plan_id)}
+                        >
+                          Choose {planTitle(p.plan_id)}
+                        </Button>
+                      </div>
+                    )}
+                  </th>
+                  <td className="px-2 tabular-nums">${p.monthly_cents / 100}</td>
+                  <td className="pl-2 text-right tabular-nums">{p.active_repositories}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
           <p className="help">
-            Repository allowances apply to active maintenance. Model-provider spend and hosted analysis usage
-            are tracked separately.
+            Usage shows hosted analysis units and model-provider costs separately from the subscription.
           </p>
         </>
       )}
@@ -138,6 +147,7 @@ export function Usage({ workspace }: { workspace: Model<'Workspace'> }) {
     used = useResource<Model<'Usage'>>(base + '/usage'),
     budget = useResource<Model<'Budget'>>(base + '/budget'),
     act = useAction()
+  const uncertain=useResource<List<{id:string;state:string;created_at:string}>>(budget.data?.reserved_micro_usd?base+'/inference/usage':null)
   const [limit, setLimit] = useState('')
   const dollars = (n: number) =>
     new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 4 }).format(
@@ -189,6 +199,8 @@ export function Usage({ workspace }: { workspace: Model<'Workspace'> }) {
             {dollars(budget.data.settled_micro_usd)} settled · {dollars(budget.data.reserved_micro_usd)}{' '}
             reserved · {budget.data.analysis_units_remaining} hosted units remaining
           </p>
+          {uncertain.error && <Fault error={uncertain.error} retry={uncertain.refresh}/>}
+          {uncertain.data?.data.map(entry=><p key={entry.id} className="notice">OpenAI review {entry.id.slice(0,12)} · {entry.state==='uncertain'?'Provider outcome unknown; the maximum remains reserved pending reconciliation.':'Dispatch recorded; awaiting provider confirmation.'}</p>)}
           {['owner', 'admin'].includes(workspace.role) && (
             <form
               onSubmit={(e) => {
@@ -242,26 +254,19 @@ function Privacy({ workspace }: { workspace: Model<'Workspace'> }) {
     return (
       <div className="panel section-body">
         <h2>Workspace data</h2>
-        <p>
-          Your workspace owner can request an export or deletion. Review the public data handling summary for
-          retention and processing details.
-        </p>
+        <p>Ask a workspace owner to export or delete this workspace.</p>
         <a className="text-link" href="/data-handling.html">
-          Read data handling
+          How repository data is handled
         </a>
       </div>
     )
   return (
     <>
       <div className="panel section-body">
-        <span className="eyebrow">
-          <LockKeyhole size={15} />
-          Privacy and data
-        </span>
         <h2>Export your workspace</h2>
         <p>
-          Download workspace metadata. You can opt in to include accessible repository details and their
-          latest assessments. Download links expire after one hour.
+          Download the workspace’s metadata. You can include details and recent assessments from repositories
+          you can access. The download link is valid for one hour.
         </p>
         <label className="check-field">
           <input
@@ -306,14 +311,17 @@ function Privacy({ workspace }: { workspace: Model<'Workspace'> }) {
           </div>
         )}
         {act.feedback}
+        <p className="help">
+          <a className="text-link" href="/data-handling.html">How repository data is handled</a>
+        </p>
       </div>
       {workspace.role === 'owner' && (
         <div className="panel section-body">
           <h2>Delete workspace</h2>
           <p>
-            Request removal of hosted workspace data. GitHub repository files and existing pull requests
-            remain under your control. Deletion requests cancellation of the workspace’s Stripe subscription.
-            You can remove the GitHub App separately in GitHub.
+            Deleting this workspace removes access immediately and schedules its data for deletion. It also
+            requests cancellation of the workspace’s Stripe subscription. GitHub keeps the repositories and
+            pull requests. You can uninstall the app in GitHub.
           </p>
           <Button variant="danger" onClick={() => setDeleting(true)}>
             Delete workspace
@@ -372,17 +380,7 @@ export function Settings({ workspace }: { workspace: Model<'Workspace'> }) {
       ) : tab === 'Members' ? (
         <Team workspace={workspace} />
       ) : (
-        <div className="panel section-body">
-          <span className="eyebrow">
-            <ShieldCheck size={15} />
-            Model processing
-          </span>
-          <h2>Deterministic analysis</h2>
-          <p>
-            The hosted checks run without submitting repository content to a model provider. Semantic analysis
-            and bring-your-own-key processing are unavailable on this deployment.
-          </p>
-        </div>
+        <ProviderKeys workspace={workspace}/>
       )}
     </>
   )
@@ -398,18 +396,31 @@ export function Activity({ workspace }: { workspace: Model<'Workspace'> }) {
         audit.data.data.map((e) => (
           <div className="list-row" key={e.id}>
             <span>
-              <strong>{e.summary}</strong>
-              <small>
-                {human(e.action)} · {date(e.at)}
-              </small>
+              <strong>{eventSummary(e)}</strong>
+              <small><time dateTime={e.at}>{date(e.at)}</time></small>
             </span>
           </div>
         ))
       ) : (
-        <Empty title="No recorded events">
-          Workspace activity appears after an authorized action occurs.
+        <Empty title="No activity yet">
+          Changes to spending caps, provider keys, and processing permissions appear here.
         </Empty>
       )}
     </section>
   )
+}
+
+const eventLabels: Record<string, string> = {
+  'workspace.created': 'Workspace created',
+  'budget.updated': 'Spending cap updated',
+  'credential.created': 'Provider key added',
+  'credential.rotated': 'Provider key replaced',
+  'credential.revoked': 'Provider key revoked',
+  'processing_consent.approved': 'Provider processing approved',
+  'processing_consent.revoked': 'Provider processing permission revoked',
+}
+
+function eventSummary(event: Model<'AuditEvent'>) {
+  if (event.summary && event.summary !== event.action) return event.summary
+  return eventLabels[event.action] ?? event.action.replace(/[._]/g, ' ').replace(/^./, (letter) => letter.toUpperCase())
 }

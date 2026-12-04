@@ -36,5 +36,5 @@ jobs:
         run: |
           test -n "$CLOUDFLARE_API_TOKEN"
           pnpm exec wrangler d1 migrations apply DB --remote -c "wrangler.$TARGET.json"
-          pnpm exec wrangler deploy -c "wrangler.$TARGET.json"
+          pnpm exec wrangler deploy -c "wrangler.$TARGET.json" --var "RELEASE_SHA:$GITHUB_SHA" --tag "$GITHUB_SHA"
       - run: node scripts/verify-deploy.mjs --env "$TARGET"

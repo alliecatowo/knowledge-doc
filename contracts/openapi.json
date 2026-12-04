@@ -9794,6 +9794,23 @@
           "revision": {
             "type": "integer",
             "minimum": 0
+          },
+          "default_schedule": {
+            "$ref": "./docs-maintenance.schema.json#/properties/schedule"
+          },
+          "minimum_schedule_interval_hours": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "schedule": {
+            "anyOf": [
+              {
+                "$ref": "./docs-maintenance.schema.json#/properties/schedule"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -9828,6 +9845,12 @@
           },
           "recurring_write_consent": {
             "type": "boolean"
+          },
+          "expected_schedule_cron": {
+            "type": "string",
+            "minLength": 9,
+            "maxLength": 100,
+            "description": "Expected effective cron reviewed on the consent screen. A changed plan default requires refreshed approval."
           }
         },
         "required": [

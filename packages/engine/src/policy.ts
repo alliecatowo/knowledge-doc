@@ -1,4 +1,3 @@
-import picomatch from "picomatch";
 import { parseDocument } from "yaml";
 import validate from "./generated/validated-policy.mjs";
 import type { DocKind, Finding, Policy, Scope, SourceFile } from "./types.ts";
@@ -33,8 +32,9 @@ export function canonical(input: unknown): string {
     );
   return JSON.stringify(input);
 }
-export async function digest(text: string): Promise<string> {
-  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+export const digest = (text:string) => hashBytes("SHA-256",new TextEncoder().encode(text));
+export async function hashBytes(algorithm: "SHA-1"|"SHA-256",data:Uint8Array):Promise<string> {
+  const bytes = await crypto.subtle.digest(algorithm,data.slice().buffer);
   return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 export function stableId(hash: string) {
@@ -56,8 +56,7 @@ export function safePath(path: string): boolean {
     !!path &&
     path.length <= 1000 &&
     path === path.normalize("NFC") &&
-    // eslint-disable-next-line no-control-regex
-    !/[\\\x00-\x1f\x7f:]/.test(path) &&
+    !/[\\:\p{Cc}\p{Cf}]/u.test(path) &&
     path
       .split("/")
       .every((p) => !!p && p !== "." && p !== ".." && !/[ .]$/.test(p) && !/^\.git(?:$|~)/i.test(p))
@@ -67,21 +66,31 @@ export function secretOrVendor(path: string): boolean {
   return path
     .split("/")
     .some((p) =>
-      /^(?:node_modules|vendor|dist|build|\.venv|venv|\.env(?:\..*)?|\.ssh|\.aws|\.npmrc|\.pypirc|credentials(?:\..*)?|id_(?:rsa|ed25519)(?:\.pub)?|.*\.(?:pem|key|p12|pfx))$/i.test(
+      /^(?:node_modules|vendor|dist|build|\.venv|venv|(?:.*\.)?env(?:\..*)?|\.env(?:\..*)?|\.netrc|secrets?(?:\..*)?|\.ssh|\.aws|\.npmrc|\.pypirc|credentials(?:\..*)?|id_(?:rsa|ed25519)(?:\.pub)?|.*\.(?:pem|key|p12|pfx))$/i.test(
         p,
       ),
     );
 }
-export function match(path: string, patterns: readonly string[] = []): boolean {
-  return patterns.some((pattern) =>
-    picomatch.isMatch(path, pattern, {
-      dot: true,
-      noext: true,
-      nobrace: true,
-      nocase: false,
-      nonegate: true,
-    }),
-  );
+// Match repository globs as tokens. No user pattern is compiled as a regular expression.
+// A remembered star retries a later literal at the next position, with bounded indices.
+function wildcard(input:string|readonly string[],pattern:string|readonly string[],star:string,equal:(a:string,b:string)=>boolean):boolean {
+  let i=0,j=0,lastStar=-1,retry=0;
+  while(i<input.length){
+    if(j<pattern.length && pattern[j]===star){lastStar=j++;retry=i}
+    else if(j<pattern.length && equal(input[i]!,pattern[j]!)){i++;j++}
+    else if(lastStar>=0){j=lastStar+1;i=++retry}
+    else return false;
+  }
+  while(pattern[j]===star)j++;
+  return j===pattern.length;
+}
+function matchesSegment(name:string,pattern:string):boolean {
+  if(!pattern.includes("*")&&!pattern.includes("?"))return name===pattern;
+  return wildcard(name,pattern,"*",(a,b)=>a===b||b==="?")
+}
+export function match(path:string,patterns:readonly string[]=[]):boolean {
+  const parts=path.split("/");
+  return patterns.some(p=>wildcard(parts,p.split("/"),"**",matchesSegment));
 }
 export function inScope(path: string, scope: Scope): boolean {
   return (
@@ -90,13 +99,18 @@ export function inScope(path: string, scope: Scope): boolean {
 }
 export function validatePolicy(value: unknown): Policy {
   if (!validate(value)) throw new Error("invalid_policy");
-  return value as Policy;
+  const policy=value as Policy;
+  // Reject unsupported syntax explicitly. Silently reading a complex protected
+  // glob as literal text would weaken the owner's write boundary.
+  const patterns=[...policy.docs.include,...(policy.docs.exclude??[]),...(policy.docs.protected??[]),...(policy.docs.generated??[]),...policy.source.include,...(policy.source.exclude??[]),...(policy.docs.sections??[]).map(s=>s.path),...(policy.mappings??[]).flatMap(m=>[...m.sources,...m.documents]),...(policy.source_docstrings?.include??[]),...(policy.source_docstrings?.exclude??[])];
+  if(patterns.some(p=>/[{}[\]]|[!@?*+]\(/.test(p)))throw new Error("unsupported_policy_glob");
+  return policy;
 }
 export function readPolicy(files: SourceFile[], supplied?: unknown): Policy {
   if (supplied !== undefined) return validatePolicy(supplied);
   const configs = files.filter((f) => /^(?:\.github\/)?docs-maintenance\.(?:ya?ml|json)$/.test(f.path));
   if (configs.length > 1) throw new Error("ambiguous_policy");
-  if (!configs[0]) return defaultPolicy;
+  if (!configs[0]) return structuredClone(defaultPolicy);
   if (configs[0].text.length > 128_000) throw new Error("policy_too_large");
   const doc = parseDocument(configs[0].text, { schema: "core", uniqueKeys: true });
   if (doc.errors.length || doc.warnings.length) throw new Error("invalid_policy");

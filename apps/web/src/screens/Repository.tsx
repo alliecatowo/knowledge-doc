@@ -17,6 +17,7 @@ import { api, date, human, useResource, wsPath, type List, type Model } from '..
 import { Badge, Dialog, Empty, Fault, Loading, useAction } from '../components/common'
 import { Button } from '../components/ui/button'
 import { Link, navigate } from '../lib/nav'
+import { RepoConsent, FindingAdvisory } from './Provider'
 import { RepositoryAccess } from './Team'
 import { Authoring, PolicyEditor, PublicationReadiness } from './Authoring'
 import { Diff } from './Sample'
@@ -70,7 +71,7 @@ function EvidenceItem({
   )
 }
 function FindingDetail({
-  base,
+  admin, base,
   id,
   onDone,
   writable,
@@ -83,6 +84,7 @@ function FindingDetail({
   writable: boolean
   repository: string
   run: string
+  admin:boolean
 }) {
   const f = useResource<F>(base + '/findings/' + enc(id) + '?run_id=' + enc(run)),
     [reason, setReason] = useState(''),
@@ -114,6 +116,7 @@ function FindingDetail({
       {finding.evidence_ids.map((e) => (
         <EvidenceItem base={base} id={e} run={finding.run_id} repository={repository} key={e} />
       ))}
+      {admin && finding.rule_id==='api.signature' && <FindingAdvisory base={base} run={finding.run_id} finding={finding.id}/>}
       {writable && (
         <form
           onSubmit={(e) => {
@@ -315,6 +318,7 @@ export function Repository({
   const [detail, setDetail] = useState<{ kind: 'finding' | 'proposal' | 'run'; id: string; run?: string }>(),
     [consent, setConsent] = useState(false)
   const [mapOpen, setMapOpen] = useState('')
+  const [scheduleWrites,setScheduleWrites]=useState(true),[prChecks,setPrChecks]=useState(false)
   const act = useAction()
   const writable = ['owner', 'maintainer', 'admin'].includes(workspace.role)
   const admin = ['owner', 'admin'].includes(workspace.role)
@@ -333,17 +337,18 @@ export function Repository({
     return 'Assessment ' + run.status + '.'
   }
   async function toggle(active: boolean) {
-    if (!policy.data || !activation.data)
-      throw new Error('Refresh the current policy before changing maintenance.')
+    const digest=active?policy.data?.policy_digest:activation.data?.approved_policy_digest
+    if (!digest || !activation.data) throw new Error('Refresh the approval before changing maintenance.')
     await api(base + '/activation', {
       method: 'PATCH',
       revision: activation.data.revision,
       body: {
         state: active ? 'active' : 'paused',
-        maintenance_enabled: active,
-        review_enabled: false,
-        policy_digest: policy.data.policy_digest,
+        maintenance_enabled: active && scheduleWrites,
+        review_enabled: active && prChecks,
+        policy_digest: digest,
         recurring_write_consent: active && consent,
+        ...(active && schedule ? { expected_schedule_cron: schedule.cron } : {}),
       },
     })
     setConsent(false)
@@ -351,12 +356,16 @@ export function Repository({
     return active ? 'Maintenance activated.' : 'Maintenance paused.'
   }
   const title = repo.full_name.split('/').at(-1)
-  const schedule = policy.data?.config.schedule
+  const schedule = policy.data?.config.schedule ?? activation.data?.default_schedule
+  const approvedSchedule = activation.data?.schedule
+  const minimumHours = Math.max(schedule?.minimum_interval_hours ?? 24, activation.data?.minimum_schedule_interval_hours ?? 0)
+  const consentOutdated = activation.data?.approved_policy_digest !== policy.data?.policy_digest ||
+    (approvedSchedule && schedule && (approvedSchedule.cron !== schedule.cron || approvedSchedule.timezone !== schedule.timezone))
   const cadence =
     schedule?.enabled === false
       ? 'Scheduled checks are disabled by the current repository policy.'
       : schedule
-        ? 'Checks follow ' + schedule.cron + ' in ' + schedule.timezone + '.'
+        ? 'Eligible windows follow ' + schedule.cron + ' in ' + schedule.timezone + ', with at least ' + minimumHours + ' hours between scheduled assessments.'
         : 'The default schedule checks each Monday at 09:00 UTC.'
   const allTabs: Record<string, string> = {
     overview: 'Overview',
@@ -390,7 +399,7 @@ export function Repository({
         <span className="grow">
           <strong>{f.summary}</strong>
           <small>
-            {f.rule_id} · {human(f.doc_kind)}
+            {f.rule_id === 'api.signature' ? 'API signature' : human(f.rule_id.replaceAll('.', ' '))} · {human(f.doc_kind)}
           </small>
         </span>
         <Badge value={f.status} />
@@ -596,7 +605,7 @@ export function Repository({
           )}
         </div>
       )}
-      {tab === 'access' && admin && <RepositoryAccess base={base} workspace={workspace} />}
+      {tab === 'access' && admin && <><RepositoryAccess base={base} workspace={workspace} /><RepoConsent workspace={workspace} base={base}/></>}
       {tab === 'authoring' && admin && (
         <Authoring
           base={base}
@@ -627,21 +636,27 @@ export function Repository({
             admin && (
               <div className="actions-section">
                 <h3>Recurring documentation changes</h3>
-                {activation.data.state === 'active' ? (
+                {activation.data.state === 'active' && (
+                  <>
+                  {approvedSchedule && <p>Approved windows follow <code>{approvedSchedule.cron}</code> in {approvedSchedule.timezone}.</p>}
                   <Button
                     variant="outline"
-                    disabled={act.pending || !policy.data}
+                    disabled={act.pending || !activation.data.approved_policy_digest}
                     onClick={() => void act.execute(() => toggle(false))}
                   >
                     <Pause size={14} />
                     Pause maintenance
                   </Button>
-                ) : (
+                  </>
+                )}
+                {(activation.data.state !== 'active' || consentOutdated) && (
                   <>
                     <p>
                       {cadence} Approve the effective policy above to allow scheduled checks to open or update
                       a reviewable documentation pull request. Changes require a human merge.
                     </p>
+                    <label className="check-field"><input type="checkbox" checked={scheduleWrites} onChange={e=>{setScheduleWrites(e.target.checked);setConsent(false)}}/>Scheduled documentation pull requests</label>
+                    <label className="check-field"><input type="checkbox" checked={prChecks} onChange={e=>{setPrChecks(e.target.checked);setConsent(false)}}/>Advisory checks on pull requests (requires GitHub Checks write permission)</label>
                     <label className="check-field">
                       <input
                         type="checkbox"
@@ -651,10 +666,10 @@ export function Repository({
                       I authorize recurring maintenance writes under this policy.
                     </label>
                     <Button
-                      disabled={!consent || !policy.data || act.pending}
+                      disabled={!consent || (!scheduleWrites && !prChecks) || !policy.data || act.pending}
                       onClick={() => void act.execute(() => toggle(true))}
                     >
-                      Activate maintenance
+                      {activation.data.state === 'active' ? 'Approve updated maintenance' : 'Activate maintenance'}
                     </Button>
                   </>
                 )}
@@ -665,9 +680,10 @@ export function Repository({
       )}
       {tab === 'policy' && policy.data && admin && (
         <PolicyEditor
-          key={policy.data.policy_digest}
+          key={policy.data.policy_digest + (activation.data?.default_schedule?.cron ?? '')}
           base={base}
           policy={policy.data}
+          defaultSchedule={activation.data?.default_schedule}
           onQueued={() => {
             runs.refresh()
             navigate(href('runs'))
@@ -690,7 +706,7 @@ export function Repository({
           description={repo.full_name}
         >
           {detail.kind === 'finding' ? (
-            <FindingDetail
+            <FindingDetail admin={admin}
               base={base}
               id={detail.id}
               run={detail.run!}

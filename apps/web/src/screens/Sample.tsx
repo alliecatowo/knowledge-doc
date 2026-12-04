@@ -1,7 +1,7 @@
 import {
   ArrowLeft,
   ArrowRight,
-  BookOpen,
+
   Braces,
   Check,
   ChevronRight,
@@ -9,14 +9,14 @@ import {
   FileCode2,
   FileText,
   GitBranch,
-  GitCompareArrows,
+  GitCommitHorizontal,
   GitPullRequest,
   Layers,
-  ShieldCheck,
+
 } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '../components/ui/button'
-import { Badge, GitHub } from '../components/common'
+import { GitHub } from '../components/common'
 import { Link } from '../lib/nav'
 import { Footer, PublicHeader } from './Landing'
 import beforeSource from '../../../../fixtures/drift/base/src/client.ts?raw'
@@ -51,7 +51,6 @@ export function Diff({ patch }: { patch: string }) {
     </pre>
   )
 }
-const sampleFinding = sample.findings[0]
 const oldLine = guide.split('\n').find((line) => line.startsWith('Declared signature'))!
 const newLine = sample.proposals[0].after.split('\n').find((line) => line.startsWith('Declared signature'))!
 const examplePatch = [
@@ -72,12 +71,12 @@ export function Sample() {
         <div className="shell">
           <Link href="/" className="back">
             <ArrowLeft size={15} />
-            Back to overview
+            Back to home
           </Link>
           <div className="sample-heading">
             <div>
               <span className="eyebrow">
-                <BookOpen size={15} /> Synthetic sample · Read only
+                Sample repository
               </span>
               <h1>Client SDK</h1>
               <div className="meta">
@@ -108,21 +107,12 @@ export function Sample() {
           {tab === 'Finding' ? (
             <div className="review-grid">
               <div className="panel main-panel">
-                <div className="panel-caption">
-                  <GitCompareArrows size={18} /> Finding details
-                </div>
-                <div className="section-body">
-                  <Badge value={sampleFinding.status} />
-                  <h2>{sampleFinding.summary}</h2>
-                  <p>
-                    The client now requires a token. A reader following the API reference would supply only
-                    the endpoint.
-                  </p>
-                  <div className="tags">
-                    <span>Reference</span>
-                    <span>Handwritten</span>
-                    <span>High reader impact</span>
-                  </div>
+                <div className="section-body sample-finding">
+                  <div className="meta"><span><FileText size={15}/>docs/api-reference.md · Line 7</span></div>
+                  <h2>The reference for <code>createClient</code> leaves out a required token.</h2>
+                  <p>The guide still describes the previous signature. A caller following it would pass only an endpoint.</p>
+                  <div className="finding-line"><span>Guide</span><code>{oldLine.split('`')[1]}</code></div>
+                  <div className="finding-line"><span>Source</span><code>{newLine.split('`')[1]}</code></div>
                 </div>
                 <div className="panel-caption">
                   <GitPullRequest size={17} />
@@ -173,13 +163,8 @@ export function Sample() {
                     </pre>
                   </div>
                 </div>
-                <div className="side-note">
-                  <ShieldCheck size={19} />
-                  <div>
-                    <strong>Read-only sample</strong>
-                    <p>Choose your own repository to run an assessment or approve a pull request.</p>
-                  </div>
-                </div>
+                <div className="source-caption"><GitCommitHorizontal size={16}/><code>{(evidence === 'Previous contract' ? sample.report.base_sha : sample.report.head_sha).slice(0,7)}</code>
+                <span>{evidence === 'Previous contract' ? 'Previous revision' : 'Current revision'}</span></div>
               </aside>
             </div>
           ) : tab === 'Documentation map' ? (

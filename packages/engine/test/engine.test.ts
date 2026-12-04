@@ -32,6 +32,7 @@ test("public declaration drift has both immutable observations and one exact cha
     ["L7", "L1", "L1"],
   );
   const fixed = fixture("head");
+  fixed.origin="worktree";
   fixed.files.find((f) => f.path.endsWith(".md"))!.text = a.proposals[0]!.after;
   assert.equal((await evaluate({ base: fixture("base"), head: fixed })).report.status, "pass");
 });
@@ -107,7 +108,7 @@ test("DQ010, DQ015, DQ029 dynamic and truncated required work stays incomplete; 
   assert.equal(a.report.completed, false);
   assert.ok(schema(a.report));
   assert.deepEqual(a.proposals, []);
-  head.files[0]!.text = base.files[0]!.text;
+  head.files[0] = base.files[0]!;
   const b = await evaluate({ base, head });
   assert.equal(b.report.status, "incomplete");
   assert.ok(b.report.coverage!.ratio < 1);
@@ -344,4 +345,20 @@ test("a template literal type that would break inline Markdown cannot produce a 
   const doc={"docs/api-reference.md":"Declared signature: `load(x: string): string`."};
   const a=await run({...doc,"src/a.ts":"export function load(x: string): string {return x}"},{...doc,"src/a.ts":"export function load(x: string): `key-${string}` {return `key-${x}`}"});
   assert.equal(a.findings.length,1);assert.deepEqual(a.proposals,[]);
+});
+test("required changed public contract is incomplete when the prose cannot establish the configured rule",async()=>{
+  const policy={...defaultPolicy,quality_gates:{mode:"required",scope:"new_drift",baseline:{strategy:"merge_base"},fail_on_severity:["high"],on_incomplete:"fail",minimum_coverage:1,checks:{public_api_docs:true}}};
+  const a=await run({"README.md":"See the documentation."},{"README.md":"See the documentation.","src/public.js":"export function ping(host){return host}"},policy);
+  assert.equal(a.report.status,"incomplete");assert.match(a.report.coverage!.limitations[0]!.reason,/no_supported_documentation_claim/);
+});
+test("bounded inventory never certifies missing paths, committed bytes must match actual blob IDs",async()=>{
+  const b=fixture("base"),h=fixture("head");h.paths=Array.from({length:50_001},(_,i)=>"item/"+i);
+  const a=await evaluate({base:b,head:h});assert.equal(a.report.status,"incomplete");assert.deepEqual(a.proposals,[]);
+  h.files[0]!.text+="invalid bytes";await assert.rejects(evaluate({base:b,head:h}),/blob_content_mismatch/);
+});
+test("a protected glob with unsupported syntax is rejected and normal double-star/single-star patterns honor ownership",async()=>{
+  assert.throws(()=>readPolicy([], {...defaultPolicy,docs:{...defaultPolicy.docs,protected:["docs/{a,b}/**"]}}),/unsupported_policy_glob/);
+  const policy={...defaultPolicy,docs:{include:["packages/*/docs/**/*.md"],protected:["packages/private/docs/**"]}};
+  const a=await run({"packages/private/docs/README.md":"old"},{"packages/private/docs/README.md":"new"},policy);
+  assert.equal(a.report.status,"fail");
 });

@@ -4,140 +4,557 @@ import { hasAuthoring } from "./authoring";
 import { requireRepo } from "./access";
 import { page, slicePage } from "./pagination";
 import { body } from "./input";
-import { defaultSchedule, nextWindow, type Schedule } from "./schedule";
+import { defaultScheduleFor, nextWindow, type Schedule } from "./schedule";
 import { rr } from "./workspaces";
-import { activation, findProposal, findRun, findingRows, getArtifact, proposalFields, proposedChanges, requestRun, runFields } from "./runs";
-import { audit, denied, digest, Fault, id, invalid, key, list, now, revision, sql, stale, type Repository, type Run, type Proposal, type Service } from "./types";
-export function registerReviews(app:Hono<Service>) {
-  app.get(rr+"/runs",async c=>{
-    const r=await requireRepo(c);
-    const {size,offset}=page(c);return c.json(slicePage((await sql(c.env.DB,"SELECT * FROM run WHERE workspace_id=? AND repository_id=? AND generation=? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",r.workspace_id,r.id,r.generation,size+1,offset).all<Run>()).results.map(runFields),size,offset));
+import {
+  activation,
+  findProposal,
+  findRun,
+  findingRows,
+  getArtifact,
+  proposalFields,
+  proposedChanges,
+  requestRun,
+  runFields,
+} from "./runs";
+import {
+  audit,
+  denied,
+  digest,
+  Fault,
+  id,
+  invalid,
+  key,
+  list,
+  now,
+  revision,
+  sql,
+  stale,
+  type Repository,
+  type Run,
+  type Proposal,
+  type Service,
+} from "./types";
+export function registerReviews(app: Hono<Service>) {
+  app.get(rr + "/runs", async (c) => {
+    const r = await requireRepo(c);
+    const { size, offset } = page(c);
+    return c.json(
+      slicePage(
+        (
+          await sql(
+            c.env.DB,
+            "SELECT * FROM run WHERE workspace_id=? AND repository_id=? AND generation=? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
+            r.workspace_id,
+            r.id,
+            r.generation,
+            size + 1,
+            offset,
+          ).all<Run>()
+        ).results.map(runFields),
+        size,
+        offset,
+      ),
+    );
   });
-  app.post(rr+"/runs",async c=>{
-    const b=await body(c,"RunRequest"),r=await requireRepo(c,b.mode==="check"?"maintain":"admin");
-    if(b.semantic)throw new Fault(422,"UNSUPPORTED_SCOPE","Semantic inference requires a configured and approved provider.");
-    if(b.mode!=="check")await hasAuthoring(c.env,r.workspace_id);
-    return c.json(runFields(await requestRun(c.env,r,c.get("actor").id,key(c),b.expected_head_sha??null,await digest(JSON.stringify(b)),null,b.mode)),202);
+  app.post(rr + "/runs", async (c) => {
+    const b = await body(c, "RunRequest"),
+      r = await requireRepo(c, b.mode === "check" ? "maintain" : "admin");
+    if (b.semantic)
+      throw new Fault(
+        422,
+        "UNSUPPORTED_SCOPE",
+        "Semantic inference requires a configured and approved provider.",
+      );
+    if (b.mode !== "check") await hasAuthoring(c.env, r.workspace_id);
+    return c.json(
+      runFields(
+        await requestRun(
+          c.env,
+          r,
+          c.get("actor").id,
+          key(c),
+          b.expected_head_sha ?? null,
+          await digest(JSON.stringify(b)),
+          null,
+          b.mode,
+        ),
+      ),
+      202,
+    );
   });
-  app.get(rr+"/runs/:runId",async c=>{const r=await requireRepo(c);return c.json(runFields(await findRun(c.env,r,c.req.param("runId"))));});
-  app.post(rr+"/runs/:runId/cancel",async c=>{
-    const r=await requireRepo(c,"maintain"),run=await findRun(c.env,r,c.req.param("runId"));revision(c,run.revision);
-    const result=await sql(c.env.DB,"UPDATE run SET status='canceled',revision=revision+1,completed_at=? WHERE id=? AND revision=? AND status IN ('running','queued') RETURNING *",now(),run.id,run.revision).first<Run>();
-    if(!result)throw stale();return c.json(runFields(result));
+  app.get(rr + "/runs/:runId", async (c) => {
+    const r = await requireRepo(c);
+    return c.json(runFields(await findRun(c.env, r, c.req.param("runId"))));
   });
-  app.get(rr+"/runs/:runId/report",async c=>{const r=await requireRepo(c),run=await findRun(c.env,r,c.req.param("runId"));return c.json((await getArtifact(c.env,run)).report);});
-  app.get(rr+"/findings",async c=>{
-    const r=await requireRepo(c);let run;try{run=await findRun(c.env,r,c.req.query("run_id"));}catch(e){if(e instanceof Fault && e.status===404 && !c.req.query("run_id"))return c.json(list([]));throw e;}
-    const decisions=(await sql(c.env.DB,"SELECT finding_id,decision,expires_at,revision FROM finding_decision WHERE workspace_id=? AND repository_id=?",r.workspace_id,r.id)
-      .all<{finding_id:string;decision:string;expires_at:string|null;revision:number}>()).results;
-    const rows=(await findingRows(await getArtifact(c.env,run),run)).flatMap(f=>{
-      const d=decisions.find(d=>d.finding_id===f.id);
-      if(d && d.decision!=="reopen" && (!d.expires_at || d.expires_at>now()) && c.req.query("include_suppressed")!=="true")return [];
-      return [{...f,revision:d?.revision??0}];
-    });const {size,offset}=page(c);return c.json(slicePage(rows.slice(offset),size,offset));
+  app.post(rr + "/runs/:runId/cancel", async (c) => {
+    const r = await requireRepo(c, "maintain"),
+      run = await findRun(c.env, r, c.req.param("runId"));
+    revision(c, run.revision);
+    const result = await sql(
+      c.env.DB,
+      "UPDATE run SET status='canceled',revision=revision+1,completed_at=? WHERE id=? AND revision=? AND status IN ('running','queued') RETURNING *",
+      now(),
+      run.id,
+      run.revision,
+    ).first<Run>();
+    if (!result) throw stale();
+    return c.json(runFields(result));
   });
-  app.get(rr+"/findings/:findingId",async c=>{
-    const r=await requireRepo(c),run=await findRun(c.env,r,c.req.query("run_id")),rows=await findingRows(await getArtifact(c.env,run),run);
-    const f=rows.find(v=>v.id===c.req.param("findingId"));if(!f)throw denied();
-    f.revision=await sql(c.env.DB,"SELECT revision FROM finding_decision WHERE workspace_id=? AND repository_id=? AND finding_id=?",r.workspace_id,r.id,f.id).first<number>("revision")??0;
+  app.get(rr + "/runs/:runId/report", async (c) => {
+    const r = await requireRepo(c),
+      run = await findRun(c.env, r, c.req.param("runId"));
+    return c.json((await getArtifact(c.env, run)).report);
+  });
+  app.get(rr + "/findings", async (c) => {
+    const r = await requireRepo(c);
+    let run;
+    try {
+      run = await findRun(c.env, r, c.req.query("run_id"));
+    } catch (e) {
+      if (e instanceof Fault && e.status === 404 && !c.req.query("run_id"))
+        return c.json(list([]));
+      throw e;
+    }
+    const decisions = (
+      await sql(
+        c.env.DB,
+        "SELECT finding_id,decision,expires_at,revision FROM finding_decision WHERE workspace_id=? AND repository_id=?",
+        r.workspace_id,
+        r.id,
+      ).all<{
+        finding_id: string;
+        decision: string;
+        expires_at: string | null;
+        revision: number;
+      }>()
+    ).results;
+    const rows = (
+      await findingRows(await getArtifact(c.env, run), run)
+    ).flatMap((f) => {
+      const d = decisions.find((d) => d.finding_id === f.id);
+      if (
+        d &&
+        d.decision !== "reopen" &&
+        (!d.expires_at || d.expires_at > now()) &&
+        c.req.query("include_suppressed") !== "true"
+      )
+        return [];
+      return [{ ...f, revision: d?.revision ?? 0 }];
+    });
+    const { size, offset } = page(c);
+    return c.json(slicePage(rows.slice(offset), size, offset));
+  });
+  app.get(rr + "/findings/:findingId", async (c) => {
+    const r = await requireRepo(c),
+      run = await findRun(c.env, r, c.req.query("run_id")),
+      rows = await findingRows(await getArtifact(c.env, run), run);
+    const f = rows.find((v) => v.id === c.req.param("findingId"));
+    if (!f) throw denied();
+    f.revision =
+      (await sql(
+        c.env.DB,
+        "SELECT revision FROM finding_decision WHERE workspace_id=? AND repository_id=? AND finding_id=?",
+        r.workspace_id,
+        r.id,
+        f.id,
+      ).first<number>("revision")) ?? 0;
     return c.json(f);
   });
-  app.post(rr+"/findings/:findingId/actions",async c=>{
-    const r=await requireRepo(c,"maintain"),run=await findRun(c.env,r,c.req.query("run_id")),a=await getArtifact(c.env,run),b=await body(c,"FindingAction");
-    const f=(await findingRows(a,run)).find(f=>f.id===c.req.param("findingId"));if(!f)throw denied();
-    const old=await sql(c.env.DB,"SELECT revision FROM finding_decision WHERE workspace_id=? AND repository_id=? AND finding_id=?",r.workspace_id,r.id,f.id).first<number>("revision")??0;
-    revision(c,old);if(b.action==="snooze" && (!b.expires_at || Date.parse(b.expires_at)<=Date.now()))throw invalid("Choose a future expiry for this snooze.");
-    const result=await sql(c.env.DB,`INSERT INTO finding_decision(workspace_id,repository_id,finding_id,decision,reason,expires_at) VALUES(?,?,?,?,?,?)
+  app.post(rr + "/findings/:findingId/actions", async (c) => {
+    const r = await requireRepo(c, "maintain"),
+      run = await findRun(c.env, r, c.req.query("run_id")),
+      a = await getArtifact(c.env, run),
+      b = await body(c, "FindingAction");
+    const f = (await findingRows(a, run)).find(
+      (f) => f.id === c.req.param("findingId"),
+    );
+    if (!f) throw denied();
+    const old =
+      (await sql(
+        c.env.DB,
+        "SELECT revision FROM finding_decision WHERE workspace_id=? AND repository_id=? AND finding_id=?",
+        r.workspace_id,
+        r.id,
+        f.id,
+      ).first<number>("revision")) ?? 0;
+    revision(c, old);
+    if (
+      b.action === "snooze" &&
+      (!b.expires_at || Date.parse(b.expires_at) <= Date.now())
+    )
+      throw invalid("Choose a future expiry for this snooze.");
+    const result = await sql(
+      c.env.DB,
+      `INSERT INTO finding_decision(workspace_id,repository_id,finding_id,decision,reason,expires_at) VALUES(?,?,?,?,?,?)
       ON CONFLICT(workspace_id,repository_id,finding_id) DO UPDATE SET decision=excluded.decision,reason=excluded.reason,expires_at=excluded.expires_at,
-      revision=finding_decision.revision+1 WHERE finding_decision.revision=? RETURNING revision`,r.workspace_id,r.id,f.id,b.action,b.reason,b.action==="snooze"?b.expires_at:null,old).first<number>("revision");
-    if(!result)throw stale();return c.json({...f,revision:result});
+      revision=finding_decision.revision+1 WHERE finding_decision.revision=? RETURNING revision`,
+      r.workspace_id,
+      r.id,
+      f.id,
+      b.action,
+      b.reason,
+      b.action === "snooze" ? b.expires_at : null,
+      old,
+    ).first<number>("revision");
+    if (!result) throw stale();
+    return c.json({ ...f, revision: result });
   });
-  app.get(rr+"/evidence/:evidenceId",async c=>{
-    const r=await requireRepo(c),run=await findRun(c.env,r,c.req.query("run_id")),a=await getArtifact(c.env,run),rows=await findingRows(a,run);
-    const eid=c.req.param("evidenceId")!;for(let i=0;i<rows.length;i++){
-      const n=rows[i].evidence_ids.indexOf(eid);if(n<0)continue;
-      const {path,commit_sha,blob_id,content_digest,locator,excerpt}=a.findings[i].evidence[n];
-      return c.json({id:eid,run_id:run.id,path,commit_sha,blob_id,content_digest,locator,excerpt});
-    } throw denied();
-  });
-  app.post(rr+"/bootstrap-plans",async c=>{
-    const r=await requireRepo(c,"admin"),b=await body(c,"BootstrapPlan");await hasAuthoring(c.env,r.workspace_id);
-    if(b.generator!=="zola")throw new Fault(422,"UNSUPPORTED_SCOPE","Only the Zola scaffold is supported.");
-    const run=await requestRun(c.env,r,c.get("actor").id,key(c),b.expected_head_sha,await digest(JSON.stringify(b)),null,"bootstrap",b);
-    return c.json({id:run.id,kind:"bootstrap",status:run.status,created_at:run.created_at,error_code:run.error_code},202);
-  });
-  app.post(rr+"/policy/proposals",async c=>{
-    const r=await requireRepo(c,"admin"),b=await body(c,"ConfigProposal");
-    if(b.expected_policy_digest!==r.policy_digest || b.expected_head_sha!==r.source_sha)throw stale();
-    try{validatePolicy(b.candidate);}catch{throw invalid("The candidate does not satisfy the configuration schema.");}
-    const run=await requestRun(c.env,r,c.get("actor").id,key(c),b.expected_head_sha,await digest(JSON.stringify(b)),null,"configuration",b);
-    return c.json({id:run.id,kind:"config_proposal",status:run.status,created_at:run.created_at,error_code:run.error_code},202);
-  });
-  app.post(rr+"/publishing/readiness",async c=>{
-    const r=await requireRepo(c,"admin"),b=await body(c,"PublishingDecision"),p=await findProposal(c.env,r,b.proposal_id);
-    if(p.mode!=="bootstrap" || p.proposal_digest!==b.proposal_digest)throw stale();
-    if(!b.explicit_visibility_consent)throw new Fault(403,"PUBLISHING_NOT_AUTHORIZED","Confirm the intended site visibility before preparing publication.");
-    return c.json({ready:false,requires_extra_permissions:["Pages","Administration","Workflows"],public_url:null,
-      instructions:["Review and merge the scaffold PR.","Confirm the repository and the hosting plan support the selected site visibility.","Install a reviewed Zola build workflow and configure GitHub Pages in repository Settings.","Verify the deployed URL and its access controls."]});
-  });
-  app.get(rr+"/activation",async c=>c.json(activation(await requireRepo(c))));
-  app.patch(rr+"/activation",async c=>{
-    const r=await requireRepo(c,"admin"),b=await body(c,"ActivationPatch");revision(c,r.revision);
-    let schedule=defaultSchedule;
-    if(b.state==="active"){
-      if(!b.recurring_write_consent || !r.policy_digest || b.policy_digest!==r.policy_digest)throw new Fault(409,"PUBLISHING_NOT_AUTHORIZED","Review the current policy and approve recurring maintenance first.");
-      const run=await findRun(c.env,r),a=await getArtifact(c.env,run);
-      if(!a.report.completed || a.report.policy_digest!==b.policy_digest || a.policy.enabled===false)throw new Fault(422,"ANALYSIS_INCOMPLETE","Complete an enabled assessment before activation.");
-      schedule=(a.policy as {schedule?:Schedule}).schedule??defaultSchedule;
-      if(b.review_enabled && r.github_permissions.checks!=="write")throw new Fault(422,"UNSUPPORTED_SCOPE","The GitHub installation must grant Checks write access for pull request review.");
+  app.get(rr + "/evidence/:evidenceId", async (c) => {
+    const r = await requireRepo(c),
+      run = await findRun(c.env, r, c.req.query("run_id")),
+      a = await getArtifact(c.env, run),
+      rows = await findingRows(a, run);
+    const eid = c.req.param("evidenceId")!;
+    for (let i = 0; i < rows.length; i++) {
+      const n = rows[i].evidence_ids.indexOf(eid);
+      if (n < 0) continue;
+      const { path, commit_sha, blob_id, content_digest, locator, excerpt } =
+        a.findings[i].evidence[n];
+      return c.json({
+        id: eid,
+        run_id: run.id,
+        path,
+        commit_sha,
+        blob_id,
+        content_digest,
+        locator,
+        excerpt,
+      });
     }
-    const updated=await sql(c.env.DB,`UPDATE repository SET state=?,approved_policy_digest=?,approved_at=?,approved_by=?,revision=revision+1,maintenance_enabled=?,schedule_json=?,next_schedule_at=?,review_enabled=?
+    throw denied();
+  });
+  app.post(rr + "/bootstrap-plans", async (c) => {
+    const r = await requireRepo(c, "admin"),
+      b = await body(c, "BootstrapPlan");
+    await hasAuthoring(c.env, r.workspace_id);
+    if (b.generator !== "zola")
+      throw new Fault(
+        422,
+        "UNSUPPORTED_SCOPE",
+        "Only the Zola scaffold is supported.",
+      );
+    const run = await requestRun(
+      c.env,
+      r,
+      c.get("actor").id,
+      key(c),
+      b.expected_head_sha,
+      await digest(JSON.stringify(b)),
+      null,
+      "bootstrap",
+      b,
+    );
+    return c.json(
+      {
+        id: run.id,
+        kind: "bootstrap",
+        status: run.status,
+        created_at: run.created_at,
+        error_code: run.error_code,
+      },
+      202,
+    );
+  });
+  app.post(rr + "/policy/proposals", async (c) => {
+    const r = await requireRepo(c, "admin"),
+      b = await body(c, "ConfigProposal");
+    if (
+      b.expected_policy_digest !== r.policy_digest ||
+      b.expected_head_sha !== r.source_sha
+    )
+      throw stale();
+    try {
+      validatePolicy(b.candidate);
+    } catch {
+      throw invalid("The candidate does not satisfy the configuration schema.");
+    }
+    const run = await requestRun(
+      c.env,
+      r,
+      c.get("actor").id,
+      key(c),
+      b.expected_head_sha,
+      await digest(JSON.stringify(b)),
+      null,
+      "configuration",
+      b,
+    );
+    return c.json(
+      {
+        id: run.id,
+        kind: "config_proposal",
+        status: run.status,
+        created_at: run.created_at,
+        error_code: run.error_code,
+      },
+      202,
+    );
+  });
+  app.post(rr + "/publishing/readiness", async (c) => {
+    const r = await requireRepo(c, "admin"),
+      b = await body(c, "PublishingDecision"),
+      p = await findProposal(c.env, r, b.proposal_id);
+    if (p.mode !== "bootstrap" || p.proposal_digest !== b.proposal_digest)
+      throw stale();
+    if (!b.explicit_visibility_consent)
+      throw new Fault(
+        403,
+        "PUBLISHING_NOT_AUTHORIZED",
+        "Confirm the intended site visibility before preparing publication.",
+      );
+    return c.json({
+      ready: false,
+      requires_extra_permissions: ["Pages", "Administration", "Workflows"],
+      public_url: null,
+      instructions: [
+        "Review and merge the scaffold PR.",
+        "Confirm the repository and the hosting plan support the selected site visibility.",
+        "Install a reviewed Zola build workflow and configure GitHub Pages in repository Settings.",
+        "Verify the deployed URL and its access controls.",
+      ],
+    });
+  });
+  app.get(rr + "/activation", async (c) => {
+    const r = await requireRepo(c);
+    return c.json(activation(r, await defaultScheduleFor(c.env, r.workspace_id), c.env.DEPLOYMENT_MODE === "selfhost"));
+  });
+  app.patch(rr + "/activation", async (c) => {
+    const r = await requireRepo(c, "admin"),
+      b = await body(c, "ActivationPatch");
+    revision(c, r.revision);
+    const defaultSchedule = await defaultScheduleFor(c.env, r.workspace_id);
+    let schedule = defaultSchedule;
+    if (b.state === "active") {
+      if (
+        !b.recurring_write_consent ||
+        !r.policy_digest ||
+        b.policy_digest !== r.policy_digest
+      )
+        throw new Fault(
+          409,
+          "PUBLISHING_NOT_AUTHORIZED",
+          "Review the current policy and approve recurring maintenance first.",
+        );
+      const run = await findRun(c.env, r),
+        a = await getArtifact(c.env, run);
+      if (
+        !a.report.completed ||
+        a.report.policy_digest !== b.policy_digest ||
+        a.policy.enabled === false
+      )
+        throw new Fault(
+          422,
+          "ANALYSIS_INCOMPLETE",
+          "Complete an enabled assessment before activation.",
+        );
+      schedule =
+        (a.policy as { schedule?: Schedule }).schedule ?? defaultSchedule;
+      if (b.expected_schedule_cron !== undefined && b.expected_schedule_cron !== schedule.cron)
+        throw stale();
+      if (b.review_enabled && r.github_permissions.checks !== "write")
+        throw new Fault(
+          422,
+          "UNSUPPORTED_SCOPE",
+          "The GitHub installation must grant Checks write access for pull request review.",
+        );
+    }
+    const updated = await sql(
+      c.env.DB,
+      `UPDATE repository SET state=?,approved_policy_digest=?,approved_at=?,approved_by=?,revision=revision+1,maintenance_enabled=?,schedule_json=?,next_schedule_at=?,review_enabled=?
       WHERE workspace_id=? AND id=? AND revision=? AND (?='paused' OR state='active' OR ?='selfhost' OR
       (SELECT COUNT(*) FROM repository r WHERE r.workspace_id=repository.workspace_id AND r.state='active') <
       COALESCE((SELECT capacity FROM billing_projection b WHERE b.workspace_id=repository.workspace_id),1)) RETURNING *`,
-      b.state,b.policy_digest,now(),c.get("actor").id,b.state==="active"&&b.maintenance_enabled?1:0,JSON.stringify(schedule),b.state==="active"?nextWindow(schedule,Date.now()):null,b.state==="active"&&b.review_enabled?1:0,r.workspace_id,r.id,r.revision,b.state,c.env.DEPLOYMENT_MODE??"hosted").first<Repository>();
-    if(!updated)throw new Fault(409,"QUOTA_EXCEEDED","The active repository limit or approval revision changed. Refresh the workspace.");
-    await audit(c.env.DB,r.workspace_id,c.get("actor").id,"repository."+b.state,r.id).run();return c.json(activation(updated));
+      b.state,
+      b.policy_digest,
+      now(),
+      c.get("actor").id,
+      b.state === "active" && b.maintenance_enabled ? 1 : 0,
+      JSON.stringify(schedule),
+      b.state === "active" ? nextWindow(schedule, Date.now()) : null,
+      b.state === "active" && b.review_enabled ? 1 : 0,
+      r.workspace_id,
+      r.id,
+      r.revision,
+      b.state,
+      c.env.DEPLOYMENT_MODE ?? "hosted",
+    ).first<Repository>();
+    if (!updated)
+      throw new Fault(
+        409,
+        "QUOTA_EXCEEDED",
+        "The active repository limit or approval revision changed. Refresh the workspace.",
+      );
+    await audit(
+      c.env.DB,
+      r.workspace_id,
+      c.get("actor").id,
+      "repository." + b.state,
+      r.id,
+    ).run();
+    return c.json(activation(updated, defaultSchedule, c.env.DEPLOYMENT_MODE === "selfhost"));
   });
-  app.get(rr+"/policy",async c=>{
-    const r=await requireRepo(c),a=await getArtifact(c.env,await findRun(c.env,r));
-    return c.json({revision:r.revision,policy_digest:a.report.policy_digest,source_sha:a.report.head_sha,capabilities:["static_assessment","maintenance_proposal"],config:a.policy});
+  app.get(rr + "/policy", async (c) => {
+    const r = await requireRepo(c),
+      a = await getArtifact(c.env, await findRun(c.env, r));
+    return c.json({
+      revision: r.revision,
+      policy_digest: a.report.policy_digest,
+      source_sha: a.report.head_sha,
+      capabilities: ["static_assessment", "maintenance_proposal"],
+      config: a.policy,
+    });
   });
-  app.post(rr+"/policy/validate",async c=>{
-    await requireRepo(c,"admin");const b=await body(c,"ConfigValidate");
-    try{validatePolicy(b.candidate);return c.json({valid:true,errors:[],requires_owner_approval:true});}catch{return c.json({valid:false,errors:[{path:"config",code:"INVALID_CONFIG",message:"The policy does not satisfy the configuration schema."}],requires_owner_approval:true});}
+  app.post(rr + "/policy/validate", async (c) => {
+    await requireRepo(c, "admin");
+    const b = await body(c, "ConfigValidate");
+    try {
+      validatePolicy(b.candidate);
+      return c.json({ valid: true, errors: [], requires_owner_approval: true });
+    } catch {
+      return c.json({
+        valid: false,
+        errors: [
+          {
+            path: "config",
+            code: "INVALID_CONFIG",
+            message: "The policy does not satisfy the configuration schema.",
+          },
+        ],
+        requires_owner_approval: true,
+      });
+    }
   });
-  app.get(rr+"/proposals",async c=>{
-    const r=await requireRepo(c);const {size,offset}=page(c);return c.json(slicePage((await sql(c.env.DB,"SELECT * FROM proposal WHERE workspace_id=? AND repository_id=? ORDER BY rowid DESC LIMIT ? OFFSET ?",r.workspace_id,r.id,size+1,offset).all<Proposal>()).results.map(proposalFields),size,offset));
+  app.get(rr + "/proposals", async (c) => {
+    const r = await requireRepo(c);
+    const { size, offset } = page(c);
+    return c.json(
+      slicePage(
+        (
+          await sql(
+            c.env.DB,
+            "SELECT p.* FROM proposal p JOIN run r ON r.id=p.run_id JOIN repository repo ON repo.id=p.repository_id WHERE p.workspace_id=? AND p.repository_id=? AND r.generation=repo.generation ORDER BY p.rowid DESC LIMIT ? OFFSET ?",
+            r.workspace_id,
+            r.id,
+            size + 1,
+            offset,
+          ).all<Proposal>()
+        ).results.map(proposalFields),
+        size,
+        offset,
+      ),
+    );
   });
-  app.get(rr+"/proposals/:proposalId",async c=>{const r=await requireRepo(c);return c.json(proposalFields(await findProposal(c.env,r,c.req.param("proposalId")!)));});
-  app.get(rr+"/proposals/:proposalId/patch",async c=>{
-    const r=await requireRepo(c),p=await findProposal(c.env,r,c.req.param("proposalId")!),result=await proposedChanges(c.env,r,p);
-    const lines=(text:string,mark:string)=>text.replace(/\n$/,"").split("\n").map(x=>mark+x);
-    return c.text(result.files.map(f=>{
-      const old=f.before===null?[]:lines(f.before,"-"),updated=lines(f.after,"+");
-      return [f.before===null?"--- /dev/null":"--- a/"+f.path,"+++ b/"+f.path,"@@ -"+(old.length?"1":"0")+","+old.length+" +1,"+updated.length+" @@",...old,...updated,""].join("\n");
-    }).join(""));
+  app.get(rr + "/proposals/:proposalId", async (c) => {
+    const r = await requireRepo(c);
+    return c.json(
+      proposalFields(await findProposal(c.env, r, c.req.param("proposalId")!)),
+    );
   });
-  app.post(rr+"/proposals/:proposalId/decisions",async c=>{
-    const r=await requireRepo(c,"maintain"),p=await findProposal(c.env,r,c.req.param("proposalId")!),b=await body(c,"ProposalAction");revision(c,p.revision);
-    if(b.expected_head_sha!==p.expected_head_sha || b.proposal_digest!==p.proposal_digest || !["approved","validated"].includes(p.status))throw stale();
-    if(p.mode!=="maintenance")await requireRepo(c,"admin");
-    await proposedChanges(c.env,r,p);
-    const updated=await sql(c.env.DB,"UPDATE proposal SET status=?,revision=revision+1,actor_id=? WHERE id=? AND revision=? RETURNING *",b.action==="approve"?"approved":"rejected",c.get("actor").id,p.id,p.revision).first<Proposal>();
-    if(!updated)throw stale();return c.json(proposalFields(updated));
+  app.get(rr + "/proposals/:proposalId/patch", async (c) => {
+    const r = await requireRepo(c),
+      p = await findProposal(c.env, r, c.req.param("proposalId")!),
+      result = await proposedChanges(c.env, r, p);
+    const lines = (text: string, mark: string) =>
+      text
+        .replace(/\n$/, "")
+        .split("\n")
+        .map((x) => mark + x);
+    return c.text(
+      result.files
+        .map((f) => {
+          const old = f.before === null ? [] : lines(f.before, "-"),
+            updated = lines(f.after, "+");
+          return [
+            f.before === null ? "--- /dev/null" : "--- a/" + f.path,
+            "+++ b/" + f.path,
+            "@@ -" +
+              (old.length ? "1" : "0") +
+              "," +
+              old.length +
+              " +1," +
+              updated.length +
+              " @@",
+            ...old,
+            ...updated,
+            "",
+          ].join("\n");
+        })
+        .join(""),
+    );
   });
-  app.post(rr+"/proposals/:proposalId/publish",async c=>{
-    const r=await requireRepo(c,"maintain"),p=await findProposal(c.env,r,c.req.param("proposalId")!),b=await body(c,"ProposalPublish");revision(c,p.revision);key(c);
-    if(p.mode!=="maintenance")await requireRepo(c,"admin");
-    if(c.env.WRITES_ENABLED!=="true" || r.state!=="active" || !r.maintenance_enabled || r.approved_policy_digest!==p.policy_digest)throw new Fault(403,"PUBLISHING_NOT_AUTHORIZED","Maintenance publishing is paused.");
-    if(b.expected_head_sha!==p.expected_head_sha || b.policy_digest!==p.policy_digest || b.proposal_digest!==p.proposal_digest || p.status!=="approved")throw stale();
-    const out=await c.env.DB.batch([
-      sql(c.env.DB,`UPDATE proposal SET status='publishing',revision=revision+1,actor_id=? WHERE id=? AND revision=? AND status='approved'
-      AND NOT EXISTS(SELECT 1 FROM proposal WHERE repository_id=? AND status IN ('open','publishing'))`,c.get("actor").id,p.id,p.revision,r.id),
-      sql(c.env.DB,"INSERT OR IGNORE INTO job(id,kind,workspace_id,resource_id) SELECT ?,'publish',workspace_id,id FROM proposal WHERE id=? AND status='publishing'",id(),p.id),
+  app.post(rr + "/proposals/:proposalId/decisions", async (c) => {
+    const r = await requireRepo(c, "maintain"),
+      p = await findProposal(c.env, r, c.req.param("proposalId")!),
+      b = await body(c, "ProposalAction");
+    revision(c, p.revision);
+    if (
+      b.expected_head_sha !== p.expected_head_sha ||
+      b.proposal_digest !== p.proposal_digest ||
+      !["approved", "validated"].includes(p.status)
+    )
+      throw stale();
+    if (p.mode !== "maintenance") await requireRepo(c, "admin");
+    await proposedChanges(c.env, r, p);
+    const updated = await sql(
+      c.env.DB,
+      "UPDATE proposal SET status=?,revision=revision+1,actor_id=? WHERE id=? AND revision=? RETURNING *",
+      b.action === "approve" ? "approved" : "rejected",
+      c.get("actor").id,
+      p.id,
+      p.revision,
+    ).first<Proposal>();
+    if (!updated) throw stale();
+    return c.json(proposalFields(updated));
+  });
+  app.post(rr + "/proposals/:proposalId/publish", async (c) => {
+    const r = await requireRepo(c, "maintain"),
+      p = await findProposal(c.env, r, c.req.param("proposalId")!),
+      b = await body(c, "ProposalPublish");
+    revision(c, p.revision);
+    key(c);
+    if (p.mode !== "maintenance") await requireRepo(c, "admin");
+    if (
+      c.env.WRITES_ENABLED !== "true" ||
+      r.state !== "active" ||
+      !r.maintenance_enabled ||
+      r.approved_policy_digest !== p.policy_digest
+    )
+      throw new Fault(
+        403,
+        "PUBLISHING_NOT_AUTHORIZED",
+        "Maintenance publishing is paused.",
+      );
+    if (
+      b.expected_head_sha !== p.expected_head_sha ||
+      b.policy_digest !== p.policy_digest ||
+      b.proposal_digest !== p.proposal_digest ||
+      p.status !== "approved"
+    )
+      throw stale();
+    const out = await c.env.DB.batch([
+      sql(
+        c.env.DB,
+        `UPDATE proposal SET status='publishing',revision=revision+1,actor_id=? WHERE id=? AND revision=? AND status='approved'
+      AND NOT EXISTS(SELECT 1 FROM proposal WHERE repository_id=? AND status IN ('open','publishing'))`,
+        c.get("actor").id,
+        p.id,
+        p.revision,
+        r.id,
+      ),
+      sql(
+        c.env.DB,
+        "INSERT OR IGNORE INTO job(id,kind,workspace_id,resource_id) SELECT ?,'publish',workspace_id,id FROM proposal WHERE id=? AND status='publishing'",
+        id(),
+        p.id,
+      ),
     ]);
-    if(!out[0].meta.changes)throw new Fault(409,"CONFLICT","Refresh the proposal. Only one maintenance PR can be open per repository.");
-    return c.json(proposalFields(await findProposal(c.env,r,p.id)),202);
+    if (!out[0].meta.changes)
+      throw new Fault(
+        409,
+        "CONFLICT",
+        "Refresh the proposal. Only one maintenance PR can be open per repository.",
+      );
+    return c.json(proposalFields(await findProposal(c.env, r, p.id)), 202);
   });
 }

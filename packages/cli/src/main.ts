@@ -2,7 +2,7 @@
 import { existsSync, readFileSync, writeFileSync, statSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { applyLocal, capture, checkLocal, repositoryRoot, writeBootstrap } from "./local.ts";
+import { applyLocal, capture, checkLocal, inspectLocal, repositoryRoot, writeBootstrap } from "./local.ts";
 import {
   defaultPolicy,
   errorReport,
@@ -30,6 +30,11 @@ const readArguments = () =>
       help: { type: "boolean" },
       semantic: { type: "boolean" },
       provider: { type: "string" },
+      "egress-grant":{type:"string"},
+      "accept-disclosure":{type:"string"},
+      "grant-status":{type:"string"},
+      revoke:{type:"string"},
+      "idempotency-key":{type:"string"},
       "budget-usd": { type: "string" },
       execution: { type: "string" },
     },
@@ -95,7 +100,7 @@ async function main() {
   const cmd = positionals[0];
   if (opts.help || !cmd) {
     process.stdout.write(
-      "doc-maintain <init | check | explain | suggest | apply | bootstrap | source-docs | mcp serve>\n  --root <repository> --base <ref> --head <ref|index|worktree> --format <text|json|sarif>\n",
+      "doc-maintain <init | check | explain | suggest | apply | bootstrap | source-docs | consent | mcp serve>\n  --root <repository> --base <ref> --head <ref|index|worktree> --format <text|json|sarif>\n",
     );
     return;
   }
@@ -130,6 +135,11 @@ async function main() {
           if (st.dev !== dev || st.ino !== ino || realpathSync(root) !== root)
             throw new Error("project_root_changed");
         },
+        inspect:()=>inspectLocal(root),
+        review:opts["egress-grant"]&&process.env.DOC_MAINTAIN_OPENAI_KEY?async(options)=>{
+          if(options.grant!==opts["egress-grant"])throw new Error("egress_grant_denied");
+          return (await import("./advisory.ts")).reviewLocal({...options,root});
+        }:undefined,
         check: (base, head) => checkLocal(root, base, head),
         write:
           opts["allow-proposal"] && grant
@@ -191,34 +201,43 @@ async function main() {
   }
   if (cmd === "bootstrap" || cmd === "source-docs") {
     const { head, policy } = capture(root, opts.base, opts.head);
-    output(
-      cmd === "bootstrap"
-        ? planBootstrap(head, policy)
-        : {
-            head_sha: head.sha,
-            owner_review_required: true,
-            patches: head.files.flatMap((f) => suggestSourceDoc(f, policy)),
-          },
-    );
+    if(cmd==="bootstrap"){output(planBootstrap(head,policy));return}
+    const patches:ReturnType<typeof suggestSourceDoc>=[];
+    const limitations=[...(head.limitations??[])];
+    let previewBytes=0;
+    scan:for(const f of head.files){
+      for(const patch of suggestSourceDoc(f,policy)){
+        previewBytes+=Buffer.byteLength(patch.before)+Buffer.byteLength(patch.after);
+        if(patches.length>=10||previewBytes>2_000_000){limitations.push({scope:"source_docstrings",reason:"preview_limit"});break scan}
+        patches.push(patch);
+      }
+    }
+    output({head_sha:head.sha,owner_review_required:true,patches,limitations});
     return;
+  }
+  if(cmd==="consent"){
+    const {consent,grantStatus}=await import("./advisory.ts");
+    const id=opts.revoke??opts["grant-status"];
+    if(id){output(await grantStatus(root,id,!!opts.revoke));return}
+    if(!opts.finding||!opts["budget-usd"])throw new Error("finding_and_budget_required");
+    const a=await checkLocal(root,opts.base,opts.head);
+    output(await consent(root,a,opts.finding,opts["budget-usd"],!!opts.write,opts["accept-disclosure"]));return;
   }
   if (!["check", "explain", "suggest"].includes(cmd)) throw new Error("unknown_command");
   const a = await checkLocal(root, opts.base, opts.head);
   if (opts.semantic || opts.execution) {
-    const c = a.report.coverage!;
-    c.required_scopes_total++;
-    c.ratio = c.required_scopes_completed / c.required_scopes_total;
-    c.limitations.push({
-      scope: "semantic",
-      reason:
-        opts.execution === "service"
-          ? "hosted_execution_unavailable"
-          : "approved_local_provider_unavailable",
-    });
-    a.report.completed = false;
-    if (a.report.status !== "fail") a.report.status = "incomplete";
-    a.report.checks.push({ id: "semantic", status: "incomplete", completed: false });
-    a.proposals = [];
+    const {semanticReport,reviewLocal}=await import("./advisory.ts");
+    try{
+      if(opts.execution && opts.execution!=="local_provider")throw new Error("hosted_execution_unavailable");
+      if(!opts.semantic||!opts.provider||!opts["egress-grant"]||!opts["budget-usd"])throw new Error("approved_local_provider_unavailable");
+      const result=await reviewLocal({root,base:opts.base,head:opts.head,assessment:a,finding:opts.finding,provider:opts.provider,budget:opts["budget-usd"],grant:opts["egress-grant"],idempotency:opts["idempotency-key"]??"cli-advisory"});
+      a.report=result.report;
+      if(result.decision!=="review_reference")a.proposals=[];
+      if(!opts.format||opts.format==="text")console.log("Advisory: "+(result.decision??"incomplete")+". Estimated provider cost: "+result.cost_micro_usd+" microUSD.");
+    }catch(e){
+      const code=e instanceof Error && /^[a-z_]{1,100}$/.test(e.message)?e.message:"provider_unavailable_or_uncertain";
+      a.report=semanticReport(a.report,null,code);a.proposals=[];
+    }
   }
   if (cmd === "check") {
     if (opts.format === "json") output(a.report);

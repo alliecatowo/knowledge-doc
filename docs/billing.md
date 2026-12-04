@@ -29,8 +29,23 @@ For the browser rehearsal, sign into staging, upgrade a workspace, and use a [St
 The merchant must finish account activation, approve prices, tax treatment, support, statement descriptor, terms, privacy and cancellation/refund policies, and authorize the live account to the operator. Complete the staging and quality gates in [release.md](release.md) before approving a commit for sales. With the production catalog and runtime key bound, the operator has one switch.
 
 ```sh
-mise exec -- node scripts/stripe-setup.mjs --env prod --cli --open-sales --approved-release FULL_APPROVED_GIT_SHA
+mise exec -- node scripts/stripe-setup.mjs --env prod --cli --open-sales --approved-release FULL_APPROVED_GIT_SHA --tax-behavior YOUR_APPROVED_BEHAVIOR
 ```
+
+For the maintained repository, open the **Production checkout** workflow on the main branch, choose **open** and run it. Closing uses the same workflow with **close**. Opening verifies the deployed commit, charge-enabled live account, three active recurring Prices, portal plan-change settings, signed endpoint registration and the Worker catalog fingerprint. The action reads the tax policy approved during provisioning. The CLI needs the identical tax options, including `--automatic-tax` if enabled. [Production checkout workflow](https://github.com/alliecatowo/knowledge-doc/actions/workflows/checkout.yml)
+
+Configure these once in GitHub's **prod** environment. The Cloudflare account ID is already present for the maintained deployment.
+
+| Entry | Purpose |
+| --- | --- |
+| Secret `CLOUDFLARE_API_TOKEN` | Scope to the intended Cloudflare account and Workers Scripts edit for this switch. The deploy workflow also needs D1 edit and access to the bound resources. |
+| Secret `STRIPE_CATALOG_READ_KEY` | Restricted live operator key with reads for account, balance, products, prices, customer portal configurations and webhook endpoints. The switch reads Stripe and changes the checkout flag on the Worker. |
+| Variable `STRIPE_ACCOUNT_ID` | Approved live merchant account ID reported by the provisioner. |
+| Variables `STRIPE_TAX_BEHAVIOR`, `STRIPE_AUTOMATIC_TAX` | Choose `inclusive` or `exclusive`, and `true` or `false`, consistent with the merchant's registrations. |
+
+Publish the approved terms, cancellation/refund policy, privacy notice and support contact in `apps/web/brand.json` or the corresponding `VITE_TERMS_URL`, `VITE_REFUNDS_URL`, `VITE_PRIVACY_URL` and `VITE_SUPPORT_URL` at build time. The public footer and checkout preflight read the same release configuration. Terms and refunds are empty in the evaluation release.
+
+One-time live provisioning uses the approved merchant account, a runtime live key in Worker secrets, and a separate operator credential with catalog/portal/webhook provisioning rights. Run the staging commands above with `--env prod`, the approved tax flags and `--apply`. This leaves production checkout closed. Verify the support and policy URLs, statement descriptor, public prices, and webhook delivery in the live Dashboard before opening. On manual Wrangler deploys pass `--var "RELEASE_SHA:$(git rev-parse HEAD)"` from the tested clean release checkout. The deployment workflow embeds this automatically. [Stripe activation](https://docs.stripe.com/get-started/account/activate) · [Workers deployment options](https://developers.cloudflare.com/workers/wrangler/commands/workers/)
 
 To stop new subscriptions at any time, run `mise exec -- node scripts/stripe-setup.mjs --env prod --close-sales`. Portal and reconciliation continue. Changes to the catalog require explicit provisioning. Stripe Dashboard remains the source for invoices, tax registrations, disputes and payouts. Chargebacks and refunds need operator review of the associated subscription.
 

@@ -1,5 +1,6 @@
 import {
   canonical,
+  hashBytes,
   classify,
   digest,
   ENGINE_VERSION,
@@ -10,7 +11,7 @@ import {
   secretOrVendor,
   stableId,
 } from "./policy.ts";
-import { declarations, markdownFacts, relativePath, relativeTarget } from "./parse.ts";
+import { declarations, markdownFacts, relativePath, relativeTarget, type Span, type Declaration } from "./parse.ts";
 import type {
   Assessment,
   EvaluationReport,
@@ -34,6 +35,7 @@ export {
   secretOrVendor,
   validatePolicy,
 } from "./policy.ts";
+export const policyDigest=(policy:unknown)=>digest(canonical(policy));
 export { planBootstrap } from "./bootstrap.ts";
 export { validateSourceDocEdit, suggestSourceDoc } from "./sourcedocs.ts";
 
@@ -56,9 +58,12 @@ async function snapshotData(
   const files = new Map<string, SourceFile>(),
     hashes = new Map<string, string>(),
     seen = new Set<string>();
-  const limitations: Limitation[] = [...(s.limitations ?? [])];
+  const limitations: Limitation[] = [...(s.limitations ?? []).slice(0,100)];
+  const maxFiles=limits.max_candidate_files??5000;
+  const maxFile=limits.max_file_bytes??1_048_576;
+  if(s.files.length>maxFiles)limitations.push({scope:"inventory",reason:"file_count_limit"});
   let bytes = 0;
-  for (const f of s.files) {
+  for (const f of s.files.slice(0,maxFiles)) {
     if (!safePath(f.path)) throw new Error("invalid_repository_path");
     if (secretOrVendor(f.path)) continue;
     if (files.size >= (limits.max_candidate_files ?? 5000)) {
@@ -67,7 +72,8 @@ async function snapshotData(
     }
     if (seen.has(f.path.toLowerCase())) throw new Error("ambiguous_repository_path");
     seen.add(f.path.toLowerCase());
-    const size = new TextEncoder().encode(f.text).length;
+    if (f.text.length>maxFile){limitations.push({scope:f.path,reason:"file_size_or_encoding"});continue}
+    const data=new TextEncoder().encode(f.text),size=data.byteLength;
     bytes += size;
     if (bytes > (limits.max_fetched_bytes ?? 20_971_520)) {
       limitations.push({ scope: "inventory", reason: "snapshot_byte_limit" });
@@ -77,11 +83,25 @@ async function snapshotData(
       limitations.push({ scope: f.path, reason: "file_size_or_encoding" });
       continue;
     }
-    if (s.origin === "commit" && !oid.test(f.blobId ?? "")) throw new Error("missing_blob_identity");
+    if(s.origin==="commit"){
+      if(!f.blobId || !oid.test(f.blobId))throw new Error("missing_blob_identity");
+      const header=new TextEncoder().encode("blob "+size+"\0"),object=new Uint8Array(header.length+size);
+      object.set(header);object.set(data,header.length);
+      if(await hashBytes(f.blobId.length===40?"SHA-1":"SHA-256",object)!==f.blobId)throw new Error("blob_content_mismatch");
+    }
     files.set(f.path, f);
-    hashes.set(f.path, await digest(f.text));
+    hashes.set(f.path, await hashBytes("SHA-256",data));
   }
-  const paths = Array.from(new Set([...(s.paths ?? []).filter(safePath), ...files.keys()])).sort();
+  if ((s.paths?.length??0)>50_000)limitations.push({scope:"inventory",reason:"tree_path_limit"});
+  const pathSet=new Set(files.keys());
+  let pathSize=0;
+  for(const p of (s.paths??[]).slice(0,50_000)){
+    if(!safePath(p))throw new Error("invalid_repository_path");
+    pathSize+=p.length;
+    if(pathSize>2_000_000){limitations.push({scope:"inventory",reason:"tree_path_byte_limit"});break}
+    pathSet.add(p);
+  }
+  const paths=[...pathSet].sort();
   const hash = await digest(canonical({ files: [...hashes].sort(([a], [b]) => (a < b ? -1 : 1)), paths }));
   return { source: s, files, hashes, hash, paths: new Set(paths), limitations };
 }
@@ -128,10 +148,11 @@ export async function evaluate({
 }): Promise<Assessment> {
   const policy = readPolicy(base.files, input);
   if (policy.enabled === false) throw new Error("repository_policy_disabled");
+  const capturedBase=snapshotData(base,policy.limits);
   const [old, now, policyHash] = await Promise.all([
-    snapshotData(base, policy.limits),
-    snapshotData(head, policy.limits),
-    digest(canonical(policy)),
+    capturedBase,
+    base===head?capturedBase:snapshotData(head, policy.limits),
+    policyDigest(policy),
   ]);
   const evaluationId = stableId(
     await digest(canonical([base.sha, head.sha, old.hash, now.hash, policyHash, ENGINE_VERSION])),
@@ -219,7 +240,9 @@ export async function evaluate({
       summary,
     });
   }
-  const fieldDocs = new Map<string, ReturnType<typeof markdownFacts>>();
+  const claims=new Map<string,{doc:SourceFile;span:Span}[]>();
+  const mappedClaims=(signature:string,path:string,symbol:string)=>(claims.get(signature)??[]).filter(({doc})=>!policy.mappings?.length || policy.mappings.some(m=>match(path,m.sources)&&match(doc.path,m.documents)&&(!m.symbols?.length||m.symbols.includes(symbol))));
+
   const oldHashCounts = new Map<string, number>(),
     addedByHash = new Map<string, string[]>();
   for (const h of old.hashes.values()) oldHashCounts.set(h, (oldHashCounts.get(h) ?? 0) + 1);
@@ -268,8 +291,16 @@ export async function evaluate({
       limit(path, "dynamic_mdx_not_evaluated");
       continue;
     }
-    if (is?.editable || (is?.source_mode === "generated" && is.doc_kind === "reference"))
-      fieldDocs.set(path, facts);
+    if(is?.editable || (is?.source_mode==="generated" && is.doc_kind==="reference")){
+      for(const span of facts.code){
+        if(++comparisons>100_000){limit("candidates","comparison_limit");break}
+        const lineStart=after.text.lastIndexOf("\n",span.start-1)+1,lineEnd=after.text.indexOf("\n",span.end);
+        const label=after.text.slice(lineStart,span.start),suffix=after.text.slice(span.end,lineEnd<0?undefined:lineEnd);
+        if(!/^\s*(?:(?:declared|current|public)\s+)?(?:signature|field|operation|endpoint|command)\s*:\s*`+$/i.test(label)||!/^`+[.!]?\s*$/.test(suffix))continue;
+        const occurrences=claims.get(span.value)??[];
+        occurrences.push({doc:after,span});claims.set(span.value,occurrences);
+      }
+    }
     if (
       checks.links === false ||
       !inventoryComplete ||
@@ -351,9 +382,17 @@ export async function evaluate({
       continue;
     }
     checksDone++;
-    if (!before || !after || !oldDecl.symbols.length) continue;
+    if(Math.max(oldDecl.symbols.length,newDecl.symbols.length)>2048){limit(path,"public_symbol_limit");continue}
+    const byName=new Map<string,Declaration[]>();
+    const signatures=new Set(newDecl.symbols.map(s=>s.signature));
+    const previousNames=new Set(oldDecl.symbols.map(s=>s.name));
+    for(const symbol of newDecl.symbols) {
+      const bucket=byName.get(symbol.name)??[];bucket.push(symbol);byName.set(symbol.name,bucket);
+      if(checks.public_api_docs && !previousNames.has(symbol.name) && !mappedClaims(symbol.signature,path,symbol.name).length)limit(path,"new_public_contract_has_no_supported_documentation_claim");
+    }
+    if(!before)continue;
     for (const oldSymbol of oldDecl.symbols) {
-      const matches = newDecl.symbols.filter((s) => s.name === oldSymbol.name);
+      const matches=byName.get(oldSymbol.name)??[];
       if (matches.some((s) => s.signature === oldSymbol.signature)) continue;
       if (matches.length > 1) {
         limit(path, "ambiguous_replacement");
@@ -362,45 +401,16 @@ export async function evaluate({
       const replacement = matches[0];
       if (
         oldSymbol.rule === "manifest.script" &&
-        newDecl.symbols.some((s) => s.signature === oldSymbol.signature)
+        signatures.has(oldSymbol.signature)
       )
         continue;
       if (replacement && !oldSymbol.rule && sameSignature(oldSymbol.signature, replacement.signature))
         continue;
-      for (const [docPath, facts] of fieldDocs) {
-        if (++comparisons > 100_000) {
-          limit("candidates", "comparison_limit");
-          break;
-        }
-        const doc = now.files.get(docPath)!;
-        if (
-          policy.mappings?.length &&
-          !policy.mappings.some(
-            (m) =>
-              match(path, m.sources) &&
-              match(docPath, m.documents) &&
-              (!m.symbols?.length || m.symbols.includes(oldSymbol.name)),
-          )
-        )
-          continue;
-        for (const span of facts.code) {
-          if (++comparisons > 100_000) {
-            limit("candidates", "comparison_limit");
-            break;
-          }
-          if (span.value !== oldSymbol.signature) continue;
-          const lineStart = doc.text.lastIndexOf("\n", span.start - 1) + 1,
-            lineBreak = doc.text.indexOf("\n", span.end);
-          const label = doc.text.slice(lineStart, span.start),
-            suffix = doc.text.slice(span.end, lineBreak < 0 ? undefined : lineBreak);
-          // Quoted counterexamples, migration history and arbitrary code snippets are not current contract claims.
-          if (
-            !/^\s*(?:(?:declared|current|public)\s+)?(?:signature|field|operation|endpoint|command)\s*:\s*`+$/i.test(
-              label,
-            ) ||
-            !/^`+[.!]?\s*$/.test(suffix)
-          )
-            continue;
+      const occurrences=mappedClaims(oldSymbol.signature,path,oldSymbol.name);
+      if(checks.public_api_docs && !occurrences.length && replacement && !mappedClaims(replacement.signature,path,replacement.name).length)limit(path,"changed_public_contract_has_no_supported_documentation_claim");
+      for(const {doc,span} of occurrences) {
+          if(++comparisons>100_000){limit("candidates","comparison_limit");break}
+          const docPath=doc.path;
           // A literal signature alone is ambiguous across modules. Require either a trusted mapping
           // or an unambiguous old declaration across the bounded source inventory.
           if (
@@ -416,7 +426,7 @@ export async function evaluate({
             continue;
           }
           const refs = [evidence(now, doc, span.start), evidence(old, before, oldSymbol.start)];
-          if (replacement) refs.push(evidence(now, after, replacement.start));
+          if (replacement && after) refs.push(evidence(now, after, replacement.start));
           else {
             limit(path, "removed_or_reexported_symbol_requires_owner");
             continue;
@@ -445,12 +455,9 @@ export async function evaluate({
             refs,
             valid ? candidate : undefined,
           );
-        }
       }
     }
   }
-  if (checks.public_api_docs && !fieldDocs.size && sources.length)
-    limit("public_api_docs", "no_supported_current_contract_documents");
   if (!allDocs.length) limit("documentation", "no_in_scope_documentation");
   const passed = Math.max(1, checksDone),
     total = passed + limits.size;

@@ -2,7 +2,7 @@ import {parseArgs} from 'node:util'
 import {existsSync,readFileSync,mkdirSync,rmdirSync} from 'node:fs'
 import Stripe from 'stripe'
 import {cliStripe} from './lib/stripe-cli.mjs'
-import {plans,eventTypes} from '../apps/api/src/plans.ts'
+import {plans,eventTypes,catalogFingerprint} from '../apps/api/src/plans.ts'
 import {deployment,bindSecrets,localState} from './lib/deploy.mjs'
 
 const {values:opt} = parseArgs({options:{
@@ -32,15 +32,26 @@ async function setup() {
   if (opt['open-sales']) {
     if (!expected || expected!==account.id) throw new Error('Supply the inspected STRIPE_ACCOUNT_ID.')
     if (mode==='live' && (!account.charges_enabled || !opt['approved-release'] || !/^[0-9a-f]{40}$/.test(opt['approved-release']))) throw new Error('Live checkout requires merchant activation and an approved release commit.')
-    const url = origin+'/api/v1/catalog'
-    const before=await (await fetch(url)).json()
-    if (before.mode!==mode || JSON.stringify(before.plans)!==JSON.stringify(plans)) throw new Error('The deployed catalog has not been provisioned or differs from this release.')
-    bindSecrets(file,{CHECKOUT_ENABLED:'true'})
-    console.log('Checkout switch enabled for '+env+'.');return
+    if (mode==='live') {
+      const health = await fetch(origin+'/api/health')
+      if (!health.ok || (await health.json()).release !== opt['approved-release'])
+        throw new Error('The deployed commit differs from the approved release.')
+      const policyResponse=await fetch(origin+'/commercial-policies.json')
+      if (!policyResponse.ok) throw new Error('The release does not publish its commercial policy links.')
+      const links=await policyResponse.json()
+      for (const label of ['terms','refunds','privacy','support']) {
+        if (typeof links[label]!=='string' || !links[label].trim()) throw new Error('Missing approved public '+label+' URL.')
+        const url=new URL(links[label],origin)
+        if (url.protocol!=='https:' || url.username || url.password || url.href===origin+'/') throw new Error('Invalid public '+label+' URL.')
+        const response=await fetch(url,{redirect:'follow',signal:AbortSignal.timeout(10000)})
+        if (!response.ok || !response.url.startsWith('https://')) throw new Error('Public '+label+' URL is unavailable.')
+        await response.body?.cancel()
+      }
+    }
   }
   if(opt.apply && (!expected || expected!==account.id || (!opt.cli && !runtimeKey) || runtimeKey && !new RegExp('^(sk|rk)_'+mode+'_').test(runtimeKey))) throw new Error('Set the verified STRIPE_ACCOUNT_ID and matching restricted STRIPE_SECRET_KEY before applying.')
   const taxBehavior = opt['tax-behavior'] ?? (mode==='test' ? 'exclusive' : undefined)
-  if (opt.apply && !['exclusive','inclusive'].includes(taxBehavior)) throw new Error('Supply the merchant-approved --tax-behavior inclusive or exclusive.')
+  if ((opt.apply || opt['open-sales']) && !['exclusive','inclusive'].includes(taxBehavior)) throw new Error('Supply the merchant-approved --tax-behavior inclusive or exclusive.')
   if (opt.apply && runtimeKey) {
     const runtime = new Stripe(runtimeKey)
     if ((await runtime.accounts.retrieve(null)).id !== account.id || (await runtime.balance.retrieve()).livemode!==balance.livemode) throw new Error('Runtime key belongs to a different account or mode.')
@@ -68,15 +79,46 @@ async function setup() {
     if(price && (!product || !matches(price) || price.product!==product.id || !price.active || price.currency!=='usd' ||
       price.unit_amount!==p.monthly_cents || price.recurring?.interval!=='month' || price.recurring.interval_count!==1 ||
       price.recurring.usage_type!=='licensed' || price.metadata.plan_id!==p.plan_id || taxBehavior && price.tax_behavior!==taxBehavior)) throw new Error('Existing Price differs from catalog for '+p.plan_id)
+    if(opt['open-sales']) {
+      if(!product || !price) throw new Error('Missing active product or Price for '+p.plan_id)
+      prices[p.plan_id]=price.id
+      productPrices.push({product:product.id,prices:[price.id]})
+    }
     if(!opt.apply) { console.log(p.plan_id+' '+(price?'matches '+price.id:'requires provisioning'));continue }
     product ??= await stripe.products.create({name:'Knowledge Doc '+p.plan_id[0].toUpperCase()+p.plan_id.slice(1),metadata},idem('product:'+p.plan_id))
     price ??= await stripe.prices.create({product:product.id,currency:'usd',unit_amount:p.monthly_cents,
       tax_behavior:taxBehavior,recurring:{interval:'month'},lookup_key:lookup,metadata},idem('price:'+p.plan_id))
     prices[p.plan_id]=price.id;productPrices.push({product:product.id,prices:[price.id]})
   }
+  if(opt['open-sales']) {
+    const portal=configurations[0] && await stripe.billingPortal.configurations.retrieve(configurations[0].id,
+      {expand:['features.subscription_update.products']})
+    const endpoint=endpoints[0]
+    if (!portal?.active || portal.default_return_url!==origin+'/workspace' ||
+      !portal.features.invoice_history.enabled || !portal.features.payment_method_update.enabled ||
+      !portal.features.subscription_cancel.enabled || portal.features.subscription_cancel.mode!=='at_period_end' ||
+      !portal.features.subscription_update.enabled || portal.features.subscription_update.proration_behavior!=='always_invoice' ||
+      !portal.features.subscription_update.default_allowed_updates.includes('price') ||
+      !portal.features.subscription_update.schedule_at_period_end?.conditions.some(c=>c.type==='decreasing_item_amount') ||
+      portal.features.subscription_update.products?.length!==productPrices.length ||
+      !productPrices.every(row=>portal.features.subscription_update.products.some(p=>p.product===row.product && !p.adjustable_quantity?.enabled && p.prices.length===1 && p.prices[0]===row.prices[0])))
+      throw new Error('The configured customer portal differs from the approved plan changes.')
+    if (!endpoint || !matches(endpoint) || endpoint.status!=='enabled' || endpoint.api_version!==Stripe.API_VERSION ||
+      [...endpoint.enabled_events].sort().join()!==[...eventTypes].sort().join())
+      throw new Error('The active signed webhook destination differs from this release.')
+    const deployed=await fetch(origin+'/api/v1/catalog')
+    const before=await deployed.json()
+    const fingerprint=await catalogFingerprint({account:account.id,mode,namespace,portal:portal.id,prices,
+      automatic_tax:!!opt['automatic-tax'],api_version:Stripe.API_VERSION})
+    if (!deployed.ok || before.mode!==mode || JSON.stringify(before.plans)!==JSON.stringify(plans) ||
+      deployed.headers.get('x-catalog-fingerprint')!==fingerprint) throw new Error('The deployed catalog or tax settings differ from the inspected Stripe resources.')
+    bindSecrets(file,{CHECKOUT_ENABLED:'true'})
+    console.log('Checkout switch enabled for '+env+'.')
+    return
+  }
   if(!opt.apply) return
   const features={invoice_history:{enabled:true},payment_method_update:{enabled:true},subscription_cancel:{enabled:true,mode:'at_period_end'},
-    subscription_update:{enabled:true,default_allowed_updates:['price'],proration_behavior:'always_invoice',products:productPrices,
+    subscription_update:{enabled:true,default_allowed_updates:['price'],proration_behavior:'always_invoice',products:productPrices.map(p=>({...p,adjustable_quantity:{enabled:false}})),
       schedule_at_period_end:{conditions:[{type:'decreasing_item_amount'}]}}}
   let portal=configurations[0]
   if (!portal) portal=await stripe.billingPortal.configurations.create({features,metadata:label,default_return_url:origin+'/workspace'},idem('portal'))

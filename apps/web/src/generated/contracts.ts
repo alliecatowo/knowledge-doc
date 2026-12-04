@@ -1509,6 +1509,9 @@ export interface components {
             approved_policy_digest: string | null;
             approved_at: string | null;
             revision: number;
+            default_schedule?: components["schemas"]["schedule"];
+            minimum_schedule_interval_hours?: number;
+            schedule?: components["schemas"]["schedule"] | null;
         };
         /** @description Active recurring writes require recurring_write_consent=true from owner/admin, concrete policy summary, a completed initial assessment and approved processing consent for selected semantic work. Does not expand GitHub permissions. */
         ActivationPatch: {
@@ -1518,6 +1521,8 @@ export interface components {
             review_enabled: boolean;
             policy_digest: string;
             recurring_write_consent: boolean;
+            /** @description Expected effective cron reviewed on the consent screen. A changed plan default requires refreshed approval. */
+            expected_schedule_cron?: string;
         };
         ProcessingConsent: {
             /** Format: uuid */
@@ -1825,6 +1830,25 @@ export interface components {
             }[];
             finding_ids: string[];
         } & (unknown & unknown & unknown & unknown);
+        schedule: {
+            /** @default true */
+            enabled: boolean;
+            /** @description Five-field cron, interpreted in timezone; parser must validate allowed grammar. */
+            cron: string;
+            /**
+             * @description Valid IANA zone, validated at runtime.
+             * @default UTC
+             */
+            timezone: string;
+            /** @default 180 */
+            window_minutes: number;
+            /** @default 15 */
+            debounce_minutes: number;
+            /** @default 24 */
+            minimum_interval_hours: number;
+            /** @default 7 */
+            reconcile_days: number;
+        };
     };
     responses: never;
     parameters: never;

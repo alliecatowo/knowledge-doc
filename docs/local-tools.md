@@ -43,9 +43,23 @@ git -C "$project" diff
 
 The rule for signatures expects a standalone line such as `` Declared signature: `createClient(endpoint: string): Client`. `` Recognized current claims get old and new declarations as evidence. Formatting, arbitrary counterexamples and free-form prose do not establish an interface claim. The default link check covers relative file destinations. Fragment matching, rendered MDX, external URLs, transitive imports, arbitrary CLI option registries, response-body schemas and runtime implementation behavior are outside those checks. Coverage represents completion of configured supported checks. An unchanged or unrecognized claim is not evidence that every sentence in the repository is accurate.
 
-The CLI reads Git objects directly without running repository code. Opaque or oversized files, dynamic MDX, dynamic exports, unsupported required changes, ambiguous GraphQL definitions, unresolved OpenAPI path references and partial inventory produce visible limitations. Semantic review currently reports a missing provider capability. Deterministic local and stdio checks perform no network requests. Approved snapshot baselines and owner waiver reconciliation return incomplete until supported. Existing missing links under merge-base scope are excluded from new-debt gating.
+The CLI reads Git objects directly without running repository code. Opaque or oversized files, dynamic MDX, dynamic exports, unsupported required changes, ambiguous GraphQL definitions, unresolved OpenAPI path references and partial inventory produce visible limitations. Deterministic local and stdio checks perform no network requests. Approved snapshot baselines and owner waiver reconciliation return incomplete until supported. Existing missing links under merge-base scope are excluded from new-debt gating.
 
 `check --format json` emits the canonical evaluation report. `--format sarif` emits SARIF 2.1.0. Status codes are 0 for pass or warning, 1 for a verified gate failure, 2 for an invalid invocation or execution error, and 3 for incomplete required scope. A known failure remains exit 1 when additional coverage is incomplete.
+
+## Optional local provider review
+
+A maintainer can send the three declarations from a supported reference finding to the pinned OpenAI profile. Preview the exact submitted strings and current financial disclosure before creating an authorization. Supply the OpenAI credential through the environment variable `DOC_MAINTAIN_OPENAI_KEY` in the local process. The state store sits outside the repository. The grant expires after 24 hours and binds one evaluation, finding, credential and budget.
+
+```sh
+run_cli consent --finding "$finding" --budget-usd 0.01
+run_cli consent --finding "$finding" --budget-usd 0.01 --write --accept-disclosure "$disclosure_digest"
+run_cli check --semantic --provider openai-reference-review-v1 --finding "$finding" --budget-usd 0.01 --egress-grant "$grant_id"
+run_cli consent --grant-status "$grant_id"
+run_cli consent --revoke "$grant_id"
+```
+
+Use the disclosure digest and grant ID printed by the first two commands. The adapter caps one request at 3,648 microUSD and reserves the quoted ceiling before transmission. An uncertain provider outcome keeps its reservation. The stdio server accepts the same operator-supplied grant through `--egress-grant` when started with the key in its environment. The browser checker performs its evaluation locally.
 
 ## Stdio MCP
 

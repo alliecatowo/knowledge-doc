@@ -24,7 +24,7 @@ before(async()=>{
   const db=await mf.getD1Database('DB')
   env={DB:db,STRIPE_MODE:'test',DEPLOYMENT_NAMESPACE:'fixture',STRIPE_SECRET_KEY:'sk_test_fixture',
     STRIPE_CATALOG:JSON.stringify(catalog),STRIPE_WEBHOOK_SECRET:key,APP_ORIGIN:'https://example.test'} as unknown as Bindings
-  for(const migration of ['0001_hosted','0002_billing','0004_metering']){
+  for(const migration of ['0001_hosted','0002_billing','0004_metering','0008_inference']){
     const sql=readFileSync(new URL('../migrations/'+migration+'.sql',import.meta.url),'utf8')
     for(const statement of sql.replace(/^--.*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean)) await db.prepare(statement).run()
   }

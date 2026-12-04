@@ -24,3 +24,4 @@ CREATE TABLE inference_effect (
  state TEXT NOT NULL CHECK(state IN ('prepared','dispatched','completed','uncertain','failed','canceled')),
  result TEXT, cost INTEGER, created_at TEXT NOT NULL
 );
+ALTER TABLE usage_reservation ADD COLUMN billing_kind TEXT NOT NULL DEFAULT 'hosted' CHECK(billing_kind IN ('hosted','byok'));

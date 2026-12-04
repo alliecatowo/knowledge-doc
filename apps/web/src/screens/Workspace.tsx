@@ -18,6 +18,7 @@ import {
   Wallet,
   X,
 } from 'lucide-react'
+import { ThemeSelect } from '../components/ThemeSelect'
 import { Button } from '../components/ui/button'
 import { Badge, Dialog, Empty, Fault, GitHub, Loading, Logo, useAction } from '../components/common'
 import { api, RequestError, useResource, wsPath, type List, type Model } from '../lib/api'
@@ -148,6 +149,7 @@ function WorkspaceShell({
     [menu, setMenu] = useState(false),
     [query, setQuery] = useState(''),
     [filter, setFilter] = useState(''),
+    [repoStatus, setRepoStatus] = useState('all'),
     action = useAction()
   const go = (v: string, r = '', t = 'overview') => links(w.id, v, r, t)
   useEffect(() => {
@@ -165,6 +167,7 @@ function WorkspaceShell({
     setOpen(false)
     setQuery('')
     setFilter('')
+    setRepoStatus('all')
   }, [view, repoId, tab])
   const repo = list.data?.data.find((r) => r.id === repoId)
   const title =
@@ -191,14 +194,14 @@ function WorkspaceShell({
           GitHub.
         </Empty>
       )
-    const rows = list.data.data.filter((r) => r.full_name.toLowerCase().includes(filter.toLowerCase()))
+    const rows = list.data.data.filter((r) => (repoStatus === 'all' || r.status === repoStatus) && r.full_name.toLowerCase().includes(filter.toLowerCase()))
     return (
       <>
         {rows.length ? (
           rows.map((r) => (
             <Link
               key={r.id}
-              className="item-button"
+              className="item-button repo-row"
               href={go('repos', r.id, chooseFinding ? 'findings' : 'overview')}
             >
               <span className="item-icon">
@@ -207,15 +210,16 @@ function WorkspaceShell({
               <span className="grow">
                 <strong>{r.full_name}</strong>
                 <small>
-                  {r.visibility} · {r.default_branch}
+                  {r.visibility}
                 </small>
               </span>
+              <span className="repo-branch"><GitBranch size={14}/>{r.default_branch}</span>
               <Badge value={r.status} />
               <ChevronRight size={15} />
             </Link>
           ))
         ) : (
-          <Empty title="No matching repositories">Try a shorter repository name.</Empty>
+          <Empty title="No matching repositories" action={<Button size="small" variant="outline" onClick={() => { setRepoStatus('all'); setFilter('') }}>Clear filters</Button>}>Try another name or maintenance state.</Empty>
         )}
       </>
     )
@@ -298,10 +302,11 @@ function WorkspaceShell({
           </span>
           <ChevronRight size={13} />
           <span>{title}</span>
-          <button className="palette-button" onClick={() => setOpen(true)} aria-label="Open command palette">
+          <button className="palette-button" onClick={() => setOpen(true)} aria-label="Search workspace">
             <Search size={15} />
-            Search<kbd>⌘ K</kbd>
+            <span>Search</span><kbd aria-hidden="true">⌘ K</kbd>
           </button>
+          <ThemeSelect/>
         </header>
         <main id="main" className="workspace-main">
           {!canView ? (
@@ -329,8 +334,8 @@ function WorkspaceShell({
             <>
               <div className="page-heading">
                 <div>
-                  <span className="eyebrow">{w.display_name}</span>
-                  <h1>{title}</h1>
+
+                  <h1>{view === 'overview' ? 'Workspace overview' : title}</h1>
                 </div>
                 {canInstall && ['overview', 'repos'].includes(view) && (
                   <Button asChild>
@@ -367,20 +372,6 @@ function WorkspaceShell({
                       }}
                     />
                   )}
-                  {view === 'overview' && (
-                    <div className="workspace-intro">
-                      <span className="step-icon">
-                        <BookOpen size={23} />
-                      </span>
-                      <div>
-                        <h2>Repository documentation</h2>
-                        <p>
-                          Review assessments, inspect source evidence and manage maintenance for the
-                          repositories you can access.
-                        </p>
-                      </div>
-                    </div>
-                  )}
                   <section className="panel">
                     <div className="panel-caption">
                       <FolderGit2 size={17} />
@@ -395,8 +386,15 @@ function WorkspaceShell({
                         />
                       </label>
                     </div>
+                    {list.data && list.data.data.length > 0 && <div className="repo-tools">
+                      <label>Maintenance state <select aria-label="Filter by maintenance state" value={repoStatus} onChange={e => setRepoStatus(e.target.value)}>
+                        <option value="all">All states</option>
+                        {Array.from(new Set(list.data.data.map(r => r.status))).sort().map(state => <option key={state} value={state}>{state}</option>)}
+                      </select></label>
+                    </div>}
                     {repositoryRows(view === 'findings')}
                   </section>
+                  {view === 'overview' && canInstall && <section className="overview-activity"><h2>Recent activity</h2><Activity workspace={w}/></section>}
                 </>
               )}
             </>

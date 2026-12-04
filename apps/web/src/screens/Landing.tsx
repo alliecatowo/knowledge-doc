@@ -1,23 +1,8 @@
-import {
-  ArrowRight,
-  ArrowUpRight,
-  BookOpen,
-  Braces,
-  Check,
-  ChevronDown,
-  Code2,
-  FileCode2,
-  FileText,
-  GitCompareArrows,
-  GitPullRequest,
-  Menu,
-  ScanLine,
-  ShieldCheck,
-  Waypoints,
-} from 'lucide-react'
+import { ArrowRight, ArrowUpRight, ChevronDown, GitPullRequest, Menu } from 'lucide-react'
+import { ReviewExample } from '../components/ReviewExample'
 import { useState } from 'react'
 import { Button } from '../components/ui/button'
-import { GitHub, Logo, Next } from '../components/common'
+import { GitHub, Logo } from '../components/common'
 import { Link } from '../lib/nav'
 import { brand } from '../lib/brand'
 import { type Catalog, useResource } from '../lib/api'
@@ -26,8 +11,8 @@ export function PublicHeader() {
   const [open, setOpen] = useState(false)
   const links = (
     <>
-      <Link href="/#workflow" onClick={() => setOpen(false)}>
-        How it works
+      <Link href="/sample" onClick={() => setOpen(false)}>
+        Sample review
       </Link>
       <Link href="/check" onClick={() => setOpen(false)}>
         Local checker
@@ -80,6 +65,7 @@ export function Footer() {
         {brand.support && <a href={brand.support}>Support</a>}
         {brand.privacy && <a href={brand.privacy}>Privacy</a>}
         {brand.terms && <a href={brand.terms}>Terms</a>}
+        {brand.refunds && <a href={brand.refunds}>Cancellations and refunds</a>}
       </div>
     </footer>
   )
@@ -91,239 +77,44 @@ export const previewPlans: Catalog['plans'] = [
   { plan_id: 'team', monthly_cents: 3900, active_repositories: 25 },
 ]
 export const planTitle = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
-function EvidencePlate() {
-  return (
-    <figure className="evidence-plate">
-      <div className="plate-head">
-        <span>
-          <ScanLine size={15} /> ASSESSMENT PREVIEW
-        </span>
-        <span className="plate-dot" />{' '}
-      </div>
-      <div className="paper-wrap">
-        <div className="sheet-back" aria-hidden />
-        <div className="paper">
-          <div className="paper-file">
-            <span className="file-emblem">
-              <FileText size={18} />
-            </span>
-            <div>
-              <strong>Client reference</strong>
-              <small>docs/api-reference.md</small>
-            </div>
-            <span className="paper-kind">.md</span>
-          </div>
-          <div className="paper-body">
-            <div className="small-label">
-              <span className="amber-dot" />
-              Verified drift
-            </div>
-            <h2>
-              The client now
-              <br />
-              requires a token.
-            </h2>
-            <p>The reference still shows the previous signature.</p>
-            <div className="mini-diff">
-              <code>
-                <b>−</b> createClient(endpoint)
-              </code>
-              <code>
-                <b>+</b> createClient(endpoint, <mark>token</mark>)
-              </code>
-            </div>
-          </div>
-          <div className="paper-foot">
-            <span>
-              <Waypoints size={14} /> Evidence linked
-            </span>
-            <span>
-              <GitPullRequest size={14} /> 1 suggested edit
-            </span>
-          </div>
-        </div>
-      </div>
-      <figcaption>
-        <span className="tiny-cross" aria-hidden>
-          +
-        </span>
-        <span>Sample repository · TypeScript</span>
-        <span className="tiny-cross" aria-hidden>
-          +
-        </span>
-      </figcaption>
-    </figure>
-  )
-}
 export function Landing() {
   const catalog = useResource<Catalog>('/api/v1/catalog')
   const plans = catalog.data?.plans || previewPlans
-  return (
-    <>
-      <PublicHeader />
-      <main id="main">
-        <section className="hero shell">
-          <div className="hero-copy">
-            <div className="hero-tag">
-              <span className="life-dot" />
-              Open-source documentation maintenance
-            </div>
-            <h1>
-              Useful documentation,
-              <br />
-              <em>maintained with</em>
-              <br />
-              your code.
-            </h1>
-            <p>
-              Catch the moment your code and docs disagree. Review the evidence and a small, focused fix in a
-              pull request.
-            </p>
-            <div className="hero-actions">
-              <Button asChild>
-                <Link href="/workspace">
-                  <GitHub />
-                  Connect GitHub
-                </Link>
-              </Button>
-              <Button asChild variant="outline">
-                <Link href="/sample">
-                  Try a sample repository <ArrowRight size={16} />
-                </Link>
-              </Button>
-            </div>
-            <div className="hero-footnote">
-              <ShieldCheck size={15} /> Preview an assessment before enabling writes.
-            </div>
-          </div>
-          <EvidencePlate />
-        </section>
-        <div className="format-band">
-          <div className="shell format-row">
-            <span className="format-title">Repository formats</span>
-            <span>
-              <b className="ts">TS</b> TypeScript
-            </span>
-            <span>
-              <Code2 />
-              JavaScript
-            </span>
-            <span>
-              <Braces />
-              Python
-            </span>
-            <span>
-              <FileText />
-              Markdown &amp; MDX
-            </span>
-          </div>
-        </div>
-        <section id="workflow" className="shell section">
-          <div className="section-head">
-            <div>
-              <span className="eyebrow">
-                <GitCompareArrows size={15} /> The workflow
-              </span>
-              <h2>From code change to clear docs.</h2>
-            </div>
-            <Next href="/sample">Explore a sample assessment</Next>
-          </div>
-          <div className="step-grid">
-            {[
-              {
-                Icon: FileCode2,
-                title: 'Map the repository',
-                text: 'Connect a selected repository and see which public interfaces your documentation describes.',
-              },
-              {
-                Icon: ScanLine,
-                title: 'Inspect the evidence',
-                text: 'Trace a finding to the exact file revision. See which claims were checked and where coverage ends.',
-              },
-              {
-                Icon: GitPullRequest,
-                title: 'Review a small change',
-                text: 'Read the proposed diff. Enable maintenance when you’re ready to review documentation pull requests.',
-              },
-            ].map(({ Icon, title, text }) => (
-              <div className="step" key={title}>
-                <span className="step-icon">
-                  <Icon size={23} />
-                </span>
-                <h3>{title}</h3>
-                <p>{text}</p>
-              </div>
-            ))}
+  return <>
+    <PublicHeader/>
+    <main id="main" className="landing">
+      <div className="shell">
+        <section className="landing-intro" aria-labelledby="landing-title">
+          <div><h1 id="landing-title">See which docs a<br className="title-break"/> code change affects<span className="title-stop">.</span></h1></div>
+          <div className="intro-action">
+            <p>Compare the changed source with the guide line that describes it. Review the suggested edit, then open a pull request with the correction.</p>
+            <Button asChild><Link href="/workspace"><GitHub size={17}/>Connect GitHub<ArrowRight size={16}/></Link></Button>
           </div>
         </section>
-        <section id="pricing" className="section pricing-section">
-          <div className="shell">
-            <div className="section-head">
-              <div>
-                <span className="eyebrow">
-                  <BookOpen size={15} /> Workspace plans
-                </span>
-                <h2>Start with one repository.</h2>
-              </div>
-            </div>
-            <p className="section-intro">
-              Local deterministic checks run without a subscription. Hosted plans set how many repositories
-              can have active maintenance.
-            </p>
-            <div className="price-grid">
-              {plans.map((p) => (
-                <div className="price" key={p.plan_id}>
-                  <h3>{planTitle(p.plan_id)}</h3>
-                  <p className="amount">
-                    ${p.monthly_cents / 100}
-                    <small>/month</small>
-                  </p>
-                  <p>
-                    <Check size={16} />
-                    {p.active_repositories} active{' '}
-                    {p.active_repositories === 1 ? 'repository' : 'repositories'}
-                  </p>
-                </div>
-              ))}
-            </div>
-            <p className="help">
-              {!catalog.data?.checkout_enabled
-                ? 'Paid checkout is closed. Prices shown are planned monthly rates. '
-                : catalog.data.mode === 'test'
-                  ? 'Checkout is in Stripe test mode. '
-                  : ''}
-              Model usage has a separate budget. Bring your own key means your model provider bills you
-              directly.
-            </p>
-          </div>
+        <ReviewExample/>
+        <section id="workflow" className="split-section">
+          <div className="section-lead"><GitPullRequest aria-hidden="true"/><h2>From a finding to<br/>a pull request.</h2><p>Your first assessment is read-only. You choose when the app can propose changes.</p></div>
+          <dl className="workflow-list">
+            <div><dt>Select a repository</dt><dd>Install the GitHub App on the repositories you choose. The first run maps documentation to public interfaces.</dd></div>
+            <div><dt>Trace the claim</dt><dd>Open a finding to compare the changed declaration with the exact guide line. The report lists anything the engine could not check.</dd></div>
+            <div><dt>Review the edit</dt><dd>Inspect the patch and approve a pull request. Enable recurring maintenance separately for each repository.</dd></div>
+          </dl>
         </section>
-        <section className="shell faq">
-          <h2>Before you connect</h2>
-          {[
-            [
-              'What can the GitHub App access?',
-              'You select repositories in GitHub. Content permission applies across each selected repository. The service constrains its own writes to reviewed, policy-allowed changes.',
-            ],
-            [
-              'Will it change my repository immediately?',
-              'The initial assessment is read-only. You can inspect the findings and choose whether to authorize maintenance. Every proposed change goes through a pull request.',
-            ],
-            [
-              'What happens to unsupported code?',
-              'The report identifies the missing scope. An incomplete assessment cannot pass the quality gate.',
-            ],
-          ].map(([q, a]) => (
-            <details key={q}>
-              <summary>
-                {q}
-                <ChevronDown size={18} />
-              </summary>
-              <p>{a}</p>
-            </details>
-          ))}
-        </section>
-      </main>
-      <Footer />
-    </>
-  )
+      </div>
+      <section id="pricing" className="pricing-band"><div className="shell split-section">
+        <div className="section-lead"><h2>Hosted plans</h2><p>Plans set how many repositories can have active maintenance. The local checker is free to use.</p><Link className="text-link" href="/check">Open local checker <ArrowRight size={16}/></Link></div>
+        <div><table className="plan-table"><caption className="sr-only">Hosted workspace plans and monthly prices</caption><thead><tr><th>Plan</th><th>Active repos</th><th>Monthly</th></tr></thead><tbody>
+          {plans.map(p => <tr key={p.plan_id}><th scope="row">{planTitle(p.plan_id)}</th><td>{p.active_repositories}</td><td>${p.monthly_cents/100}</td></tr>)}
+        </tbody></table><p className="pricing-note">{!catalog.data?.checkout_enabled ? 'Paid checkout is closed. These are the planned monthly prices. ' : catalog.data.mode === 'test' ? 'Checkout uses Stripe test mode. ' : ''}Model usage has a separate budget. Your provider bills you directly when you use your own key.</p></div>
+      </div></section>
+      <section className="shell split-section connection-faq">
+        <div className="section-lead"><h2>Before you connect</h2></div>
+        <div>{[
+          ['Which files can the app access?', 'GitHub grants content access across each selected repository. Your repository policy limits which files the app can change.'],
+          ['What gets checked?', 'The engine checks supported static declarations, declared references and repository rules. Partial coverage and unsupported code appear in the report. An incomplete assessment cannot pass the quality gate.'],
+          ['Can I run a check locally?', 'Yes. Compare source and Markdown in the browser checker, or run the open-source CLI against a local Git repository. Deterministic checks require no model key.'],
+        ].map(([question,answer]) => <details key={question}><summary>{question}<ChevronDown size={16}/></summary><p>{answer}</p></details>)}</div>
+      </section>
+    </main><Footer/>
+  </>
 }

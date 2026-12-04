@@ -122,13 +122,15 @@ export function Authoring({ base, onQueued }: { base: string; onQueued: () => vo
 export function PolicyEditor({
   base,
   policy,
+  defaultSchedule,
   onQueued,
 }: {
   base: string
   policy: Policy
+  defaultSchedule?: Model<'Activation'>['default_schedule']
   onQueued: () => void
 }) {
-  const schedule = policy.config.schedule
+  const schedule = policy.config.schedule ?? defaultSchedule
   const [cron, setCron] = useState(schedule?.cron || '0 9 * * 1'),
     [zone, setZone] = useState(schedule?.timezone || 'UTC'),
     [validated, setValidated] = useState(''),

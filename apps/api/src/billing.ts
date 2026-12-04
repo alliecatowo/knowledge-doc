@@ -5,7 +5,7 @@ import { body } from './input'
 import { revision,audit } from './types'
 import { requireMember } from './access'
 import { Fault, key, sql, type Bindings, type Service } from './types'
-import { eventTypes, plans, isPaidPlan, type PaidPlan } from './plans'
+import { catalogFingerprint, eventTypes, plans, isPaidPlan, type PaidPlan } from './plans'
 
 export interface BillingBindings {
   STRIPE_MODE?: string
@@ -113,11 +113,20 @@ export async function receiveStripe(env: Bindings, req: Request) {
   if (typeof object.customer !== 'string' || !/^cus_[a-zA-Z0-9]+$/.test(object.customer)) throw new Fault(400,'INVALID_EVENT','Missing billing customer.')
   await sql(env.DB,`INSERT OR IGNORE INTO stripe_receipt(account_id,livemode,event_id,customer_id,received_at)
     VALUES (?,?,?,?,?)`,catalog.account,Number(event.livemode),event.id,object.customer,seconds()).run()
+  return event.id
 }
-export function registerBilling(app: Hono<Service>) {
-  app.get('/api/v1/catalog', c => c.json({currency:'usd',plans,mode:config(c.env)?.mode ?? 'disabled',
-    checkout_enabled:!!config(c.env) && c.env.CHECKOUT_ENABLED === 'true'}))
-  app.post('/webhooks/stripe', async c => { await receiveStripe(c.env,c.req.raw); return c.json({received:true},202) })
+export function registerBilling(app: Hono<Service>, connect = gateway) {
+  app.get('/api/v1/catalog', async c => {
+    const catalog = config(c.env)
+    if (catalog) c.header('X-Catalog-Fingerprint', await catalogFingerprint(catalog))
+    return c.json({currency:'usd', plans, mode:catalog?.mode ?? 'disabled',
+      checkout_enabled:!!catalog && c.env.CHECKOUT_ENABLED === 'true'})
+  })
+  app.post('/webhooks/stripe', async c => {
+    const eventId=await receiveStripe(c.env,c.req.raw)
+    if(eventId) c.executionCtx.waitUntil(c.env.JOBS.send({id:'stripe:'+eventId}))
+    return c.json({received:true},202)
+  })
   const prefix = '/api/v1/workspaces/:workspaceId'
   app.get(prefix+'/billing', async c => {
     const {workspace_id} = await requireMember(c,billingRoles)
@@ -131,7 +140,7 @@ export function registerBilling(app: Hono<Service>) {
     const active = await sql(c.env.DB,"SELECT COUNT(*) n FROM repository WHERE workspace_id=? AND state='active'",workspace_id).first<number>('n')
     const {budget,units_used}=await readBudget(c.env,workspace_id)
     return c.json({period_start:start.toISOString(),period_end:end.toISOString(),active_repositories:active||0,
-      analysis_units_used:units_used,provider_cost_micro_usd:budget.settled_micro_usd,provider_cost_is_estimate:false})
+      analysis_units_used:units_used,provider_cost_micro_usd:budget.settled_micro_usd,provider_cost_is_estimate:budget.settled_micro_usd>0})
   })
   app.get(prefix+'/budget',async c=>{
     const {workspace_id}=await requireMember(c,['owner','admin','billing'])
@@ -148,7 +157,7 @@ export function registerBilling(app: Hono<Service>) {
   app.post(prefix+'/billing/checkout', async c => {
     const {workspace_id} = await requireMember(c,billingRoles)
     if (c.env.CHECKOUT_ENABLED !== 'true') throw disabled()
-    const {stripe,catalog} = gateway(c.env)
+    const {stripe,catalog} = connect(c.env)
     const requestKey = key(c)
     const body = await c.req.json().catch(()=>null)
     if (!body || !isPaidPlan(body.plan_id) || body.interval !== 'monthly' || Object.keys(body).length !== 2)
@@ -184,7 +193,7 @@ export function registerBilling(app: Hono<Service>) {
   })
   app.post(prefix+'/billing/portal', async c => {
     const {workspace_id} = await requireMember(c,billingRoles)
-    const {stripe,catalog} = gateway(c.env)
+    const {stripe,catalog} = connect(c.env)
     const cust = await sql(c.env.DB,'SELECT stripe_customer FROM billing_customer WHERE workspace_id=?',workspace_id).first<string>('stripe_customer')
     if (!cust) throw new Fault(409,'BILLING_CONFLICT','This workspace has no billing customer yet.')
     const portal = await stripe.billingPortal.sessions.create({customer:cust,configuration:catalog.portal,
@@ -241,20 +250,28 @@ export async function reconcileBilling(db: D1Database, stripe: Pick<Stripe,'subs
     throw e
   }
 }
+export async function processStripeReceipt(env:Bindings,eventId:string) {
+  if(!config(env)) return
+  const {stripe,catalog}=gateway(env)
+  const receipt=[catalog.account,Number(catalog.mode==='live'),eventId]
+  const row=await sql(env.DB,'SELECT customer_id FROM stripe_receipt WHERE account_id=? AND livemode=? AND event_id=? AND completed_at IS NULL',...receipt).first<{customer_id:string}>()
+  if(!row)return
+  try {
+    if(await reconcileBilling(env.DB,stripe,catalog,row.customer_id))
+      await sql(env.DB,'UPDATE stripe_receipt SET completed_at=? WHERE account_id=? AND livemode=? AND event_id=?',seconds(),...receipt).run()
+  } catch(e) {
+    await sql(env.DB,'UPDATE stripe_receipt SET attempts=attempts+1,next_at=?+min(3600,30*(attempts+1)) WHERE account_id=? AND livemode=? AND event_id=?',seconds(),...receipt).run()
+    throw e
+  }
+}
 export async function billingTick(env: Bindings) {
   if (!config(env)) return
   const {stripe,catalog} = gateway(env)
   const mode = Number(catalog.mode === 'live'), now = seconds()
   const pending = await sql(env.DB,`SELECT event_id,customer_id FROM stripe_receipt WHERE account_id=? AND livemode=?
     AND completed_at IS NULL AND next_at<=? ORDER BY received_at LIMIT 10`,catalog.account,mode,now).all<{event_id:string;customer_id:string}>()
-  for (const e of pending.results) {
-    const receipt = [catalog.account,mode,e.event_id]
-    try {
-      if (await reconcileBilling(env.DB,stripe,catalog,e.customer_id))
-        await sql(env.DB,'UPDATE stripe_receipt SET completed_at=? WHERE account_id=? AND livemode=? AND event_id=?',now,...receipt).run()
-    } catch {
-      await sql(env.DB,'UPDATE stripe_receipt SET attempts=attempts+1,next_at=?+min(3600,30*(attempts+1)) WHERE account_id=? AND livemode=? AND event_id=?',now,...receipt).run()
-    }
+  for (const event of pending.results) {
+    try { await processStripeReceipt(env,event.event_id) } catch { /* The durable receipt carries its retry time. */ }
   }
   const due = await sql(env.DB,'SELECT stripe_customer FROM billing_customer WHERE reconciled_at<? AND lease_until<=? ORDER BY reconciled_at LIMIT 3',now-3600,now).all<{stripe_customer:string}>()
   for (const row of due.results) await reconcileBilling(env.DB,stripe,catalog,row.stripe_customer)

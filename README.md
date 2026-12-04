@@ -48,4 +48,4 @@ Install the Playwright Chromium binary before the first browser test using `mise
 | `contracts` | Public API, report and policy contracts. Coverage evolves by milestone. |
 | `actions`, `fixtures` | CI integration and reproducible synthetic examples |
 
-[Deployment and self-hosting](docs/operations.md) · [Stripe setup and release controls](docs/billing.md) · [Data handling](https://knowledge-doc.alliecatowo.workers.dev/data-handling.html) · [Security reporting](SECURITY.md) · [Apache-2.0 license](LICENSE)
+[Hosted workflows](docs/hosted-workflows.md) · [Deployment and self-hosting](docs/operations.md) · [Stripe setup and release controls](docs/billing.md) · [Data handling](https://knowledge-doc.alliecatowo.workers.dev/data-handling.html) · [Security reporting](SECURITY.md) · [Apache-2.0 license](LICENSE)
