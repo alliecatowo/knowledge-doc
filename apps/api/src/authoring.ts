@@ -1,5 +1,12 @@
 import {
+  classify,
   planBootstrap,
+  reservedWritePath,
+  withinProposalLimits,
+  POLICY_PATHS,
+  policyDigest,
+  readPolicy,
+  renderPolicyCandidate,
   safePath,
   secretOrVendor,
   suggestSourceDoc,
@@ -36,6 +43,19 @@ export interface AuthoredProposal {
   files: Change[];
   mode: AuthoringMode;
 }
+export async function parseCandidate(input: { candidate?: unknown; candidate_yaml?: string }): Promise<Policy> {
+  try {
+    const raw = input.candidate_yaml;
+    if (raw === undefined) return validatePolicy(input.candidate);
+    if (new TextEncoder().encode(raw).length > 65536) throw new Error();
+    const parsed = readPolicy([{path: "docs-maintenance.yaml", text: raw}]);
+    if (input.candidate !== undefined && await policyDigest(validatePolicy(input.candidate)) !== await policyDigest(parsed))
+      throw new Error();
+    return parsed;
+  } catch {
+    throw invalid("Supply a valid repository policy of at most 64 KiB with unique keys and supported settings.");
+  }
+}
 export async function hasAuthoring(env: Bindings, workspace: string) {
   if (env.DEPLOYMENT_MODE === "selfhost") return;
   const eligible = await sql(
@@ -50,16 +70,19 @@ export async function hasAuthoring(env: Bindings, workspace: string) {
       "A paid workspace subscription is required for hosted bootstrap and source documentation.",
     );
 }
-export function allowedChange(mode: string, change: Change, policy: Policy) {
+export function allowedChange(mode: string, change: Change, policy: Policy, outputDir?: string) {
   if (
-    !safePath(change.path) ||
-    secretOrVendor(change.path) ||
+    policy.enabled === false ||
+    reservedWritePath(change.path, policy) ||
     change.before === change.after ||
-    change.after.length > 65536
+    new TextEncoder().encode(change.after).byteLength > Math.min(65536, policy.limits?.max_file_bytes ?? 65536)
   )
     return false;
   if (mode === "maintenance")
-    return /\.mdx?$/i.test(change.path) && typeof change.before === "string";
+    return typeof change.before === "string" && /\.mdx?$/i.test(change.path) &&
+      (!policy.docs.formats || policy.docs.formats.includes(change.path.endsWith(".mdx") ? "mdx" : "markdown")) &&
+      classify({path:change.path, text:change.before}, policy).editable &&
+      classify({path:change.path, text:change.after}, policy).editable;
   if (mode === "source_docstrings")
     return (
       typeof change.before === "string" &&
@@ -72,17 +95,19 @@ export function allowedChange(mode: string, change: Change, policy: Policy) {
       )
     );
   if (mode === "configuration")
-    return ["docs-maintenance.yaml", ".github/docs-maintenance.yaml"].includes(
-      change.path,
-    );
+    return POLICY_PATHS.includes(change.path);
+
+  const prefix = policy.bootstrap?.output_dir ?? outputDir ?? "site";
+  const scaffoldFiles = ["zola.toml","content/_index.md","content/getting-started.md","content/reference.md","templates/index.html","templates/page.html"];
   return (
-    mode === "bootstrap" &&
+    mode === "bootstrap" && (!policy.bootstrap || policy.bootstrap.generator === "zola") &&
     change.before === null &&
     !change.path.split("/").some((s) => s.startsWith(".")) &&
-    /\/(?:zola\.toml|content\/(?:_index|getting-started|reference)\.md|templates\/(?:index|page)\.html)$/.test(
-      change.path,
-    )
+    scaffoldFiles.some((file) => change.path === prefix + "/" + file)
   );
+}
+export function allowedProposal(mode: string, changes: Change[], policy: Policy, outputDir?: string) {
+  return withinProposalLimits(changes, policy) && changes.every(change => allowedChange(mode, change, policy, outputDir));
 }
 export async function author(
   run: Run,
@@ -106,9 +131,7 @@ export async function author(
     );
   const prepare = async (summary: string, files: Change[]) => {
     if (
-      !files.length ||
-      files.length > 30 ||
-      files.some((f) => !allowedChange(mode, f, policy))
+      !allowedProposal(mode, files, policy, options.output_dir)
     )
       throw invalid("The proposed file changes failed validation.");
     const proposal_digest = await digest(
@@ -128,38 +151,17 @@ export async function author(
   let proposals: AuthoredProposal[] = [];
   if (mode === "configuration") {
     if (options.expected_policy_digest !== report.policy_digest) throw stale();
-    const candidate = validatePolicy(options.candidate);
-    const current = head.files.filter((f) =>
-      /^(?:\.github\/)?docs-maintenance\.(?:ya?ml|json)$/.test(f.path),
-    );
-    if (
-      current.length > 1 ||
-      (current.length === 1 &&
-        !["docs-maintenance.yaml", ".github/docs-maintenance.yaml"].includes(
-          current[0].path,
-        ))
-    )
-      throw invalid(
-        "Configuration proposals require a single canonical policy path.",
-      );
-    const normalized = (value: unknown): string =>
-      Array.isArray(value)
-        ? "[" + value.map(normalized).join(",") + "]"
-        : value !== null && typeof value === "object"
-          ? "{" +
-            Object.entries(value)
-              .sort(([a], [b]) => a.localeCompare(b))
-              .map(([k, v]) => JSON.stringify(k) + ":" + normalized(v))
-              .join(",") +
-            "}"
-          : JSON.stringify(value);
-    if (normalized(candidate) === normalized(policy))
+    const candidate = await parseCandidate(options);
+    const current = head.files.filter(f => POLICY_PATHS.includes(f.path));
+    if (current.length > 1) throw invalid("The repository has multiple policy files.");
+    const path = current[0]?.path ?? POLICY_PATHS[0]!;
+    const before = current[0]?.text ?? null;
+    if (before !== null && await policyDigest(candidate) === await policyDigest(policy))
       throw invalid("The candidate makes no policy change.");
-    const file = {
-      path: current[0]?.path ?? "docs-maintenance.yaml",
-      before: current[0]?.text ?? null,
-      after: JSON.stringify(candidate, null, 2) + "\n",
-    };
+    const after = options.candidate_yaml !== undefined && !path.endsWith(".json")
+      ? options.candidate_yaml
+      : renderPolicyCandidate(before, candidate, path);
+    const file = {path, before, after};
     proposals = [
       await prepare(
         "Update the repository maintenance policy for owner review.",
@@ -168,6 +170,9 @@ export async function author(
     ];
   }
   if (mode === "bootstrap") {
+    if (policy.bootstrap && ((options.output_dir && options.output_dir !== policy.bootstrap.output_dir) ||
+        (options.generator && options.generator !== policy.bootstrap.generator) || policy.bootstrap.generator !== "zola"))
+      throw invalid("The requested scaffold must use the generator and output directory in repository policy.");
     if (options.generator && options.generator !== "zola")
       throw new Fault(
         422,

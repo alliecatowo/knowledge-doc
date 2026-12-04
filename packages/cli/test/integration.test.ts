@@ -230,3 +230,29 @@ test(
     assert.equal(result.structuredContent.status, "warn");
   },
 );
+
+test("a repository policy can be initialized, reviewed by revision and validated before commit", (t) => {
+  const root=setup()
+  t.after(()=>rmSync(root,{recursive:true,force:true}))
+  assert.equal(cli(root,"init","--write").status,0)
+  const path=join(root,"docs-maintenance.yaml")
+  const starter=readFileSync(path,"utf8")
+  assert.match(starter,/^# yaml-language-server: \$schema=/)
+  assert.match(starter,/^docs:$/m)
+  assert.equal(JSON.parse(cli(root,"config","show","--head","HEAD","--format","json").stdout).source,"built-in defaults")
+  const stored={...JSON.parse(cli(root,"init","--format","json").stdout),enabled:false}
+  mkdirSync(join(root,".github"),{recursive:true})
+  rmSync(path)
+  writeFileSync(join(root,".github","docs-maintenance.yml"),JSON.stringify(stored))
+  git(root,"add",".github/docs-maintenance.yml")
+  const staged=JSON.parse(cli(root,"config","validate","--head","index","--format","json").stdout)
+  assert.equal(staged.source,".github/docs-maintenance.yml")
+  assert.equal(staged.config.enabled,false)
+  git(root,"commit","-qm","Set repository policy")
+  assert.deepEqual(JSON.parse(cli(root,"config","show","--head","HEAD","--format","json").stdout),staged)
+  writeFileSync(path,starter)
+  assert.match(cli(root,"config","validate").stderr,/ambiguous_policy/)
+  rmSync(path)
+  writeFileSync(join(root,".github","docs-maintenance.yml"),"secret_key: example\n")
+  assert.equal(cli(root,"config","validate").status,2)
+})

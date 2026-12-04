@@ -344,3 +344,32 @@ test('phone repository section selector opens runs and the incomplete report', a
   await expect(page.getByRole('dialog')).toContainText('Dynamic exports require owner review.')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
 })
+
+test('repository policy shows its pinned GitHub file and requires fresh validation for an edited YAML proposal', async ({ page }) => {
+  await account(page)
+  const head = 'b'.repeat(40), revision = 'a'.repeat(40), digest = 'c'.repeat(64)
+  const file = '.github/docs-maintenance.yml'
+  const url = 'https://github.com/example/library/blob/' + revision + '/' + file
+  const yaml = 'schema_version: "1"\ndocs:\n  include: [docs/**/*.md]\nsource:\n  include: [src/**]\n'
+  await page.route('**/repos/*/policy', r => r.fulfill({json:{
+    revision:1, policy_digest:digest, source_sha:head, policy_file:file, policy_file_url:url, policy_revision:revision, policy_yaml:yaml,
+    config:{schema_version:'1',docs:{include:['docs/**/*.md']},source:{include:['src/**']}},capabilities:[],
+  }}))
+  let submitted:unknown
+  await page.route('**/policy/validate', r => r.fulfill({json:{valid:true,errors:[],requires_owner_approval:true}}))
+  await page.route('**/policy/proposals', r => {submitted=r.request().postDataJSON(); return r.fulfill({status:202,json:{status:'queued'}})})
+  await page.goto('/workspace?workspace='+workspace+'&view=repos&repo='+repo+'&tab=policy')
+  await expect(page.getByRole('link',{name:file})).toHaveAttribute('href',url)
+  await expect(page.getByLabel('Effective policy YAML')).toHaveText(yaml)
+  const editor=page.getByLabel('Proposed policy YAML')
+  const prepare=page.getByRole('button',{name:'Prepare configuration proposal'})
+  await expect(prepare).toBeDisabled()
+  await editor.fill(yaml+'enabled: true\n')
+  await page.getByRole('button',{name:'Validate policy'}).click()
+  await expect(prepare).toBeEnabled()
+  await editor.fill(yaml+'enabled: false\n')
+  await expect(prepare).toBeDisabled()
+  await page.getByRole('button',{name:'Validate policy'}).click()
+  await prepare.click()
+  await expect.poll(()=>submitted).toEqual({candidate_yaml:yaml+'enabled: false\n',expected_policy_digest:digest,expected_head_sha:head})
+})

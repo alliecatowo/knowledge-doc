@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { BookOpen, CalendarClock, Code2, FileText, GitPullRequest } from 'lucide-react'
+import { BookOpen, Code2, FileText, GitPullRequest } from 'lucide-react'
 import { api, useResource, type Model } from '../lib/api'
 import { Fault, Loading, useAction } from '../components/common'
 import { Button } from '../components/ui/button'
@@ -119,106 +119,45 @@ export function Authoring({ base, onQueued }: { base: string; onQueued: () => vo
     </div>
   )
 }
-export function PolicyEditor({
-  base,
-  policy,
-  defaultSchedule,
-  onQueued,
-}: {
+export function PolicyEditor({base, policy, onQueued}: {
   base: string
   policy: Policy
-  defaultSchedule?: Model<'Activation'>['default_schedule']
   onQueued: () => void
 }) {
-  const schedule = policy.config.schedule ?? defaultSchedule
-  const [cron, setCron] = useState(schedule?.cron || '0 9 * * 1'),
-    [zone, setZone] = useState(schedule?.timezone || 'UTC'),
-    [validated, setValidated] = useState(''),
-    action = useAction()
-  const candidate = {
-    ...policy.config,
-    schedule: {
-      enabled: true,
-      cron: cron.trim(),
-      timezone: zone.trim(),
-      window_minutes: 180,
-      debounce_minutes: 15,
-      minimum_interval_hours: 24,
-      reconcile_days: 7,
-      ...schedule,
-    },
-  }
-  candidate.schedule.cron = cron.trim()
-  candidate.schedule.timezone = zone.trim()
-  const serialized = JSON.stringify(candidate),
-    different =
-      cron.trim() !== (schedule?.cron || '0 9 * * 1') || zone.trim() !== (schedule?.timezone || 'UTC')
-  return (
-    <div className="panel section-body">
-      <span className="eyebrow">
-        <CalendarClock size={16} />
-        Schedule
-      </span>
-      <h2>Propose a schedule change</h2>
-      <p>
-        The candidate policy takes effect after an authorized merge and a fresh assessment. Workspace billing
-        and processing permissions are managed separately.
-      </p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault()
-          void action.execute(async () => {
-            const v = await api<Model<'ConfigValidation'>>(base + '/policy/validate', {
-              method: 'POST',
-              body: { candidate, expected_policy_digest: policy.policy_digest },
-            })
-            if (!v.valid) throw new Error(v.errors.map((x) => x.message).join(' '))
-            setValidated(serialized)
-            return 'Schedule validated against the current policy.'
-          })
-        }}
-      >
-        <label className="field">
-          Schedule (five-field cron)
-          <input required maxLength={100} value={cron} onChange={(e) => setCron(e.target.value)} />
-        </label>
-        <label className="field">
-          IANA time zone
-          <input required maxLength={100} value={zone} onChange={(e) => setZone(e.target.value)} />
-        </label>
-        <details className="map-detail">
-          <summary>Preview proposed effective policy</summary>
-          <pre className="snippet">{JSON.stringify(candidate, null, 2)}</pre>
-        </details>
-        <div className="button-row">
-          <Button variant="outline" disabled={!different || action.pending}>
-            Validate schedule
-          </Button>
-          <Button
-            type="button"
-            disabled={validated !== serialized || !different || action.pending}
-            onClick={() =>
-              void action.execute(async () => {
-                await api(base + '/policy/proposals', {
-                  method: 'POST',
-                  body: {
-                    candidate,
-                    expected_policy_digest: policy.policy_digest,
-                    expected_head_sha: policy.source_sha,
-                  },
-                })
-                onQueued()
-              })
-            }
-          >
-            <GitPullRequest size={14} />
-            Prepare configuration proposal
-          </Button>
-        </div>
-      </form>
-      {action.feedback}
-    </div>
-  )
+  const initial = policy.policy_yaml ?? JSON.stringify(policy.config, null, 2)
+  const path = policy.policy_file ?? 'docs-maintenance.yaml'
+  const [candidate, setCandidate] = useState(initial), [validated, setValidated] = useState<string>()
+  const action = useAction()
+  const changed = candidate !== initial || policy.policy_file === null
+  const validSize = candidate.trim().length > 0 && new TextEncoder().encode(candidate).length <= 65536
+  const payload = {candidate_yaml: candidate, expected_policy_digest: policy.policy_digest}
+  return <div className="panel section-body">
+    <h2>Propose a policy change</h2>
+    <p>Review a change to <code>{path}</code> in a pull request. After it merges, a fresh assessment reads the committed settings. Recurring writes require approval of the new policy.</p>
+    <form onSubmit={e => {
+      e.preventDefault()
+      void action.execute(async () => {
+        const result = await api<Model<'ConfigValidation'>>(base + '/policy/validate', {method: 'POST', body: payload})
+        if (!result.valid) throw new Error(result.errors.map(item => item.message).join(' '))
+        setValidated(candidate)
+        return 'Policy YAML validated.'
+      })
+    }}>
+      <label className="field">Proposed policy YAML
+        <textarea className="mono" rows={16} maxLength={65536} spellCheck={false} value={candidate}
+          onChange={e => {setCandidate(e.target.value); setValidated(undefined)}} />
+      </label>
+      {!validSize && <p className="help">Enter a policy of up to 64 KiB.</p>}
+      <div className="button-row">
+        <Button variant="outline" disabled={!changed || !validSize || action.pending}>Validate policy</Button>
+        <Button type="button" disabled={validated !== candidate || !changed || action.pending} onClick={() => void action.execute(async () => {
+          await api(base + '/policy/proposals', {method: 'POST', body: {...payload, expected_head_sha: policy.source_sha}})
+          onQueued()
+        })}><GitPullRequest size={14}/>Prepare configuration proposal</Button>
+      </div>
+    </form>
+    {action.feedback}
+  </div>
 }
 
 export function PublicationReadiness({ base, proposal }: { base: string; proposal: Model<'Proposal'> }) {

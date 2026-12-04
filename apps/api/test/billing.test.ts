@@ -72,7 +72,13 @@ before(async () => {
     STRIPE_WEBHOOK_SECRET: key,
     APP_ORIGIN: 'https://example.test',
   } as unknown as Bindings
-  for (const migration of ['0001_hosted', '0002_billing', '0004_metering', '0008_inference']) {
+  for (const migration of [
+    '0001_hosted',
+    '0002_billing',
+    '0004_metering',
+    '0008_inference',
+    '0011_run_budget',
+  ]) {
     const sql = readFileSync(new URL('../migrations/' + migration + '.sql', import.meta.url), 'utf8')
     for (const statement of sql
       .replace(/^--.*$/gm, '')
@@ -333,4 +339,23 @@ test('changing an abandoned Checkout expires its URL and a completed subscriptio
   await expirePendingCheckouts(env.DB, provider as unknown as Stripe, catalog)
   assert.equal(sessions.get('cs_3')?.status, 'expired')
   assert.equal(sessions.get('cs_2')?.status, 'complete')
+})
+
+test('one assessment shares its strictest unit and cost allowance across concurrent advisory requests', async () => {
+  const { reserveUsage, settleUsage, setSpendLimit } = await import('../src/metering')
+  const workspace = 'workspace-run-cap'
+  await run('INSERT INTO workspace(id,display_name) VALUES (?,?)', workspace, 'Run budget')
+  await setSpendLimit(env, workspace, 1000, 0)
+  const budget = { id: 'run-one', maxCost: 90, maxUnits: 2 }
+  const reserve = (effect: string, amount: number, b = budget) =>
+    reserveUsage(env, workspace, effect, amount, 1, 'byok', b)
+  const attempts = await Promise.allSettled([reserve('A', 60), reserve('B', 60)])
+  assert.equal(attempts.filter((r) => r.status === 'fulfilled').length, 1)
+  const winner = attempts[0].status === 'fulfilled' ? 'A' : 'B'
+  await settleUsage(env, workspace, winner, 20)
+  assert.equal(await reserve('C', 60), 'reserved')
+  await assert.rejects(reserve('D', 1), /repository run limit/)
+  assert.equal(await reserve('C', 60), 'reserved')
+  await assert.rejects(reserve('C', 60, { ...budget, id: 'run-two' }), /differs/)
+  assert.equal(await reserve('E', 60, { ...budget, id: 'run-two' }), 'reserved')
 })

@@ -1,5 +1,6 @@
 import {
   inScope,
+  POLICY_PATHS,
   readPolicy,
   safePath,
   secretOrVendor,
@@ -25,7 +26,8 @@ interface Commit {
   parents: { sha: string }[];
 }
 const sha = /^[a-f0-9]{40}$/;
-const configPath = /^(?:\.github\/)?docs-maintenance\.(yaml|yml|json)$/;
+const isPolicyPath = (path: string) => POLICY_PATHS.includes(path);
+export interface PolicySource { revision: string; path: string | null; text: string | null }
 export const refPath = (branch: string) =>
   branch.split("/").map(encodeURIComponent).join("/");
 export async function headSha(git: Git, name: string, branch: string) {
@@ -41,6 +43,7 @@ export async function snapshots(
   name: string,
   head: string,
   review?: { merge: string; trusted: string },
+  assessMergedPolicy = false,
 ) {
   const root = ghRepoPath(name) + "/git";
   const commit = await git<Commit>(root + "/commits/" + head);
@@ -85,22 +88,27 @@ export async function snapshots(
     cache.set(entry.sha, value);
     return value;
   };
-  const policyTree =
+  const trustedTree =
     review && review.trusted !== parent.sha
       ? await loadTree(await git<Commit>(root + "/commits/" + review.trusted))
       : parentTree;
-  const configs = policyTree.tree.filter((e) => configPath.test(e.path));
-  const headConfigs = headTree.tree.filter((e) => configPath.test(e.path));
+  const trustedConfigs = trustedTree.tree.filter((e) => isPolicyPath(e.path));
+  const headConfigs = headTree.tree.filter((e) => isPolicyPath(e.path));
   const configIdentity = (items: Entry[]) =>
     items
       .map((e) => [e.path, e.sha, e.mode].join("/"))
       .sort()
       .join("|");
-  const policyChanged = configIdentity(configs) !== configIdentity(headConfigs);
+  const configChanged = configIdentity(trustedConfigs) !== configIdentity(headConfigs);
+  // Once merged, the file can govern an independent read-only assessment of its own
+  // snapshot. A change comparison always retains the original trusted policy.
+  const mergedBaseline = !review && assessMergedPolicy && configChanged;
+  const policyChanged = configChanged && !mergedBaseline;
+  const configs = mergedBaseline ? headConfigs : trustedConfigs;
   if (
     headTree.truncated ||
     parentTree.truncated ||
-    policyTree.truncated ||
+    trustedTree.truncated ||
     configs.some((e) => e.mode !== "100644" || (e.size ?? Infinity) > 65536)
   ) {
     throw new Fault(
@@ -126,6 +134,9 @@ export async function snapshots(
       "The trusted baseline has an invalid or ambiguous repository policy.",
     );
   }
+  const fileLimit = Math.min(18, policy.limits?.max_candidate_files ?? 18);
+  const fileBytes = Math.min(65536, policy.limits?.max_file_bytes ?? 65536);
+  const byteLimit = Math.min(768000, policy.limits?.max_fetched_bytes ?? 768000);
   const snapshot = async (c: Commit, tree: Tree): Promise<Snapshot> => {
     const result: Snapshot = {
       sha: c.sha,
@@ -151,7 +162,7 @@ export async function snapshots(
       if (
         !inScope(entry.path, policy.docs) &&
         !inScope(entry.path, policy.source) &&
-        !configPath.test(entry.path)
+        !isPolicyPath(entry.path)
       )
         continue;
       if (entry.type === "tree") continue;
@@ -160,9 +171,9 @@ export async function snapshots(
         continue;
       }
       if (
-        (entry.size ?? Infinity) > 65536 ||
-        total + (entry.size ?? 0) > 768000 ||
-        result.files.length >= 18
+        (entry.size ?? Infinity) > fileBytes ||
+        total + (entry.size ?? 0) > byteLimit ||
+        result.files.length >= fileLimit
       ) {
         limited("The hosted file or byte limit was reached.");
         continue;
@@ -185,7 +196,13 @@ export async function snapshots(
   return {
     head: current,
     base:
-      commit.sha === parent.sha ? current : await snapshot(parent, parentTree),
+      commit.sha === parent.sha || mergedBaseline ? current : await snapshot(parent, parentTree),
     policy,
+    policyChanged,
+    policySource: {
+      revision: mergedBaseline ? commit.sha : review?.trusted ?? parent.sha,
+      path: policyFiles[0]?.path ?? null,
+      text: policyFiles[0]?.text ?? null,
+    } satisfies PolicySource,
   };
 }

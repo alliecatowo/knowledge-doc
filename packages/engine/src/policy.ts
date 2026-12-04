@@ -1,4 +1,4 @@
-import { parseDocument } from "yaml";
+import { parseDocument, stringify, isScalar, type Document } from "yaml";
 import validate from "./generated/validated-policy.mjs";
 import type { DocKind, Finding, Policy, Scope, SourceFile } from "./types.ts";
 export const ENGINE_VERSION = "0.1.0";
@@ -114,9 +114,60 @@ export function validatePolicy(value: unknown): Policy {
   if(patterns.some(p=>/[{}[\]]|[!@?*+]\(/.test(p)))throw new Error("unsupported_policy_glob");
   return policy;
 }
+export const POLICY_PATHS = ["", ".github/"].flatMap(prefix =>
+  ["yaml", "yml", "json"].map(extension => prefix + "docs-maintenance." + extension),
+);
+
+export function stringifyPolicy(policy: Policy, path = POLICY_PATHS[0]!) {
+  validatePolicy(policy);
+  return path.endsWith(".json") ? JSON.stringify(policy, null, 2) + "\n" : stringify(policy, {lineWidth: 0});
+}
+
+type ScalarPatch = {start:number; end:number; text:string}
+function syncMapping(doc: Document, path: string[], before: Record<string, unknown>, after: Record<string, unknown>, patches: ScalarPatch[]) {
+  let scalarsOnly = true;
+  for (const key of Object.keys(before)) {
+    if (!(key in after)) { doc.deleteIn([...path,key]); scalarsOnly=false; }
+  }
+  for (const [key, value] of Object.entries(after)) {
+    const previous = before[key];
+    if (key in before && canonical(previous) === canonical(value)) continue;
+    const child = [...path,key];
+    if (value && previous && typeof value === "object" && typeof previous === "object" &&
+        !Array.isArray(value) && !Array.isArray(previous)) {
+      if (!syncMapping(doc, child, previous as Record<string, unknown>, value as Record<string, unknown>, patches)) scalarsOnly = false;
+    } else {
+      const node=doc.getIn(child,true);
+      if (isScalar(node) && node.range && ["string","number","boolean"].includes(typeof value) &&
+          node.type !== "BLOCK_FOLDED" && node.type !== "BLOCK_LITERAL") {
+        patches.push({start:node.range[0],end:node.range[1],text:JSON.stringify(value)});
+      } else scalarsOnly=false;
+      doc.setIn(child, value);
+    }
+  }
+  return scalarsOnly;
+}
+
+// Leave existing scalar styles, key order and comments in unchanged YAML sections intact.
+export function renderPolicyCandidate(existingText: string | null, policy: Policy, path: string) {
+  validatePolicy(policy);
+  if (existingText === null || path.endsWith(".json")) return stringifyPolicy(policy, path);
+  const before = readPolicy([{path, text: existingText}]);
+  const doc = parseDocument(existingText, {schema: "core", uniqueKeys: true});
+  const patches: ScalarPatch[]=[];
+  const scalarsOnly=syncMapping(doc, [], before as unknown as Record<string, unknown>, policy as unknown as Record<string, unknown>, patches);
+  let text=existingText;
+  if (scalarsOnly) {
+    for (const patch of patches.sort((a,b)=>b.start-a.start)) text=text.slice(0,patch.start)+patch.text+text.slice(patch.end);
+  } else text=doc.toString({lineWidth:0});
+
+  if (canonical(readPolicy([{path, text}])) !== canonical(policy)) throw new Error("invalid_policy");
+  return text;
+}
+
 export function readPolicy(files: SourceFile[], supplied?: unknown): Policy {
   if (supplied !== undefined) return validatePolicy(supplied);
-  const configs = files.filter((f) => /^(?:\.github\/)?docs-maintenance\.(?:ya?ml|json)$/.test(f.path));
+  const configs = files.filter((f) => POLICY_PATHS.includes(f.path));
   if (configs.length > 1) throw new Error("ambiguous_policy");
   if (!configs[0]) return structuredClone(defaultPolicy);
   if (configs[0].text.length > 128_000) throw new Error("policy_too_large");

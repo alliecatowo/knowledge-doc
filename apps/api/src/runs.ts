@@ -8,7 +8,7 @@ import {
 import { pullContext, reviewInputs } from "./feedback";
 import { authorizeRepo } from "./access";
 import { repositoryClient } from "./github";
-import { headSha, snapshots } from "./snapshot";
+import { headSha, snapshots, type PolicySource } from "./snapshot";
 import {
   sql,
   now,
@@ -24,6 +24,7 @@ import {
 
 export type Artifact = Assessment & {
   policy: Policy;
+  policySource?: PolicySource;
   authored?: AuthoredProposal[];
 };
 export const runFields = (r: Run) => ({
@@ -191,7 +192,9 @@ export async function assess(env: Bindings, runId: string) {
       "STALE_REVISION",
       "A newer commit superseded this assessment.",
     );
-  const snapshotsAtHead = await snapshots(git, repo.full_name, head, review);
+  const fromPush = run.request_key.startsWith("push/");
+  const snapshotsAtHead = await snapshots(git, repo.full_name, head, review, !fromPush);
+  if (run.mode === "pr_review" && snapshotsAtHead.policy.pull_requests?.review === false) throw denied();
   const assessment = await evaluate(snapshotsAtHead);
   if (["bootstrap", "source_docstrings"].includes(run.mode))
     await hasAuthoring(env, repo.workspace_id);
@@ -206,6 +209,7 @@ export async function assess(env: Bindings, runId: string) {
   const artifact: Artifact = {
     ...assessment,
     policy: snapshotsAtHead.policy,
+    policySource: snapshotsAtHead.policySource,
     authored,
   };
   if (review) await pullContext(git, repo, run);
@@ -246,14 +250,27 @@ export async function assess(env: Bindings, runId: string) {
     sql(
       env.DB,
       `UPDATE repository SET policy_digest=?,source_sha=? WHERE id=? AND EXISTS
-      (SELECT 1 FROM run WHERE id=? AND artifact_key=? AND mode!='pr_review')`,
+      (SELECT 1 FROM run WHERE id=? AND artifact_key=? AND mode='check')
+      AND (?=0 OR NOT EXISTS(SELECT 1 FROM run WHERE repository_id=? AND request_key=? AND artifact_key IS NOT NULL))`,
       report.policy_digest,
       head,
       repo.id,
       runId,
       artifactKey,
+      Number(snapshotsAtHead.policyChanged),
+      repo.id,
+      "\x01policy-baseline/" + head,
     ),
   ];
+  if (fromPush && !review && snapshotsAtHead.policyChanged) {
+    const baselineId = id(), baselineKey = "\x01policy-baseline/" + head;
+    updates.push(
+      sql(env.DB, `INSERT OR IGNORE INTO run(id,workspace_id,repository_id,actor_id,request_key,request_hash,expected_head,created_at,generation)
+        SELECT ?,workspace_id,repository_id,actor_id,?,?,?,?,generation FROM run WHERE id=? AND artifact_key=?`,
+        baselineId, baselineKey, baselineKey, head, now(), run.id, artifactKey),
+      sql(env.DB, "INSERT OR IGNORE INTO job(id,kind,workspace_id,resource_id) SELECT ?,'assessment',workspace_id,id FROM run WHERE id=?", id(), baselineId),
+    );
+  }
   if (report.completed && report.status !== "error")
     for (const p of assessment.proposals.slice(0, 10)) {
       updates.push(
@@ -304,7 +321,7 @@ export async function assess(env: Bindings, runId: string) {
     );
   const kind =
     run.mode === "pr_review"
-      ? "check"
+      ? artifact.policy.pull_requests?.review === false ? null : "check"
       : (artifact.policy as { dashboard?: { enabled: boolean } }).dashboard
             ?.enabled &&
           current.github_permissions.issues === "write" &&
@@ -334,6 +351,7 @@ export async function assess(env: Bindings, runId: string) {
     return;
   }
   if (
+    artifact.policy.pull_requests?.maintenance !== false &&
     run.writer_until &&
     run.writer_until > Date.now() &&
     env.WRITES_ENABLED === "true" &&
@@ -431,7 +449,8 @@ export async function proposedChanges(
   repo: Repository,
   p: Proposal,
 ) {
-  const a = await getArtifact(env, await findRun(env, repo, p.run_id));
+  const run = await findRun(env, repo, p.run_id);
+  const a = await getArtifact(env, run);
   if (p.mode !== "maintenance") {
     const group = a.authored?.find(
       (x) =>
@@ -440,7 +459,8 @@ export async function proposedChanges(
         x.proposal_digest === p.proposal_digest,
     );
     if (!group) throw denied();
-    return { files: group.files, policy: a.policy };
+    const outputDir = p.mode === "bootstrap" ? JSON.parse(run.options_json ?? "{}").output_dir : undefined;
+    return { files: group.files, policy: a.policy, outputDir };
   }
   const patch = a.proposals.find(
     (v) => v.id === p.engine_id && v.proposal_digest === p.proposal_digest,

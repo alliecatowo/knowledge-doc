@@ -11,7 +11,6 @@ const file=values.config?resolve(values.config):target.file,config=values.config
 const origin=config.vars.APP_ORIGIN
 const selfhost=config.vars.DEPLOYMENT_MODE==='selfhost'
 const name=values.name ?? (selfhost?config.name:env==='prod'?'Knowledge Doc':'Knowledge Doc Staging')
-if(!name?.trim() || name.length>34) throw new Error('Use --name with a unique GitHub App name of 1–34 characters.')
 const receipt='github-'+(values.config?encodeURIComponent(config.name):env)+'-registration.json'
 const keys=['GITHUB_APP_ID','GITHUB_APP_SLUG','GITHUB_CLIENT_ID','GITHUB_CLIENT_SECRET','GITHUB_APP_PRIVATE_KEY','GITHUB_WEBHOOK_SECRET']
 if(values.restore) {
@@ -22,6 +21,7 @@ if(values.restore) {
   console.log('Restored the registered App credentials to the selected Worker.')
   process.exit(0)
 }
+if(!name?.trim() || name.length>34) throw new Error('Use --name with a unique GitHub App name of 1–34 characters.')
 const existing=cf(['secret','list','--config',file],{quiet:true})
 if(JSON.parse(existing).some(x=>keys.includes(x.name))) throw new Error('GitHub bindings already exist. Inspect the registered App before changing credentials.')
 const org=values.org

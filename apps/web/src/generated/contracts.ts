@@ -1166,11 +1166,19 @@ export interface components {
             source_sha: string;
             capabilities: string[];
             config: components["schemas"]["docs-maintenance.schema"];
+            /** @description Exact trusted policy path. Null selects repository defaults. */
+            policy_file?: string | null;
+            policy_revision?: string;
+            /** Format: uri */
+            policy_file_url?: string | null;
+            policy_yaml?: string;
         };
         ConfigValidate: {
-            candidate: components["schemas"]["docs-maintenance.schema"];
+            candidate?: components["schemas"]["docs-maintenance.schema"];
             expected_policy_digest: string;
-        };
+            /** @description A complete UTF-8 policy document of at most 64 KiB. */
+            candidate_yaml?: string;
+        } | unknown | unknown;
         ConfigValidation: {
             valid: boolean;
             errors: {
@@ -1180,12 +1188,14 @@ export interface components {
             }[];
             requires_owner_approval: boolean;
         };
-        /** @description Creates a narrow owner/admin-authorized configuration proposal for exactly the active docs-maintenance.yaml path (root or .github, never both). Uses proposal.mode=configuration and file change_class=policy_config. Evaluates under current trusted policy; cannot self-relax gates, reveal keys or authorize new egress. */
+        /** @description Prepares a reviewable change to the single trusted policy file at the root or in .github. Preserves its YAML, YML or JSON path. A new repository policy starts at docs-maintenance.yaml. */
         ConfigProposal: {
-            candidate: components["schemas"]["docs-maintenance.schema"];
+            candidate?: components["schemas"]["docs-maintenance.schema"];
             expected_head_sha: string;
             expected_policy_digest: string;
-        };
+            /** @description A complete UTF-8 policy document of at most 64 KiB. */
+            candidate_yaml?: string;
+        } | unknown | unknown;
         RunRequest: {
             /** @enum {string} */
             mode: "check" | "bootstrap" | "source_docstrings";

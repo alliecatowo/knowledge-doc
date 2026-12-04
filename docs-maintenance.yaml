@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=./contracts/docs-maintenance.schema.json
+schema_version: "1"
+
+docs:
+  include:
+    - README.md
+    - docs/**/*.md
+    - apps/web/README.md
+  protected:
+    - docs/release.md
+    - docs/billing.md
+    - docs/recovery.md
+
+source:
+  include:
+    - apps/api/src/**
+    - packages/engine/src/**
+    - packages/cli/src/**
+    - packages/mcp/src/**
+  exclude:
+    - packages/engine/src/generated/**
+
+# Changes to this file go through the same pull request review as application code.
+pull_requests:
+  maintenance: true
+  review: false
+  draft: true
+  max_open: 1
+  max_files: 3
+  max_changed_lines: 80
+
+schedule:
+  enabled: true
+  cron: "0 9 * * 1"
+  timezone: UTC
+
+inference:
+  enabled: false

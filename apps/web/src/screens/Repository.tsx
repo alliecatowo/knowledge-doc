@@ -630,9 +630,11 @@ export function Repository({
             <Loading />
           ) : (
             <>
-              <p>These settings apply to this repository at the indicated source revision.</p>
-              <small className="mono">Source {policy.data.source_sha}</small>
-              <pre className="snippet">{JSON.stringify(policy.data.config, null, 2)}</pre>
+              {policy.data.policy_file && policy.data.policy_file_url
+                ? <p>GitHub supplied <a href={policy.data.policy_file_url} target="_blank" rel="noreferrer">{policy.data.policy_file}</a> at commit <code>{policy.data.policy_revision?.slice(0, 12)}</code>.</p>
+                : <p>This revision uses the built-in policy. Add <code>docs-maintenance.yaml</code> at the repository root to set its documentation rules.</p>}
+              <small className="mono">Assessed head {policy.data.source_sha}</small>
+              <pre className="snippet" aria-label="Effective policy YAML">{policy.data.policy_yaml ?? JSON.stringify(policy.data.config, null, 2)}</pre>
             </>
           )}
           {activation.error ? (
@@ -686,10 +688,9 @@ export function Repository({
       )}
       {tab === 'policy' && policy.data && admin && (
         <PolicyEditor
-          key={policy.data.policy_digest + (activation.data?.default_schedule?.cron ?? '')}
+          key={policy.data.source_sha + policy.data.policy_digest}
           base={base}
           policy={policy.data}
-          defaultSchedule={activation.data?.default_schedule}
           onQueued={() => {
             runs.refresh()
             navigate(href('runs'))

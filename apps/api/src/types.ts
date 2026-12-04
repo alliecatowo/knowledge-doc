@@ -68,6 +68,7 @@ export interface Run {
   artifact_key: string | null;
   expires_at: number | null;
   request_hash: string;
+  request_key: string;
   options_json: string | null;
   generation: number;
   writer_until: number | null;

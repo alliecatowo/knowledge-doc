@@ -8,6 +8,7 @@ import {
   policyDigest,
   inScope,
   readPolicy,
+  POLICY_PATHS,
   safePath,
   secretOrVendor,
   type Policy,
@@ -202,6 +203,22 @@ function trustedPolicy(root:string,sha:string,entries:Entry[]){
   const config=readEntries(root,sha,"commit",entries,p=>policyName.test(p));
   if(config.limitations?.length)throw new Error("trusted_policy_unreadable");
   return readPolicy(config.files);
+}
+export function localPolicy(rootArg: string, reference = "worktree") {
+  const root = repositoryRoot(rootArg);
+  let files: SourceFile[];
+  if (reference === "worktree") {
+    const result = readLocal(root, {op: "read", paths: POLICY_PATHS, maxFile: 128000, maxTotal: 768000});
+    if (result.skipped.length) throw new Error("policy_unreadable");
+    files = result.files;
+  } else {
+    const commit = resolveCommit(root, reference === "index" ? "HEAD" : reference);
+    const origin = reference === "index" ? "index" : "commit";
+    const config = readEntries(root, commit, origin, inventory(root,commit,origin), p => POLICY_PATHS.includes(p));
+    if (config.limitations?.length) throw new Error("policy_unreadable");
+    files = config.files;
+  }
+  return {path: files[0]?.path ?? null, policy: readPolicy(files)};
 }
 export function inspectLocal(rootArg:string){
   const root=repositoryRoot(rootArg),sha=resolveCommit(root,"HEAD");

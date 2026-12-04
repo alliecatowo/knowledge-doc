@@ -1,6 +1,8 @@
 import type { Hono } from "hono";
-import { validatePolicy } from "@doc-maintain/engine";
-import { hasAuthoring } from "./authoring";
+import { stringifyPolicy } from "@doc-maintain/engine";
+import { allowedProposal, hasAuthoring, parseCandidate } from "./authoring";
+import { repositoryClient } from "./github";
+import { snapshots } from "./snapshot";
 import { requireRepo } from "./access";
 import { page, slicePage } from "./pagination";
 import { body } from "./input";
@@ -264,11 +266,7 @@ export function registerReviews(app: Hono<Service>) {
       b.expected_head_sha !== r.source_sha
     )
       throw stale();
-    try {
-      validatePolicy(b.candidate);
-    } catch {
-      throw invalid("The candidate does not satisfy the configuration schema.");
-    }
+    await parseCandidate(b);
     const run = await requestRun(
       c.env,
       r,
@@ -350,6 +348,9 @@ export function registerReviews(app: Hono<Service>) {
         );
       schedule =
         (a.policy as { schedule?: Schedule }).schedule ?? defaultSchedule;
+      if ((b.maintenance_enabled && a.policy.pull_requests?.maintenance === false) ||
+          (b.review_enabled && a.policy.pull_requests?.review === false))
+        throw new Fault(422, "PUBLISHING_NOT_AUTHORIZED", "Repository policy disables the requested pull request maintenance or review.");
       if (b.expected_schedule_cron !== undefined && b.expected_schedule_cron !== schedule.cron)
         throw stale();
       if (b.review_enabled && r.github_permissions.checks !== "write")
@@ -397,19 +398,35 @@ export function registerReviews(app: Hono<Service>) {
   app.get(rr + "/policy", async (c) => {
     const r = await requireRepo(c),
       a = await getArtifact(c.env, await findRun(c.env, r));
+    if (!a.report.head_sha) throw new Fault(422, "ANALYSIS_INCOMPLETE", "A pinned repository assessment is required.");
+    // Artifacts created before policy provenance was retained still use their original immutable revision.
+    const source = a.policySource ?? (await snapshots(
+      await repositoryClient(c.env, r.installation_id, r.github_repo_id),
+      r.full_name, a.report.head_sha, undefined, a.report.base_sha === a.report.head_sha,
+    )).policySource;
+    const policyUrl = source.path
+      ? "https://github.com/" + r.full_name + "/blob/" + source.revision + "/" + source.path
+      : null;
+    const yaml = source.text && !source.path?.endsWith(".json") && !source.text.trimStart().startsWith("{")
+      ? source.text : stringifyPolicy(a.policy);
     return c.json({
       revision: r.revision,
       policy_digest: a.report.policy_digest,
       source_sha: a.report.head_sha,
       capabilities: ["static_assessment", "maintenance_proposal"],
       config: a.policy,
+      policy_file: source.path,
+      policy_revision: source.revision,
+      policy_file_url: policyUrl,
+      policy_yaml: yaml,
     });
   });
   app.post(rr + "/policy/validate", async (c) => {
-    await requireRepo(c, "admin");
+    const r = await requireRepo(c, "admin");
     const b = await body(c, "ConfigValidate");
+    if (b.expected_policy_digest !== r.policy_digest) throw stale();
     try {
-      validatePolicy(b.candidate);
+      await parseCandidate(b);
       return c.json({ valid: true, errors: [], requires_owner_approval: true });
     } catch {
       return c.json({
@@ -532,6 +549,10 @@ export function registerReviews(app: Hono<Service>) {
       p.status !== "approved"
     )
       throw stale();
+    const change = await proposedChanges(c.env, r, p);
+    if (change.policy.pull_requests?.maintenance === false ||
+        !allowedProposal(p.mode, change.files, change.policy, change.outputDir))
+      throw new Fault(403, "PUBLISHING_NOT_AUTHORIZED", "The proposal exceeds the repository’s current write policy.");
     const out = await c.env.DB.batch([
       sql(
         c.env.DB,

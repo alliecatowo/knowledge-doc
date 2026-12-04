@@ -91,6 +91,7 @@ export async function sendFeedback(env: Bindings, row: Effect) {
       "The installation does not grant " + capability + " write access.",
     );
   const artifact = await getArtifact(env, run);
+  if (artifact.policy.enabled === false || (row.kind === "check" && artifact.policy.pull_requests?.review === false)) throw denied();
   if (artifact.report.policy_digest !== repo.approved_policy_digest)
     throw stale();
   const git = await repositoryClient(

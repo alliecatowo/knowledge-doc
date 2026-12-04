@@ -2,9 +2,12 @@
 import { existsSync, readFileSync, writeFileSync, statSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { applyLocal, capture, checkLocal, inspectLocal, repositoryRoot, writeBootstrap } from "./local.ts";
+import { applyLocal, capture, checkLocal, inspectLocal, localPolicy, repositoryRoot, writeBootstrap } from "./local.ts";
 import {
   defaultPolicy,
+  stringifyPolicy,
+  POLICY_PATHS,
+  policyDigest,
   errorReport,
   exitCode,
   planBootstrap,
@@ -100,25 +103,29 @@ async function main() {
   const cmd = positionals[0];
   if (opts.help || !cmd) {
     process.stdout.write(
-      "doc-maintain <init | check | explain | suggest | apply | bootstrap | source-docs | consent | mcp serve>\n  --root <repository> --base <ref> --head <ref|index|worktree> --format <text|json|sarif>\n",
+      "doc-maintain <init | config show | config validate | check | explain | suggest | apply | bootstrap | source-docs | consent | mcp serve>\n  --root <repository> --base <ref> --head <ref|index|worktree> --format <text|json|sarif>\n",
     );
     return;
   }
   const root = repositoryRoot(opts.root ?? process.cwd());
   if (cmd === "init") {
-    const content = JSON.stringify(defaultPolicy, null, 2) + "\n";
+    const content = "# yaml-language-server: $schema=https://knowledge-doc.alliecatowo.workers.dev/schemas/docs-maintenance.schema.json\n" + stringifyPolicy(defaultPolicy);
     if (opts.write) {
-      if (
-        ["", ".github/"].some((prefix) =>
-          ["yaml", "yml", "json"].some((ext) =>
-            existsSync(resolve(root, prefix + "docs-maintenance." + ext)),
-          ),
-        )
-      )
+      if (POLICY_PATHS.some(path => existsSync(resolve(root, path))))
         throw new Error("config_already_exists");
       writeFileSync(resolve(root, "docs-maintenance.yaml"), content, { flag: "wx", mode: 0o644 });
       console.error("Created docs-maintenance.yaml");
-    } else process.stdout.write(content);
+    } else if (opts.format === "json") output(defaultPolicy);
+    else process.stdout.write(content);
+    return;
+  }
+  if (cmd === "config") {
+    if (!["validate", "show"].includes(positionals[1] ?? "")) throw new Error("select_config_show_or_validate");
+    const {path, policy} = localPolicy(root, opts.head ?? "worktree");
+    const source = path ?? "built-in defaults";
+    if (opts.format === "json") output({source, policy_digest: await policyDigest(policy), config: policy});
+    else if (positionals[1] === "validate") process.stdout.write("Valid repository policy (" + source + ")\n");
+    else process.stdout.write("# " + source + "\n" + stringifyPolicy(policy));
     return;
   }
   if (cmd === "mcp" && positionals[1] === "serve") {

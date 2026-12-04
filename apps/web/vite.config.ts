@@ -1,7 +1,8 @@
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
-import brand from './brand.json' with { type: 'json' }
+import brand from './brand.json'
+import policySchema from '../../contracts/docs-maintenance.schema.json' with { type: 'json' }
 
 export default defineConfig(({mode}) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_')
@@ -15,6 +16,7 @@ export default defineConfig(({mode}) => {
     plugins: [react(), tailwindcss(), {
       name: 'public-commercial-policies',
       generateBundle() {
+          this.emitFile({type: 'asset', fileName: 'schemas/docs-maintenance.schema.json', source: JSON.stringify(policySchema)})
         this.emitFile({type:'asset', fileName:'commercial-policies.json', source:JSON.stringify(links)})
       },
     }],

@@ -1,4 +1,4 @@
-import { allowedChange, hasAuthoring } from "./authoring";
+import { allowedProposal, hasAuthoring } from "./authoring";
 import { authorizeRepo } from "./access";
 import { ghRepoPath, repositoryClient, type Git } from "./github";
 import { headSha } from "./snapshot";
@@ -126,11 +126,11 @@ export async function publish(env: Bindings, id: string) {
     return;
   }
   await target();
-  const { files, policy } = await proposedChanges(env, repo, p);
+  const { files, policy, outputDir } = await proposedChanges(env, repo, p);
   if (
-    !files.length ||
+    policy.pull_requests?.maintenance === false ||
     files.length !== p.file_count ||
-    files.some((f) => !allowedChange(p.mode, f, policy))
+    !allowedProposal(p.mode, files, policy, outputDir)
   )
     throw stale();
   // Verify each preimage against the immutable base tree, preserving file modes and refusing to replace existing files.

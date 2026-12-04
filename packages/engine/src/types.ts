@@ -135,7 +135,7 @@ export interface Policy {
     max_fetched_bytes?: number;
     max_changed_source_files?: number;
   };
-  pull_requests?: { max_files?: number; max_changed_lines?: number };
+  pull_requests?: { maintenance?: boolean; review?: boolean; draft?: boolean; max_files?: number; max_changed_lines?: number };
   source_docstrings?: {
     enabled?: boolean;
     include?: string[];

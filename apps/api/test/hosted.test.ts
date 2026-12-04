@@ -13,7 +13,7 @@ import { publish } from "../src/writer";
 import { hasAuthoring } from "../src/authoring";
 import { snapshots } from "../src/snapshot";
 import { githubHook } from "../src/webhooks";
-import { requestRun, getArtifact } from "../src/runs";
+import { assess, requestRun, getArtifact } from "../src/runs";
 import { consume, dispatch, schedules } from "../src/jobs";
 import { defaultScheduleFor, nextWindow } from "../src/schedule";
 import { purgeWorkspace, exportWorkspace } from "../src/privacy";
@@ -89,7 +89,7 @@ const changedConfig = blob(
   "docs-maintenance.yaml",
   JSON.stringify({
     schema_version: "1",
-    docs: { include: [] },
+    docs: { include: ["docs/internal/**"] },
     source: { include: ["src/**"] },
   }),
 );
@@ -432,6 +432,34 @@ test("a candidate policy cannot remove its own finding scope", async () => {
     got.head.limitations?.some((v) => v.reason.includes("parent policy")),
   );
   candidatePolicy = false;
+});
+test("a policy-only merge receives a protected comparison and a separate read-only baseline at the merged SHA", async () => {
+  candidatePolicy = true;
+  const r = (await repository())!;
+  try {
+    const guard = await requestRun(env, r, owner, "push/" + main, main, "merge-rehearsal");
+    await assess(env, guard.id);
+    const baseline = await sql(env.DB, "SELECT * FROM run WHERE repository_id=? AND request_key=?", r.id, "\x01policy-baseline/" + main).first<Run>();
+    assert.ok(baseline);
+    assert.equal(baseline.writer_until, null);
+    await assess(env, baseline.id);
+    const stored = await sql(env.DB,"SELECT * FROM run WHERE id=?",baseline.id).first<Run>();
+    const result = await getArtifact(env, stored!);
+    assert.equal(result.report.base_sha, main);
+    assert.equal(result.report.head_sha, main);
+    assert.equal(result.policySource?.revision, main);
+    assert.equal(result.policySource?.path, "docs-maintenance.yaml");
+    assert.deepEqual(result.policy.docs.include, ["docs/internal/**"]);
+    assert.equal((await repository())?.approved_policy_digest, r.approved_policy_digest);
+    assert.equal((await repository())?.policy_digest, result.report.policy_digest);
+    await env.DB.batch([
+      sql(env.DB,"DELETE FROM job WHERE resource_id IN (?,?)",guard.id,baseline.id),
+      sql(env.DB,"DELETE FROM run WHERE id IN (?,?)",guard.id,baseline.id),
+    ]);
+  } finally {
+    candidatePolicy = false;
+    await sql(env.DB,"UPDATE repository SET policy_digest=?,source_sha=? WHERE id=?",r.policy_digest,r.source_sha,r.id).run();
+  }
 });
 test("request retry, partial queue dispatch, evaluation, publish timeout and exact PR reconciliation", async () => {
   const r = (await repository())!;

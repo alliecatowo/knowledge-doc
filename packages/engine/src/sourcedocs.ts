@@ -2,6 +2,7 @@ import { parser as js } from "@lezer/javascript";
 import { parser as py } from "@lezer/python";
 import { children } from "./parse.ts";
 import { inScope, match } from "./policy.ts";
+import { reservedWritePath, withinProposalLimits } from "./write-policy.ts";
 import type { Policy, SourceFile } from "./types.ts";
 import type { SyntaxNode } from "@lezer/common";
 
@@ -68,14 +69,16 @@ function allowed(file: SourceFile, policy: Policy): boolean {
   return (
     c?.enabled === true &&
     !!lang &&
+    (!policy.source.languages || policy.source.languages.includes(lang)) &&
     (!c.languages || c.languages.includes(lang)) &&
+    (!c.style || c.style === "preserve" ||
+      (lang === "python" && c.style === "google") ||
+      (lang === "typescript" && c.style === "tsdoc") ||
+      (lang === "javascript" && c.style === "jsdoc")) &&
     inScope(file.path, policy.source) &&
     (!c.include || match(file.path, c.include)) &&
-    !match(file.path, [
-      ...(c.exclude ?? []),
-      ...(policy.docs.protected ?? []),
-      ...(policy.docs.generated ?? []),
-    ]) &&
+    !match(file.path, c.exclude) && !reservedWritePath(file.path, policy) &&
+    !policy.docs.generated_markers?.some((marker) => file.text.includes(marker.start) || file.text.includes(marker.end)) &&
     !/(?:@generated\b|auto[- ]generated)/i.test(file.text)
   );
 }
@@ -94,7 +97,8 @@ export function validateSourceDocEdit(
   policy: Policy,
   symbol: string,
 ): boolean {
-  if (!allowed(file, policy) || file.text === after || after.length > 1_048_576) return false;
+  if (!allowed(file, policy) || file.text === after || after.length > 1_048_576 ||
+      !withinProposalLimits([{path:file.path, before:file.text, after}], policy)) return false;
   const beforeSlots = slots(file).filter((s) => s.name === symbol),
     afterSlots = slots({ ...file, text: after }).filter((s) => s.name === symbol);
   if (beforeSlots.length !== 1 || afterSlots.length !== 1) return false;
@@ -130,6 +134,7 @@ export function suggestSourceDoc(file: SourceFile, policy: Policy) {
   const python = file.path.endsWith(".py");
   const patches: { path: string; symbol: string; before: string; after: string; summary: string }[] = [];
   for (const s of slots(file)) {
+    if (python && /(?:^|\n)\s*(?::(?:param|type|return|raises?)\b|(?:Parameters|Returns|Raises)\s*\n\s*-{3,})/.test(s.text)) continue;
     if (/@throws|\bRaises\s*:/i.test(s.text)) continue;
     for (const condition of children(s.body).filter((n) => n.name === "IfStatement")) {
       // Recognize only a direct guard with a single direct raise/throw and no handlers.

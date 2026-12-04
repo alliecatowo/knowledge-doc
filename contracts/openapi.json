@@ -8171,6 +8171,28 @@
           },
           "config": {
             "$ref": "./docs-maintenance.schema.json"
+          },
+          "policy_file": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Exact trusted policy path. Null selects repository defaults."
+          },
+          "policy_revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{40}$"
+          },
+          "policy_file_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uri"
+          },
+          "policy_yaml": {
+            "type": "string",
+            "maxLength": 131072
           }
         },
         "required": [
@@ -8191,13 +8213,30 @@
           "expected_policy_digest": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
+          },
+          "candidate_yaml": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 65536,
+            "description": "A complete UTF-8 policy document of at most 64 KiB."
           }
         },
         "required": [
-          "candidate",
           "expected_policy_digest"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "candidate"
+            ]
+          },
+          {
+            "required": [
+              "candidate_yaml"
+            ]
+          }
+        ]
       },
       "ConfigValidation": {
         "type": "object",
@@ -8258,15 +8297,32 @@
           "expected_policy_digest": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
+          },
+          "candidate_yaml": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 65536,
+            "description": "A complete UTF-8 policy document of at most 64 KiB."
           }
         },
         "required": [
-          "candidate",
           "expected_head_sha",
           "expected_policy_digest"
         ],
         "additionalProperties": false,
-        "description": "Creates a narrow owner/admin-authorized configuration proposal for exactly the active docs-maintenance.yaml path (root or .github, never both). Uses proposal.mode=configuration and file change_class=policy_config. Evaluates under current trusted policy; cannot self-relax gates, reveal keys or authorize new egress."
+        "description": "Prepares a reviewable change to the single trusted policy file at the root or in .github. Preserves its YAML, YML or JSON path. A new repository policy starts at docs-maintenance.yaml.",
+        "anyOf": [
+          {
+            "required": [
+              "candidate"
+            ]
+          },
+          {
+            "required": [
+              "candidate_yaml"
+            ]
+          }
+        ]
       },
       "RunRequest": {
         "type": "object",

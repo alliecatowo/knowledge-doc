@@ -21,6 +21,10 @@ mise exec -- node packages/cli/src/main.ts check --root /tmp/doc-maintain-exampl
 
 The fixture contains two real commits. The second changes a TypeScript function's public arguments while the reference still shows the original call. The CLI also supports staged and worktree changes, JSON reports, SARIF, guarded local fixes, opt-in hooks, and stdio MCP. See [CLI and agent setup](docs/local-tools.md).
 
+## Configure it in Git
+
+Commit `docs-maintenance.yaml` to the repository you want to check. It defines source and documentation paths, protected files, scheduling and pull request rules. Run `doc-maintain init --write` to create it and `doc-maintain config validate` before submitting a change. Use the **Policy** tab to inspect the assessed version. [Configuration guide](docs/repository-configuration.md) · [This repository's policy](docs-maintenance.yaml)
+
 ## Hosted workflow
 
 1. Sign in with GitHub, choose the workspace and install the App on selected repositories.

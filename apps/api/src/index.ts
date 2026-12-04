@@ -131,19 +131,27 @@ app.all("*", (c) =>
 );
 export default {
   fetch: app.fetch,
-  async queue(batch: MessageBatch<{ id: string }>, env: Bindings) {
+  async queue(batch: MessageBatch<{ id: string }>, env: Bindings, ctx: ExecutionContext) {
+    let completedTenantWork = false;
     for (const message of batch.messages) {
       try {
         const jobId = message.body?.id;
         if (typeof jobId === "string") {
           if (jobId.startsWith("stripe:"))
             await processStripeReceipt(env, jobId.slice(7));
-          else await consume(env, jobId);
+          else {
+            await consume(env, jobId);
+            completedTenantWork = true;
+          }
         }
         message.ack();
       } catch {
         message.retry({ delaySeconds: 60 });
       }
+    }
+    if (completedTenantWork) {
+      ctx.waitUntil(dispatch(env));
+      ctx.waitUntil(feedbackTick(env));
     }
   },
   async scheduled(

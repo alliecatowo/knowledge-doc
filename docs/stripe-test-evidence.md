@@ -12,3 +12,19 @@ All transactions below are in the authorized Stripe sandbox. The maintained prod
 The Billing API scenario can be repeated with `mise exec -- node scripts/sandbox-rehearsal.mjs`. The checkout correlation can be repeated with `mise exec -- node scripts/verify-subscription.mjs --env stage --workspace WORKSPACE_UUID`. The latter reads the real test subscription, invoice, signed webhook receipt and deployed entitlement. Return pages and local receipts cannot grant paid access.
 
 At 23:35 UTC on December 4 the deployed verification command correlated the paid USD 5 Checkout invoice to the workspace's Stripe customer, subscription, and D1 projection. The signed events for Checkout completion, invoice payment, and subscription creation were all durably completed. Staging recorded revision 1, active Plus, and capacity for three repositories. The redirect alone granted no access.
+
+## Subscription changes on the deployed workspace
+
+The same disposable subscription moved through seven distinct D1 entitlement revisions. Each change was made against Stripe's real sandbox API, then observed in the deployed database after signed delivery. The rehearsal read D1 throughout.
+
+| Revision | Stripe action | Observed workspace state | Active repository slots |
+| --- | --- | --- | --- |
+| 1 | Paid hosted Checkout | Plus, active | 3 |
+| 2 | Upgrade with proration | Pro, active | 10 |
+| 3 | Downgrade | Plus, active | 3 |
+| 4 | Card declined the upgrade invoice | Free capacity, past due | 1 |
+| 5 | Pay the open invoice with a valid test method | Team, active | 25 |
+| 6 | Cancel at period end | Team, active through the period, renewal stopped | 25 |
+| 7 | End the subscription | Free capacity, canceled | 1 |
+
+The payment recovery used invoice `in_1Uj6BdCxxfKOUJOUMob1OMwH`. The earlier owner checkout and that recovered invoice remain visible in Stripe's sandbox. The rehearsal finished on Free and closed the test subscription. To repeat with a new disposable paid staging workspace, run `mise exec -- node scripts/sandbox-workspace-lifecycle.mjs --workspace WORKSPACE_UUID --subscription TEST_SUBSCRIPTION_ID`. It verifies the live-mode bit is false, the catalog matches the authorized sandbox account, and the workspace owns the selected subscription before changing it. [Stripe subscription testing](https://docs.stripe.com/billing/testing)

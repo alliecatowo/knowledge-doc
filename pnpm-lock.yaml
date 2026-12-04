@@ -313,6 +313,10 @@ importers:
       '@doc-maintain/mcp':
         specifier: workspace:*
         version: link:../mcp
+    devDependencies:
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
 
   packages/engine:
     dependencies:

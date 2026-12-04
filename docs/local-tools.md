@@ -1,6 +1,22 @@
 # Local evaluation and agent setup
 
-The CLI checks Git commits, the index, or the working tree. Install Git, Python 3.11 or later for worktree operations, and the repository's mise tools. Run the following from a trusted checkout of this application.
+The downloadable CLI includes the local engine and stdio MCP server. Install Node 24.12 or later and Git. Working-tree reads and protected writes also require Python 3.11 or later on macOS or Linux. Commit and index comparisons use Git directly.
+
+## Download and run
+
+Download the archive and matching `.sha256` file from the same release. In the downloads directory, verify the checksum before extracting. For a versioned prerelease archive, substitute its exact filename in these commands. [GitHub releases](https://github.com/alliecatowo/knowledge-doc/releases)
+
+```sh
+shasum -a 256 -c doc-maintain-0.1.0-node24.tar.gz.sha256
+tar -xzf doc-maintain-0.1.0-node24.tar.gz
+node ./doc-maintain-0.1.0-node24/doc-maintain.mjs check --root /path/to/your/repository --base HEAD^ --head HEAD
+```
+
+Keep `secure-files.py` beside the executable. To run the stdio server use the same Node and `doc-maintain.mjs` paths with `mcp serve --root /path/to/your/repository --project local`. The archive contains the project license and bundled third-party notices.
+
+## Run from a source checkout
+
+Install the repository's mise tools and run these commands from a trusted checkout of this application. Release maintainers can build the distributable with `mise x -- python3 scripts/build-cli-release.py`. It writes the archive and checksum to `.local/release/`. The `--out` flag selects another destination. Rebuild from the same checkout and frozen dependencies to reproduce the SHA-256.
 
 ```sh
 mise install
@@ -29,7 +45,7 @@ git -C "$project" diff
 
 ## Policy and coverage
 
-`init` prints the default policy. `init --write` creates `docs-maintenance.yaml` in the selected root. The engine accepts a single policy at the root or in `.github/`, validated against the shared configuration schema. Local comparisons load it from the merge base. Policy changes in an unmerged head cannot grant themselves write permission.
+The [repository configuration guide](repository-configuration.md) includes a complete example and the review workflow. `init` prints the default policy as YAML. `init --write` creates `docs-maintenance.yaml` in the selected root. The engine accepts a single policy at the root or in `.github/`, validated against the shared configuration schema. Local comparisons load it from the merge base. Policy changes in an unmerged head cannot grant themselves write permission.
 
 | Input | Evaluated facts |
 | --- | --- |

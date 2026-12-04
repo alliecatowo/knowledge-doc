@@ -1,5 +1,6 @@
 import { declarations, markdownFacts } from "./parse.ts";
 import { inScope, safePath } from "./policy.ts";
+import { reservedWritePath, withinProposalLimits } from "./write-policy.ts";
 import type { Policy, Snapshot } from "./types.ts";
 
 export function planBootstrap(snapshot: Snapshot, policy: Policy) {
@@ -127,6 +128,9 @@ export function planBootstrap(snapshot: Snapshot, policy: Policy) {
 `,
     },
   ].map((f) => ({ ...f, path: prefix + "/" + f.path }));
+  if (files.some((f) => reservedWritePath(f.path, policy)) ||
+      !withinProposalLimits(files.map((f) => ({path:f.path, before:null, after:f.text})), policy))
+    throw new Error("bootstrap_exceeds_repository_policy");
   return {
     generator: "zola",
     publishing: "manual_approval",

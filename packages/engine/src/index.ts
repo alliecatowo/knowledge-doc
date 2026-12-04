@@ -12,6 +12,8 @@ import {
   stableId,
 } from "./policy.ts";
 import { declarations, markdownFacts, relativePath, relativeTarget, type Span, type Declaration } from "./parse.ts";
+import { withinProposalLimits } from "./write-policy.ts";
+export { reservedWritePath, withinProposalLimits } from "./write-policy.ts";
 import type {
   Assessment,
   EvaluationReport,
@@ -27,6 +29,9 @@ export * from "./types.ts";
 export {
   classify,
   defaultPolicy,
+  POLICY_PATHS,
+  stringifyPolicy,
+  renderPolicyCandidate,
   digest,
   ENGINE_VERSION,
   inScope,
@@ -213,6 +218,7 @@ export async function evaluate({
       after === undefined ||
       after === f.text ||
       !classification.editable ||
+      !withinProposalLimits([{path:f.path, before:f.text, after}], policy) ||
       (old.files.has(f.path) && !classify(old.files.get(f.path)!, policy).editable)
     )
       return;
