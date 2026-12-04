@@ -1,0 +1,202 @@
+import { after, before, test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash, createHmac, generateKeyPairSync } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { Miniflare, convertV4MiniflareOptions } from "miniflare";
+import { Hono } from "hono";
+import { symmetricEncrypt } from "better-auth/crypto";
+import { auth } from "../src/auth";
+import { authorizeRepo } from "../src/access";
+import { actorClient } from "../src/github";
+import { publish } from "../src/writer";
+import { hasAuthoring } from "../src/authoring";
+import { snapshots } from "../src/snapshot";
+import { githubHook } from "../src/webhooks";
+import { requestRun, getArtifact } from "../src/runs";
+import { consume, dispatch } from "../src/jobs";
+import { nextWindow } from "../src/schedule";
+import { purgeWorkspace, exportWorkspace } from "../src/privacy";
+import { Fault, sql, type Bindings, type Repository, type Run, type Service } from "../src/types";
+import { app as workerApp } from "../src/index";
+
+let mf:Miniflare,env:Bindings;
+const h=new Hono<Service>();h.post("/hook",githubHook);h.onError((e,c)=>c.json({message:e.message},e instanceof Fault?e.status:500));
+const workspace=crypto.randomUUID(),repoId=crypto.randomUUID(),owner=crypto.randomUUID();
+const appId="51991",install="25601",gitRepo=66066;
+const gitName="fixture/guide",gitSlug="docs-test";
+const originalFetch=globalThis.fetch;
+let userHasAccess=true,main="a".repeat(40),branch:string|undefined,pr:Record<string,unknown>|undefined,timeoutAfterCreate=false,candidatePolicy=false;
+const previous="b".repeat(40),newer="c".repeat(40),treeA="1".repeat(40),treeB="2".repeat(40),managed="3".repeat(40);
+let prCount=0;
+const texts=new Map<string,string>();
+function blob(path:string,text:string){
+  const sha=createHash("sha1").update("blob "+Buffer.byteLength(text)+"\0"+text).digest("hex");
+  texts.set(sha,text);return {path,sha,size:Buffer.byteLength(text),mode:"100644",type:"blob"};
+}
+const files=(version:string)=>["docs/api-reference.md","src/client.ts"].map(path=>blob(path,readFileSync(new URL("../../../fixtures/drift/"+version+"/"+path,import.meta.url),"utf8")));
+const baseFiles=files("base"),headFiles=files("head");
+const changedConfig=blob("docs-maintenance.yaml",JSON.stringify({schema_version:"1",docs:{include:[]},source:{include:["src/**"]}}));
+const gitRepository={id:gitRepo,full_name:gitName,visibility:"private",default_branch:"main",archived:false,disabled:false,owner:{id:7,login:"fixture"},permissions:{admin:true,pull:true,push:true}};
+function transport(path:string,method:string,body:any){
+  if(path.startsWith("/app/installations/"+install+"/access_tokens"))return {token:"fixture-app-token",expires_at:new Date(Date.now()+3600000).toISOString(),permissions:{contents:"write",pull_requests:"write"}};
+  if(path==="/repositories/"+gitRepo){if(!userHasAccess)throw new Fault(404,"NOT_FOUND","Unavailable");return gitRepository;}
+  if(path==="/repos/"+gitName+"/installation" || path==="/app/installations/"+install)return {id:Number(install),app_id:Number(appId),account:{id:7,type:"User",login:"fixture"},suspended_at:null};
+  if(path==="/user")return {id:7,login:"fixture"};
+  if(path.startsWith("/user/installations/"))return {repositories:[gitRepository],total_count:1};
+  const suffix=path.slice(("/repos/"+gitName).length);
+  if(suffix==="/git/ref/heads/main")return {object:{sha:main}};
+  if(suffix.startsWith("/git/ref/heads/docbot/") && branch)return {object:{sha:branch}};
+  if(suffix==="/git/commits/"+main || suffix==="/git/commits/"+previous)return {sha:suffix.split("/").pop(),tree:{sha:suffix.endsWith(previous)?treeB:treeA},parents:suffix.endsWith(previous)?[]:[{sha:previous}]};
+  if(suffix.startsWith("/git/trees/"))return {truncated:false,tree:suffix.includes(treeB)?baseFiles:candidatePolicy?[...headFiles,changedConfig]:headFiles};
+  if(suffix.startsWith("/git/blobs/") || suffix.startsWith("/contents/")){
+    const sha=suffix.startsWith("/contents/")?headFiles[0].sha:suffix.split("/").pop()!,text=texts.get(sha)!;
+    return {sha,type:"file",size:Buffer.byteLength(text),encoding:"base64",content:Buffer.from(text).toString("base64")};
+  }
+  if(suffix==="/git/trees" && method==="POST")return {sha:"7".repeat(40)};
+  if(suffix==="/git/commits" && method==="POST")return {sha:managed};
+  if(suffix==="/git/refs" && method==="POST"){if(branch)throw new Fault(409,"CONFLICT","Exists");branch=body.sha;return {ref:body.ref,object:{sha:branch}};}
+  if(suffix.startsWith("/pulls?"))return pr?[pr]:[];
+  if(suffix==="/pulls" && method==="POST"){prCount++;pr={body:body.body,state:"open",html_url:"https://github.com/"+gitName+"/pull/1",user:{login:gitSlug+"[bot]"},head:{ref:body.head,sha:branch,repo:{id:gitRepo}},base:{ref:"main",repo:{id:gitRepo}}};if(timeoutAfterCreate){timeoutAfterCreate=false;throw new Error("unknown delivery");}return pr;}
+  throw new Error("Unexpected fixture call "+method+" "+path);
+}
+const queued:string[]=[];
+before(async()=>{
+  mf=new Miniflare(convertV4MiniflareOptions({modules:true,script:"export default {fetch(){return new Response()}}",compatibilityDate:"2026-11-04",d1Databases:["DB"],r2Buckets:["ARTIFACTS"],cf:false}));
+  const db=await mf.getD1Database("DB");
+  env={DB:db,ARTIFACTS:await mf.getR2Bucket("ARTIFACTS"),JOBS:{send:async({id}:{id:string})=>{queued.push(id)}},
+    APP_ORIGIN:"https://docs.example",AUTH_SECRET:crypto.randomUUID()+crypto.randomUUID(),GITHUB_CLIENT_ID:"fixture-client",
+    GITHUB_CLIENT_SECRET:"fixture-client-secret",GITHUB_WEBHOOK_SECRET:"fixture-secret",GITHUB_APP_ID:appId,GITHUB_APP_SLUG:gitSlug,
+    GITHUB_APP_PRIVATE_KEY:generateKeyPairSync("rsa",{modulusLength:2048}).privateKey.export({type:"pkcs1",format:"pem"}).toString(),WRITES_ENABLED:"true"} as unknown as Bindings;
+  const migrations=new URL("../migrations/",import.meta.url);
+  for(const name of readdirSync(migrations).filter(n=>n.endsWith(".sql")).sort())for(const q of readFileSync(new URL(name,migrations),"utf8").replace(/^--.*$/gm,"").split(";").map(v=>v.trim()).filter(Boolean))await db.prepare(q).run();
+  globalThis.fetch=async(input,init)=>{
+    const req=new Request(input,init),url=new URL(req.url);
+    if(url.hostname!=="api.github.com")return originalFetch(input,init);
+    try{const data=transport(url.pathname+url.search,req.method,req.body?await req.json():null);return Response.json(data);}
+    catch(e){if(e instanceof Fault)return Response.json({message:"fixture"},{status:e.status});throw e;}
+  };
+  const stamp=Date.now(), encrypted=await symmetricEncrypt({key:env.AUTH_SECRET!,data:"fixture-user-token"});
+  await db.batch([
+    sql(db,"INSERT INTO user(id,name,email,createdAt,updatedAt) VALUES(?,?,?,?,?)",owner,"Fixture maintainer","fixture@example.invalid",stamp,stamp),
+    sql(db,"INSERT INTO account(id,accountId,providerId,userId,accessToken,createdAt,updatedAt) VALUES(?,'7','github',?,?,?,?)",crypto.randomUUID(),owner,encrypted,stamp,stamp),
+    sql(db,"INSERT INTO workspace(id,display_name) VALUES(?,'Test workspace')",workspace),
+    sql(db,"INSERT INTO membership(workspace_id,user_id,role) VALUES(?,?,'owner')",workspace,owner),
+    sql(db,"INSERT INTO installation(id,workspace_id,account_id,account_name,state) VALUES(?,?,'7','fixture','active')",install,workspace),
+    sql(db,"INSERT INTO repository(id,workspace_id,github_repo_id,installation_id,full_name,visibility,default_branch) VALUES(?,?,?,?,?,'private','main')",repoId,workspace,String(gitRepo),install,gitName),
+    sql(db,"INSERT INTO repo_grant(workspace_id,repository_id,user_id,role) VALUES(?,?,?,'admin')",workspace,repoId,owner),
+  ]);
+});
+after(async()=>{globalThis.fetch=originalFetch;await mf?.dispose();});
+const repository=()=>sql(env.DB,"SELECT * FROM repository WHERE id=?",repoId).first<Repository>();
+const hook=(delivery:string,event:string,payload:unknown,sign=true)=>{
+  const raw=JSON.stringify(payload);return h.request("https://docs.example/hook",{method:"POST",headers:{"X-GitHub-Delivery":delivery,"X-GitHub-Event":event,
+    "X-Hub-Signature-256":"sha256="+createHmac("sha256",sign?env.GITHUB_WEBHOOK_SECRET!:"incorrect").update(raw).digest("hex")},body:raw},env);
+};
+test("Better Auth uses D1 state for GitHub sign-in and decrypts the authorized account's token",async()=>{
+  const r=await auth(env).handler(new Request(env.APP_ORIGIN+"/api/auth/sign-in/social",{method:"POST",headers:{origin:env.APP_ORIGIN!,"content-type":"application/json"},body:JSON.stringify({provider:"github",callbackURL:"/workspace"})}));
+  assert.equal(r.status,200);const result=await r.json() as {url:string};const url=new URL(result.url);assert.equal(url.hostname,"github.com");assert.ok(url.searchParams.get("state"));
+  assert.ok(r.headers.get("set-cookie")?.includes("HttpOnly"));
+  assert.equal((await (await actorClient(env,owner))<{id:number}>("/user")).id,7);
+  assert.equal((await workerApp.request(env.APP_ORIGIN+"/api/v1/me",undefined,env)).status,401);
+  assert.equal((await workerApp.request(env.APP_ORIGIN+"/api/v1/workspaces",{method:"POST",headers:{origin:"https://else.example"}},env)).status,403);
+});
+test("repository content needs current GitHub access, membership AND a matching repository grant",async()=>{
+  assert.equal((await authorizeRepo(env,workspace,repoId,owner)).id,repoId);
+  await assert.rejects(authorizeRepo(env,crypto.randomUUID(),repoId,owner));
+  await sql(env.DB,"UPDATE membership SET role='billing' WHERE workspace_id=?",workspace).run();
+  await assert.rejects(authorizeRepo(env,workspace,repoId,owner));
+  await sql(env.DB,"UPDATE membership SET role='owner' WHERE workspace_id=?",workspace).run();
+  userHasAccess=false;await assert.rejects(authorizeRepo(env,workspace,repoId,owner));userHasAccess=true;
+});
+test("a candidate policy cannot remove its own finding scope",async()=>{
+  candidatePolicy=true;
+  const got=await snapshots(async(path,method)=>transport(path,method??"GET",null) as never,gitName,main);
+  assert.ok(got.policy.docs.include.includes("README.md"));assert.ok(got.head.limitations?.some(v=>v.reason.includes("parent policy")));
+  candidatePolicy=false;
+});
+test("request retry, partial queue dispatch, evaluation, publish timeout and exact PR reconciliation",async()=>{
+  const r=(await repository())!;
+  const [first,duplicate]=await Promise.all([1,2].map(()=>requestRun(env,r,owner,"assessment-key",main,"hash")));
+  assert.equal(first.id,duplicate.id);await assert.rejects(requestRun(env,r,owner,"assessment-key",main,"different"));
+  await dispatch(env);assert.equal(queued.length,1);
+  await Promise.all([consume(env,queued[0]),consume(env,queued[0])]);
+  const run=(await sql(env.DB,"SELECT * FROM run WHERE id=?",first.id).first<Run>())!;
+  assert.equal(run.status,"succeeded",JSON.stringify(run));const a=await getArtifact(env,run);
+  assert.equal(a.findings.length,1);assert.equal(a.report.head_sha,main);assert.equal(prCount,0);
+  const p=await sql(env.DB,"SELECT id FROM proposal WHERE run_id=?",run.id).first<{id:string}>();assert.ok(p);
+  await env.DB.batch([
+    sql(env.DB,"UPDATE repository SET state='active',maintenance_enabled=1,approved_by=?,approved_policy_digest=policy_digest WHERE id=?",owner,repoId),
+    sql(env.DB,"UPDATE proposal SET status='publishing',actor_id=? WHERE id=?",owner,p.id),
+    sql(env.DB,"INSERT INTO job(id,kind,workspace_id,resource_id) VALUES('publish-job','publish',?,?)",workspace,p.id),
+  ]);
+  timeoutAfterCreate=true;await consume(env,"publish-job");
+  assert.equal(prCount,1);assert.equal(await sql(env.DB,"SELECT status FROM proposal WHERE id=?",p.id).first("status"),"publishing");
+  await consume(env,"publish-job");assert.equal(prCount,1);assert.equal(await sql(env.DB,"SELECT status FROM proposal WHERE id=?",p.id).first("status"),"open");
+});
+test("moved base and human-modified managed branch stop new publication without touching the existing ref",async()=>{
+  const p=await sql(env.DB,"SELECT id,commit_sha FROM proposal WHERE status='open'").first<{id:string;commit_sha:string}>();
+  assert.ok(p);const saved=pr;pr=undefined;
+  await sql(env.DB,"UPDATE proposal SET status='publishing' WHERE id=?",p.id).run();
+  main=newer;await assert.rejects(publish(env,p.id),e=>e instanceof Fault && e.code==="STALE_REVISION");main="a".repeat(40);
+  const human="f".repeat(40);branch=human;await assert.rejects(publish(env,p.id),e=>e instanceof Fault && e.code==="STALE_REVISION");
+  assert.equal(branch,human);assert.equal(prCount,1);branch=managed;pr=saved;
+  await publish(env,p.id);assert.equal(await sql(env.DB,"SELECT status FROM proposal WHERE id=?",p.id).first("status"),"open");
+});
+test("existing paid plans gate hosted authoring and a self-hosted bootstrap yields a reviewable six-file draft",async()=>{
+  await assert.rejects(hasAuthoring(env,workspace),e=>e instanceof Fault && e.status===403);
+  const local={...env,DEPLOYMENT_MODE:"selfhost"},r=(await repository())!;
+  const run=await requestRun(local,r,owner,"bootstrap-key",main,"bootstrap-hash",null,"bootstrap",{output_dir:"handbook"});
+  const job=await sql(env.DB,"SELECT id FROM job WHERE resource_id=?",run.id).first<string>("id");
+  await consume(local,job!);const result=(await sql(env.DB,"SELECT * FROM run WHERE id=?",run.id).first<Run>())!;
+  assert.equal(result.status,"succeeded",result.error_code??"");const a=await getArtifact(local,result);
+  assert.equal(a.authored![0].files.length,6);assert.ok(a.authored![0].files.every(f=>f.before===null && f.path.startsWith("handbook/")));
+  assert.equal(prCount,1);
+  const config=await requestRun(local,r,owner,"config-key",main,"config-hash",null,"configuration",{
+    expected_policy_digest:a.report.policy_digest,candidate:{...a.policy,docs:{include:["README.md"]}}
+  });
+  await consume(local,(await sql(env.DB,"SELECT id FROM job WHERE resource_id=?",config.id).first<string>("id"))!);
+  const c=(await sql(env.DB,"SELECT * FROM run WHERE id=?",config.id).first<Run>())!;
+  assert.equal(c.status,"succeeded",c.error_code??"");const ca=await getArtifact(local,c);
+  assert.equal(ca.authored![0].files.length,1);assert.equal(ca.authored![0].files[0].path,"docs-maintenance.yaml");
+  assert.equal(ca.authored![0].policy_digest,a.report.policy_digest);
+});
+test("signed session installation binding requires the original actor, expires once and cannot claim an unrelated account",async()=>{
+  const authContext=await auth(env).$context,session=await authContext.internalAdapter.createSession(owner);
+  const cookie=authContext.authCookies.sessionToken.name+"="+encodeURIComponent(session.token+"."+createHmac("sha256",env.AUTH_SECRET!).update(session.token).digest("base64"));
+  const post=(path:string,body:unknown)=>workerApp.request(env.APP_ORIGIN+path,{method:"POST",headers:{cookie,origin:env.APP_ORIGIN!,"content-type":"application/json","Idempotency-Key":crypto.randomUUID()},body:JSON.stringify(body)},env,{waitUntil:()=>{}} as never);
+  const prefix="/api/v1/workspaces/"+workspace;
+  assert.equal((await workerApp.request(env.APP_ORIGIN+"/api/v1/me",{headers:{cookie}},env)).status,200);
+  const f=await post(prefix+"/installation-flows",{});assert.equal(f.status,201);
+  const flow=await f.json() as {flow_id:string};
+  const claim=(flow_id:string)=>post(prefix+"/installations",{flow_id,github_installation_id:install});
+  assert.equal((await claim(crypto.randomUUID())).status,404);
+  const accepted=await claim(flow.flow_id);assert.equal(accepted.status,201,await accepted.text());
+  assert.equal((await claim(flow.flow_id)).status,404);
+  await sql(env.DB,"DELETE FROM session WHERE id=?",session.id).run();
+  assert.equal((await workerApp.request(env.APP_ORIGIN+"/api/v1/me",{headers:{cookie}},env)).status,401);
+});
+test("unsigned deliveries have no effects; signed concurrent duplicates create one logical assessment; removal invalidates access",async()=>{
+  const delivery=crypto.randomUUID(),event={installation:{id:Number(install)},repository:{id:gitRepo},ref:"refs/heads/main",after:newer};
+  assert.equal((await hook(delivery,"push",event,false)).status,401);
+  assert.deepEqual(await Promise.all([1,2].map(async()=> (await hook(delivery,"push",event)).status)),[202,202]);
+  assert.equal(await sql(env.DB,"SELECT COUNT(*) n FROM webhook_receipt WHERE delivery=?",delivery).first("n"),1);
+  assert.equal(await sql(env.DB,"SELECT COUNT(*) n FROM run WHERE expected_head=?",newer).first("n"),1);
+  assert.equal((await hook(delivery,"push",{...event,after:previous})).status,409);
+  assert.equal((await hook(crypto.randomUUID(),"installation_repositories",{installation:{id:Number(install)},action:"removed",repositories_removed:[{id:gitRepo}]})).status,202);
+  await assert.rejects(authorizeRepo(env,workspace,repoId,owner));
+});
+test("maintenance time stays local across the spring time change",()=>{
+  const schedule={enabled:true,cron:"0 9 * * 1",timezone:"America/Los_Angeles"};
+  assert.equal(new Date(nextWindow(schedule,Date.parse("2026-03-01T19:00Z"))!).toISOString(),"2026-03-02T17:00:00.000Z");
+  assert.equal(new Date(nextWindow(schedule,Date.parse("2026-03-06T19:00Z"))!).toISOString(),"2026-03-09T16:00:00.000Z");
+});
+test("owner metadata export is source-free, tombstoned workspace purge removes scoped R2 and D1",async()=>{
+  await sql(env.DB,"INSERT INTO data_job(id,workspace_id,actor_id,kind,request_key,created_at) VALUES('ex',?,?,'export','unique',?)",workspace,owner,new Date().toISOString()).run();
+  await exportWorkspace(env,"ex");const data=await (await env.ARTIFACTS.get(workspace+"/exports/ex"))!.json<{repositories:unknown[]}>();
+  assert.deepEqual(data.repositories,[]);
+  await assert.rejects(purgeWorkspace(env,workspace));
+  await env.DB.batch([sql(env.DB,"INSERT INTO deletion_tombstone(workspace_id,requested_at) VALUES(?,?)",workspace,Date.now()),sql(env.DB,"UPDATE workspace SET status='deleting' WHERE id=?",workspace)]);
+  await purgeWorkspace(env,workspace);assert.equal((await env.ARTIFACTS.list({prefix:workspace+"/"})).objects.length,0);
+  assert.equal(await sql(env.DB,"SELECT id FROM workspace WHERE id=?",workspace).first(),null);
+  assert.ok(await sql(env.DB,"SELECT purged_at FROM deletion_tombstone WHERE workspace_id=?",workspace).first("purged_at"));
+});

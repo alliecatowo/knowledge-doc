@@ -1,0 +1,964 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:docs-maintenance:config:1",
+  "title": "Repository documentation maintenance policy",
+  "description": "Brand-independent schema. Defaults are descriptive; runtime must materialize and validate them. No arbitrary external extends or executable configuration. Historical/versioned sections without matching authorized source revisions are observe-only/incomplete; explicit metadata cannot weaken service ADR protection.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "schema_version": {
+      "const": "1"
+    },
+    "enabled": {
+      "type": "boolean",
+      "default": true
+    },
+    "preset": {
+      "type": "string",
+      "enum": [
+        "conservative",
+        "recommended"
+      ],
+      "default": "conservative"
+    },
+    "docs": {
+      "type": "object",
+      "properties": {
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\).+$"
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\).+$"
+          },
+          "maxItems": 100,
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "formats": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "markdown",
+              "mdx"
+            ]
+          },
+          "maxItems": 2,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "protected": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\).+$"
+          },
+          "maxItems": 100,
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "generated": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\).+$"
+          },
+          "maxItems": 100,
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "generated_markers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "start": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "end": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              }
+            },
+            "required": [
+              "start",
+              "end"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 20,
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500,
+                "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\).+$"
+              },
+              "heading": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "tutorial",
+                  "how_to",
+                  "reference",
+                  "explanation",
+                  "architecture",
+                  "runbook",
+                  "adr",
+                  "changelog",
+                  "policy",
+                  "unknown"
+                ]
+              },
+              "source_mode": {
+                "type": "string",
+                "enum": [
+                  "handwritten",
+                  "generated",
+                  "hybrid"
+                ],
+                "default": "handwritten"
+              },
+              "importance": {
+                "type": "string",
+                "enum": [
+                  "critical",
+                  "high",
+                  "normal",
+                  "low"
+                ],
+                "default": "normal"
+              },
+              "owner": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "authority": {
+                "type": "string",
+                "enum": [
+                  "implementation",
+                  "human_decision",
+                  "operational_policy",
+                  "descriptive",
+                  "unknown"
+                ]
+              },
+              "lifecycle": {
+                "type": "string",
+                "enum": [
+                  "current",
+                  "versioned",
+                  "historical",
+                  "deprecated",
+                  "proposed"
+                ],
+                "default": "current"
+              },
+              "adr_state": {
+                "type": "string",
+                "enum": [
+                  "proposed",
+                  "accepted",
+                  "rejected",
+                  "superseded",
+                  "unknown"
+                ],
+                "default": "unknown"
+              },
+              "version_scope": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "default_branch",
+                      "release_line",
+                      "compatibility_interval"
+                    ]
+                  },
+                  "ref": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "minimum_version": {
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  "maximum_version": {
+                    "type": "string",
+                    "maxLength": 100
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "release_line"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "ref"
+                      ]
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "compatibility_interval"
+                        }
+                      },
+                      "required": [
+                        "kind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "minimum_version",
+                        "maximum_version"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "allowed_mutations": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "enum": [
+                    "propose_patch",
+                    "propose_regeneration",
+                    "request_decision",
+                    "no_change"
+                  ]
+                },
+                "maxItems": 4,
+                "minItems": 1,
+                "uniqueItems": true
+              }
+            },
+            "required": [
+              "path",
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 100,
+          "minItems": 0,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "include"
+      ],
+      "additionalProperties": false
+    },
+    "source_docstrings": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": false
+        },
+        "public_only": {
+          "type": "boolean",
+          "default": true
+        },
+        "require_owner_review": {
+          "const": true,
+          "default": true
+        },
+        "languages": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "typescript",
+              "javascript",
+              "python"
+            ]
+          },
+          "maxItems": 3,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\).+$"
+          },
+          "maxItems": 100,
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\).+$"
+          },
+          "maxItems": 100,
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "style": {
+          "type": "string",
+          "enum": [
+            "preserve",
+            "tsdoc",
+            "jsdoc",
+            "google",
+            "numpy",
+            "sphinx"
+          ],
+          "default": "preserve"
+        },
+        "include_examples": {
+          "type": "boolean",
+          "default": true
+        },
+        "document_supported_failures": {
+          "type": "boolean",
+          "default": true
+        },
+        "max_symbols_per_proposal": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 10
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "include": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\).+$"
+          },
+          "maxItems": 100,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\).+$"
+          },
+          "maxItems": 100,
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "languages": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "typescript",
+              "javascript",
+              "python",
+              "openapi",
+              "graphql"
+            ]
+          },
+          "maxItems": 5,
+          "minItems": 1,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "include"
+      ],
+      "additionalProperties": false
+    },
+    "mappings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+          },
+          "sources": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\).+$"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "documents": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\).+$"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "symbols": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            },
+            "maxItems": 100,
+            "minItems": 0,
+            "uniqueItems": true
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "tutorial",
+              "how_to",
+              "reference",
+              "explanation",
+              "architecture",
+              "runbook",
+              "adr",
+              "changelog",
+              "policy",
+              "unknown"
+            ]
+          },
+          "importance": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "high",
+              "normal",
+              "low"
+            ],
+            "default": "normal"
+          },
+          "owner": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "id",
+          "sources",
+          "documents"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 100,
+      "minItems": 0,
+      "uniqueItems": true
+    },
+    "schedule": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "cron": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 100,
+          "description": "Five-field cron, interpreted in timezone; parser must validate allowed grammar."
+        },
+        "timezone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "default": "UTC",
+          "description": "Valid IANA zone, validated at runtime."
+        },
+        "window_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440,
+          "default": 180
+        },
+        "debounce_minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440,
+          "default": 15
+        },
+        "minimum_interval_hours": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 720,
+          "default": 24
+        },
+        "reconcile_days": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30,
+          "default": 7
+        }
+      },
+      "required": [
+        "enabled",
+        "cron",
+        "timezone"
+      ],
+      "additionalProperties": false
+    },
+    "pull_requests": {
+      "type": "object",
+      "properties": {
+        "maintenance": {
+          "type": "boolean",
+          "default": true
+        },
+        "review": {
+          "type": "boolean",
+          "default": true
+        },
+        "max_open": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5,
+          "default": 1
+        },
+        "max_files": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 30,
+          "default": 10
+        },
+        "max_changed_lines": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000,
+          "default": 400
+        },
+        "draft": {
+          "type": "boolean",
+          "default": false
+        },
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "maxItems": 10,
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "branch_prefix": {
+          "const": "docbot"
+        },
+        "auto_merge": {
+          "const": false
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "dashboard": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
+    "quality_gates": {
+      "type": "object",
+      "properties": {
+        "mode": {
+          "type": "string",
+          "enum": [
+            "advisory",
+            "required"
+          ],
+          "default": "advisory"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "new_drift",
+            "all"
+          ],
+          "default": "new_drift"
+        },
+        "baseline": {
+          "type": "object",
+          "properties": {
+            "strategy": {
+              "type": "string",
+              "enum": [
+                "merge_base",
+                "approved_snapshot"
+              ],
+              "default": "merge_base"
+            },
+            "snapshot_path": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\).+$"
+            }
+          },
+          "required": [
+            "strategy"
+          ],
+          "additionalProperties": false,
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "strategy": {
+                    "const": "approved_snapshot"
+                  }
+                },
+                "required": [
+                  "strategy"
+                ]
+              },
+              "then": {
+                "required": [
+                  "snapshot_path"
+                ]
+              }
+            }
+          ]
+        },
+        "fail_on_severity": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high",
+              "critical"
+            ]
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "on_incomplete": {
+          "type": "string",
+          "enum": [
+            "fail",
+            "warn"
+          ],
+          "default": "warn",
+          "description": "Host enforcement projection only. The report retains incomplete (or independently verified fail) with completed=false; CLI incomplete exit remains 3 even in advisory mode. Required CI rejects missing coverage."
+        },
+        "minimum_coverage": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 1
+        },
+        "checks": {
+          "type": "object",
+          "properties": {
+            "links": {
+              "type": "boolean",
+              "default": true
+            },
+            "generated_boundaries": {
+              "type": "boolean",
+              "default": true
+            },
+            "policy": {
+              "type": "boolean",
+              "default": true
+            },
+            "public_api_docs": {
+              "type": "boolean",
+              "default": false
+            },
+            "semantic": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          "required": [],
+          "additionalProperties": false
+        },
+        "semantic_blocking": {
+          "const": false,
+          "default": false,
+          "description": "Version 1 gates block deterministic verified policy only; semantic findings remain advisory pending a calibrated policy release."
+        }
+      },
+      "required": [
+        "mode",
+        "scope",
+        "baseline",
+        "fail_on_severity",
+        "on_incomplete",
+        "minimum_coverage",
+        "checks"
+      ],
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "required"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "properties": {
+              "on_incomplete": {
+                "const": "fail"
+              },
+              "minimum_coverage": {
+                "const": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "inference": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "profile_ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "credential_ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "fallback": {
+          "const": false
+        },
+        "max_cost_usd_per_run": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 20
+        },
+        "max_units_per_run": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3,
+          "default": 1
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
+    "limits": {
+      "type": "object",
+      "properties": {
+        "max_candidate_files": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 5000,
+          "default": 5000
+        },
+        "max_file_bytes": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 1048576,
+          "default": 1048576
+        },
+        "max_fetched_bytes": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 20971520,
+          "default": 20971520
+        },
+        "max_changed_source_files": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "default": 50
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "bootstrap": {
+      "type": "object",
+      "properties": {
+        "generator": {
+          "type": "string",
+          "enum": [
+            "zola",
+            "vitepress",
+            "sphinx"
+          ],
+          "default": "zola"
+        },
+        "output_dir": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\).+$"
+        },
+        "audience": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "maxItems": 10,
+          "minItems": 0,
+          "uniqueItems": true
+        },
+        "publishing": {
+          "const": "manual_approval",
+          "default": "manual_approval"
+        }
+      },
+      "required": [
+        "generator",
+        "output_dir"
+      ],
+      "additionalProperties": false
+    },
+    "suppressions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "^(?!/)(?![A-Za-z]:)(?!.*(?:^|/)\\.\\.(?:/|$))(?!.*\\\\).+$"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "rule_id",
+          "path",
+          "reason",
+          "expires_at"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 100,
+      "minItems": 0,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "schema_version",
+    "docs",
+    "source"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,94 @@
+{
+  "report": {
+    "schema_version": "1",
+    "evaluation_id": "64414802-6ecc-8464-a831-8851e63df526",
+    "status": "warn",
+    "completed": true,
+    "base_sha": "cf1972fa0e517cc82300105626e45e97695d689c",
+    "head_sha": "310450b47a84d2a4be9fb9b389650c621679d11b",
+    "snapshot_digest": "ab9e90e3c246073b593fd55475162da930da875dc4d7eed0f253961d3715ff95",
+    "policy_digest": "1a9c1b519e9ad30950b9cc84551a282ca30f94d0e30b46b71dea15cae8e52afe",
+    "baseline_digest": "da25332113994e318ceb20be1c5f19dfe1e3b3e1e7c948eddb8828f4318797b5",
+    "engine_version": "0.1.0",
+    "coverage": {
+      "required_scopes_total": 2,
+      "required_scopes_completed": 2,
+      "ratio": 1,
+      "limitations": []
+    },
+    "checks": [
+      {
+        "id": "repository-documentation",
+        "status": "warn",
+        "completed": true
+      }
+    ],
+    "finding_ids": [
+      "84b0ebc5-0069-80ea-a688-0a5890e1c00e"
+    ]
+  },
+  "findings": [
+    {
+      "id": "84b0ebc5-0069-80ea-a688-0a5890e1c00e",
+      "rule_id": "api.signature",
+      "status": "verified_drift",
+      "severity": "high",
+      "importance": "normal",
+      "doc_kind": "reference",
+      "source_mode": "handwritten",
+      "summary": "The documented signature for createClient is out of date.",
+      "confidence_basis": "An exact inline declaration matches the previous public signature. The current declaration has changed.",
+      "reader_task": "Use the current declared public interface.",
+      "evidence": [
+        {
+          "path": "docs/api-reference.md",
+          "origin": "commit",
+          "blob_id": "1114175fa489da3057106a8f8915d96c841605f3",
+          "commit_sha": "310450b47a84d2a4be9fb9b389650c621679d11b",
+          "snapshot_digest": "ab9e90e3c246073b593fd55475162da930da875dc4d7eed0f253961d3715ff95",
+          "content_digest": "0811ed7db9bba9a9afc4b659b65a0fffdb425f3c863b4c398d3acdc73df38854",
+          "locator": "L7",
+          "excerpt": "Declared signature: `createClient(endpoint: string): Client`."
+        },
+        {
+          "path": "src/client.ts",
+          "origin": "commit",
+          "blob_id": "d4c3fd76cee7e8893c1ce0fffd5c46cd5ee4447a",
+          "commit_sha": "cf1972fa0e517cc82300105626e45e97695d689c",
+          "snapshot_digest": "da25332113994e318ceb20be1c5f19dfe1e3b3e1e7c948eddb8828f4318797b5",
+          "content_digest": "fa33fc126bd0b86618d538213c4041036cc87346cf66a95d0c48294188f9ec99",
+          "locator": "L1",
+          "excerpt": "export function createClient(endpoint: string): Client {"
+        },
+        {
+          "path": "src/client.ts",
+          "origin": "commit",
+          "blob_id": "65425004028653380b2068715a5686522329ad2e",
+          "commit_sha": "310450b47a84d2a4be9fb9b389650c621679d11b",
+          "snapshot_digest": "ab9e90e3c246073b593fd55475162da930da875dc4d7eed0f253961d3715ff95",
+          "content_digest": "ed2ddddd50ee1f771ec866f6666baf755de9e40860b20297786a081397d8079b",
+          "locator": "L1",
+          "excerpt": "export function createClient(endpoint: string, token: string): Client {"
+        }
+      ]
+    }
+  ],
+  "proposals": [
+    {
+      "id": "70a4f960-d225-8546-af84-9518e93d6590",
+      "proposal_digest": "70a4f960d225e546df849518e93d6590c09e8f9d65faaed65fc5aacf7139f5a5",
+      "finding_ids": [
+        "84b0ebc5-0069-80ea-a688-0a5890e1c00e"
+      ],
+      "path": "docs/api-reference.md",
+      "expected_head_sha": "310450b47a84d2a4be9fb9b389650c621679d11b",
+      "expected_snapshot_digest": "ab9e90e3c246073b593fd55475162da930da875dc4d7eed0f253961d3715ff95",
+      "policy_digest": "1a9c1b519e9ad30950b9cc84551a282ca30f94d0e30b46b71dea15cae8e52afe",
+      "preimage_digest": "0811ed7db9bba9a9afc4b659b65a0fffdb425f3c863b4c398d3acdc73df38854",
+      "postimage_digest": "3b21f9807c2e0b3ca8077eb9e904d52dce9274da8f455606ba5182d614e59b32",
+      "before": "# Client reference\n\nUse the client to connect to a workspace.\n\n## Create a client\n\nDeclared signature: `createClient(endpoint: string): Client`.\n\nKeep one client per workspace.\n",
+      "after": "# Client reference\n\nUse the client to connect to a workspace.\n\n## Create a client\n\nDeclared signature: `createClient(endpoint: string, token: string): Client`.\n\nKeep one client per workspace.\n",
+      "summary": "The documented signature for createClient is out of date."
+    }
+  ]
+}

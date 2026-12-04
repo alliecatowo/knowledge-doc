@@ -1,0 +1,43 @@
+name: Repository documentation check
+description: Evaluate immutable Git snapshots with the trusted deterministic CLI.
+inputs:
+  base:
+    description: Full SHA of the trusted base commit, present in the checkout
+    required: true
+  head:
+    description: Full SHA to evaluate, present in the checkout
+    required: true
+outputs:
+  report:
+    description: Path to the JSON evaluation report on the runner
+    value: ${{ steps.check.outputs.report }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      with:
+        node-version: '24.22.2'
+        package-manager-cache: false
+    - name: Install trusted analysis dependencies
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      run: |
+        set -eu
+        cd ../..
+        npm exec --yes --package=pnpm@12.18.0 -- pnpm --filter @doc-maintain/cli... install --frozen-lockfile --ignore-scripts
+    - name: Evaluate changed contracts and documentation
+      id: check
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      env:
+        BASE_OID: ${{ inputs.base }}
+        HEAD_OID: ${{ inputs.head }}
+      run: |
+        set -eu
+        [[ "$BASE_OID" =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ ]]
+        [[ "$HEAD_OID" =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ ]]
+        report=$(mktemp "$RUNNER_TEMP/doc-evaluation.XXXXXXXX")
+        echo "report=$report" >> "$GITHUB_OUTPUT"
+        node ../../packages/cli/src/main.ts check --root "$GITHUB_WORKSPACE" --base "$BASE_OID" --head "$HEAD_OID" --format json > "$report" || status=$?
+        node -e 'const r=JSON.parse(require("node:fs").readFileSync(process.argv[1])); console.log(r.status+" · "+r.finding_ids.length+" findings")' "$report"
+        exit "${status:-0}"

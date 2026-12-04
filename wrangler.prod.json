@@ -1,0 +1,65 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "knowledge-doc",
+  "main": "apps/api/src/index.ts",
+  "compatibility_date": "2026-11-04",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "apps/web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/api/*",
+      "/webhooks/*",
+      "/setup/github"
+    ]
+  },
+  "vars": {
+    "APP_ORIGIN": "https://knowledge-doc.alliecatowo.workers.dev",
+    "DEPLOYMENT_MODE": "hosted",
+    "DEPLOYMENT_NAMESPACE": "doc-maintain-prod",
+    "STRIPE_MODE": "live",
+    "WRITES_ENABLED": "false"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "doc-maintain-prod",
+      "database_id": "8917a115-b5b7-4b85-a5ea-d2a41ed33311",
+      "migrations_dir": "apps/api/migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "ARTIFACTS",
+      "bucket_name": "doc-maintain-prod-artifacts"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "JOBS",
+        "queue": "doc-maintain-prod-jobs"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "doc-maintain-prod-jobs",
+        "max_batch_size": 5,
+        "max_retries": 5
+      }
+    ]
+  },
+  "triggers": {
+    "crons": [
+      "*/5 * * * *"
+    ]
+  },
+  "observability": {
+    "enabled": false
+  }
+}

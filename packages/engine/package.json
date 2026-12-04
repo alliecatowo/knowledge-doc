@@ -1,0 +1,26 @@
+{
+  "name": "@doc-maintain/engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "benchmark": "node test/benchmark.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@lezer/common": "1.5.7",
+    "@lezer/javascript": "1.5.7",
+    "@lezer/markdown": "1.8.3",
+    "@lezer/python": "1.1.21",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "graphql": "16.15.0",
+    "picomatch": "4.0.7",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/picomatch": "4.0.2"
+  }
+}

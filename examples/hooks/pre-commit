@@ -1,0 +1,3 @@
+#!/bin/sh
+set -eu
+exec doc-maintain check --base HEAD --head index

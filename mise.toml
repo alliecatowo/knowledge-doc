@@ -1,0 +1,15 @@
+[tools]
+node = "24.22.2"
+pnpm = "12.18.0"
+python = "3.14.10"
+rust = { version = "latest", components = "rustfmt,clippy,rust-analyzer" }
+stripe = "1.55.20"
+
+[tasks.setup]
+run = "pnpm install --frozen-lockfile"
+
+[tasks.check]
+run = "pnpm verify"
+
+[tasks.dev]
+run = "pnpm dev"

@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+# Git writes every pushed ref to stdin. Set a trusted local base for new branches.
+if test -n "${DOC_MAINTAIN_PUSH_BASE:-}"; then
+  exec doc-maintain pre-push --base "$DOC_MAINTAIN_PUSH_BASE"
+fi
+exec doc-maintain pre-push

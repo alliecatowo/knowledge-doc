@@ -1,0 +1,67 @@
+import { inScope, readPolicy, safePath, secretOrVendor, type Snapshot } from "@doc-maintain/engine";
+import { ghRepoPath, type Git } from "./github";
+import { Fault } from "./types";
+
+interface Entry { path: string; mode: string; type: string; sha: string; size?: number }
+interface Tree { truncated: boolean; tree: Entry[] }
+interface Commit { sha: string; tree: { sha: string }; parents: { sha: string }[] }
+const sha = /^[a-f0-9]{40}$/;
+const configPath = /^(?:\.github\/)?docs-maintenance\.(yaml|yml|json)$/;
+export const refPath = (branch: string) => branch.split("/").map(encodeURIComponent).join("/");
+export async function headSha(git: Git, name: string, branch: string) {
+  const ref = await git<{object:{sha:string}}>(ghRepoPath(name) + "/git/ref/heads/" + refPath(branch));
+  if (!sha.test(ref.object.sha)) throw new Fault(422,"UNSUPPORTED_SCOPE","Unsupported Git object format.");
+  return ref.object.sha;
+}
+export async function snapshots(git: Git, name: string, head: string, review?:{merge:string;trusted:string}) {
+  const root = ghRepoPath(name) + "/git";
+  const commit = await git<Commit>(root + "/commits/" + head);
+  const parent = review ? await git<Commit>(root+"/commits/"+review.merge) : commit.parents[0] ? await git<Commit>(root + "/commits/" + commit.parents[0].sha) : commit;
+  if (head !== commit.sha || !sha.test(parent.sha) || review && parent.sha!==review.merge) throw new Fault(409,"CONFLICT","Snapshot could not be pinned.");
+  const loadTree = (c: Commit) => git<Tree>(root + "/trees/" + c.tree.sha + "?recursive=1");
+  const headTree = await loadTree(commit);
+  const parentTree = parent.sha === commit.sha ? headTree : await loadTree(parent);
+  const cache = new Map<string,string>();
+  const readBlob = async (entry: Entry) => {
+    if (cache.has(entry.sha)) return cache.get(entry.sha)!;
+    const blob = await git<{sha:string; encoding:string; content:string; size:number}>(root + "/blobs/" + entry.sha);
+    if (blob.sha !== entry.sha || blob.encoding !== "base64" || blob.size > 65536) throw new Error("invalid_blob");
+    const bytes = Uint8Array.from(atob(blob.content), ch => ch.charCodeAt(0));
+    const value = new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes);
+    if (bytes.byteLength !== blob.size || value.includes("\0")) throw new Error("invalid_blob");
+    cache.set(entry.sha,value);
+    return value;
+  };
+  const policyTree=review && review.trusted!==parent.sha?await loadTree(await git<Commit>(root+"/commits/"+review.trusted)):parentTree;
+  const configs = policyTree.tree.filter(e=>configPath.test(e.path));
+  const headConfigs = headTree.tree.filter(e=>configPath.test(e.path));
+  const configIdentity = (items:Entry[]) => items.map(e=>[e.path,e.sha,e.mode].join("/")).sort().join("|");
+  const policyChanged = configIdentity(configs)!==configIdentity(headConfigs);
+  if (headTree.truncated || parentTree.truncated || policyTree.truncated || configs.some(e => e.mode !== "100644" || (e.size ?? Infinity)>65536)) {
+    throw new Fault(422,"ANALYSIS_INCOMPLETE","The repository tree or its policy could not be read in full.");
+  }
+  const policy = readPolicy(await Promise.all(configs.map(async e=>({path:e.path,text:await readBlob(e),blobId:e.sha}))));
+  const snapshot = async (c: Commit, tree: Tree):Promise<Snapshot> => {
+    const result: Snapshot = { sha:c.sha,origin:"commit",files:[],paths:[],limitations:[] };
+    const limited = (reason:string) => {
+      if (!result.limitations!.some(l=>l.reason===reason)) result.limitations!.push({scope:"repository",reason});
+    };
+    if (policyChanged) limited("This change edits repository policy. Its parent policy governs this evaluation and publication is held.");
+    if (tree.truncated) limited("GitHub returned a partial tree.");
+    let total = 0;
+    for (const entry of tree.tree) {
+      if (!safePath(entry.path) || secretOrVendor(entry.path)) continue;
+      if (entry.type === "blob" && ["100644","100755"].includes(entry.mode)) result.paths!.push(entry.path);
+      if (!inScope(entry.path,policy.docs) && !inScope(entry.path,policy.source) && !configPath.test(entry.path)) continue;
+      if (entry.type==="tree") continue;
+      if (!["100644","100755"].includes(entry.mode) || !sha.test(entry.sha)) { limited("Symlinks and special entries were skipped."); continue; }
+      if ((entry.size ?? Infinity)>65536 || total + (entry.size??0)>768000 || result.files.length>=18) { limited("The hosted file or byte limit was reached."); continue; }
+      total += entry.size ?? 0;
+      try { result.files.push({path:entry.path,blobId:entry.sha,text:await readBlob(entry)}); }
+      catch (e) { if(e instanceof Fault) throw e; limited("A blob could not be read as bounded UTF-8 text."); }
+    }
+    return result;
+  };
+  const current = await snapshot(commit,headTree);
+  return {head:current,base:commit.sha===parent.sha?current:await snapshot(parent,parentTree),policy};
+}

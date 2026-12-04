@@ -1,0 +1,35 @@
+{
+  "name": "repository-doc-maintenance",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "packageManager": "pnpm@12.18.0",
+  "engines": {
+    "node": ">=24.12.0"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "typecheck": "pnpm -r --if-present run typecheck",
+    "lint": "eslint apps packages scripts",
+    "test": "pnpm -r --if-present run test && node --test scripts/tests/*.test.mjs",
+    "build": "pnpm -r --if-present run build",
+    "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
+    "billing:setup": "node scripts/stripe-setup.mjs",
+    "github:setup": "node scripts/github-app-setup.mjs",
+    "verify:deploy": "node scripts/verify-deploy.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.1",
+    "@types/node": "24.10.1",
+    "eslint": "9.39.1",
+    "globals": "16.5.0",
+    "miniflare": "5.20261104.0-beta",
+    "tsx": "4.21.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.57.0",
+    "wrangler": "4.158.0"
+  },
+  "dependencies": {
+    "stripe": "23.2.0"
+  }
+}

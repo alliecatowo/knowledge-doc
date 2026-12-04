@@ -1,0 +1,11 @@
+{
+  "display_name": "Knowledge Doc",
+  "logo_light": "/mark.svg",
+  "logo_dark": "/mark.svg",
+  "repository_url": "https://github.com/alliecatowo/knowledge-doc",
+  "support_url": "https://github.com/alliecatowo/knowledge-doc/issues",
+  "privacy_url": "/data-handling.html",
+  "terms_url": "",
+  "accent_light": "#244e3b",
+  "accent_dark": "#b2cf9d"
+}

@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:docs-maintenance:job-event:1",
+  "title": "Internal job envelope",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": "1"
+    },
+    "event_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "run.requested",
+        "proposal.publish",
+        "retention.execute",
+        "installation.reconcile",
+        "billing.reconcile"
+      ]
+    },
+    "workspace_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "resource_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "generation": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "trace_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    }
+  },
+  "required": [
+    "schema_version",
+    "event_id",
+    "kind",
+    "workspace_id",
+    "resource_id",
+    "generation",
+    "created_at",
+    "trace_id"
+  ],
+  "additionalProperties": false,
+  "description": "ID-only envelope. A consumer re-fetches authoritative state and checks authorization; neither a signature nor queue membership is permission to mutate."
+}

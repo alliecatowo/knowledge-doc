@@ -1,0 +1,3414 @@
+{
+  "schema_version": "1",
+  "registry_kind": "implementation_contract_not_server_response",
+  "product_display_name_is_configurable": true,
+  "protocol_baseline": "2026-07-28",
+  "compatibility_policy": "Use a supported official SDK; explicitly test modern and any supported legacy clients. Do not mix stateless and legacy handshake semantics.",
+  "security_policy": "Tool annotations are descriptive only. Enforce authorization in handlers. All argument schemas are closed; do not dereference external schema URIs at runtime.",
+  "cli_exit_codes": {
+    "0": "pass_or_advisory_warn",
+    "1": "quality_gate_fail",
+    "2": "configuration_runtime_or_auth_error",
+    "3": "incomplete_required_analysis"
+  },
+  "application_scopes": [
+    "docs:read",
+    "docs:evaluate",
+    "docs:propose",
+    "docs:write_pr"
+  ],
+  "tools": [
+    {
+      "name": "doc_inspect",
+      "title": "Inspect documentation policy",
+      "description": "Read capabilities and effective policy metadata for one authorized project; never disclose provider secrets.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          }
+        },
+        "required": [
+          "project_id"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "policy_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "engine_version": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "adapters": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "maxItems": 50
+          },
+          "allowed_operations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "maxItems": 20
+          },
+          "semantic_available": {
+            "type": "boolean"
+          },
+          "write_available": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "project_id",
+          "policy_digest",
+          "engine_version",
+          "adapters",
+          "allowed_operations",
+          "semantic_available",
+          "write_available"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "docbot/availability": [
+          "stdio",
+          "remote_future"
+        ],
+        "docbot/required_scopes": [
+          "docs:read"
+        ],
+        "docbot/enforcement_notes": "Project is bound to an operator-approved local root or currently authorized repository. Local inspection is offline. Do not infer authorization from the project_id."
+      }
+    },
+    {
+      "name": "doc_check",
+      "title": "Check documentation locally",
+      "description": "Run deterministic documentation checks without model calls. Local stdio performs no network access; remote mode may only evaluate an already authorized materialized snapshot.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "base": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "Commit/ref resolved with safe Git argv; special index/worktree allowed only on stdio. Reject option-like refs. No auto-fetch."
+          },
+          "head": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256,
+            "description": "Commit/ref resolved with safe Git argv; special index/worktree allowed only on stdio. Reject option-like refs. No auto-fetch."
+          }
+        },
+        "required": [
+          "project_id",
+          "base",
+          "head"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "const": "1"
+          },
+          "evaluation_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pass",
+              "fail",
+              "warn",
+              "incomplete",
+              "error"
+            ]
+          },
+          "completed": {
+            "type": "boolean"
+          },
+          "base_sha": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "head_sha": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "snapshot_digest": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "policy_digest": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "baseline_digest": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "engine_version": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "coverage": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "required_scopes_total": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "required_scopes_completed": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "ratio": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "limitations": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "scope": {
+                          "type": "string",
+                          "maxLength": 200
+                        },
+                        "reason": {
+                          "type": "string",
+                          "maxLength": 500
+                        }
+                      },
+                      "required": [
+                        "scope",
+                        "reason"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 100
+                  }
+                },
+                "required": [
+                  "required_scopes_total",
+                  "required_scopes_completed",
+                  "ratio",
+                  "limitations"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "maxLength": 160
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "pass",
+                    "fail",
+                    "warn",
+                    "incomplete",
+                    "error"
+                  ]
+                },
+                "completed": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "status",
+                "completed"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 100
+          },
+          "finding_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "maxItems": 1000
+          }
+        },
+        "required": [
+          "schema_version",
+          "evaluation_id",
+          "status",
+          "completed",
+          "base_sha",
+          "head_sha",
+          "snapshot_digest",
+          "policy_digest",
+          "baseline_digest",
+          "engine_version",
+          "coverage",
+          "checks",
+          "finding_ids"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "pass",
+                    "warn"
+                  ]
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "completed": {
+                  "const": true
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "enum": [
+                    "error",
+                    "incomplete"
+                  ]
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "completed": {
+                  "const": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "status": {
+                  "not": {
+                    "const": "error"
+                  }
+                }
+              },
+              "required": [
+                "status"
+              ]
+            },
+            "then": {
+              "properties": {
+                "base_sha": {
+                  "type": "string",
+                  "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                },
+                "head_sha": {
+                  "type": "string",
+                  "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                },
+                "snapshot_digest": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "policy_digest": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "coverage": {
+                  "type": "object",
+                  "properties": {
+                    "required_scopes_total": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "required_scopes_completed": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "ratio": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "limitations": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "scope": {
+                            "type": "string",
+                            "maxLength": 200
+                          },
+                          "reason": {
+                            "type": "string",
+                            "maxLength": 500
+                          }
+                        },
+                        "required": [
+                          "scope",
+                          "reason"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "maxItems": 100
+                    }
+                  },
+                  "required": [
+                    "required_scopes_total",
+                    "required_scopes_completed",
+                    "ratio",
+                    "limitations"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "completed": {
+                  "const": true
+                }
+              },
+              "required": [
+                "completed"
+              ]
+            },
+            "then": {
+              "properties": {
+                "coverage": {
+                  "type": "object",
+                  "properties": {
+                    "ratio": {
+                      "const": 1
+                    }
+                  },
+                  "required": [
+                    "ratio"
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "docbot/availability": [
+          "stdio",
+          "remote_future"
+        ],
+        "docbot/required_scopes": [
+          "docs:evaluate"
+        ],
+        "docbot/enforcement_notes": "No repository programs, MDX components, generator plugins or builds execute. Required unsupported scope produces incomplete. Resolve trusted policy from base/organization, not candidate head. Remote mode is v1.1 and accepts committed authorized GitHub snapshots only; index/worktree are local-only."
+      }
+    },
+    {
+      "name": "doc_review",
+      "title": "Review documentation semantics",
+      "description": "Run explicitly authorized semantic checks using the selected provider/service and a hard budget; does not write repository files.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "evaluation_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "execution": {
+            "type": "string",
+            "enum": [
+              "local_provider",
+              "hosted_service"
+            ]
+          },
+          "provider_profile_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "egress_grant_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "budget_usd": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 10000
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "project_id",
+          "evaluation_id",
+          "execution",
+          "provider_profile_id",
+          "egress_grant_id",
+          "budget_usd",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "kind": {
+            "const": "semantic_review"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "incomplete",
+              "failed",
+              "canceled"
+            ]
+          },
+          "evaluation": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EvaluationReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ProposalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/JobError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retry_after_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600
+          }
+        },
+        "required": [
+          "project_id",
+          "job_id",
+          "kind",
+          "state",
+          "evaluation",
+          "proposal",
+          "error",
+          "retry_after_seconds"
+        ],
+        "additionalProperties": false,
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "semantic_review"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "then": {
+              "properties": {
+                "proposal": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "proposal"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evaluation": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "enum": [
+                    "queued",
+                    "running"
+                  ]
+                }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evaluation": {
+                  "type": "null"
+                },
+                "proposal": {
+                  "type": "null"
+                },
+                "error": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "enum": [
+                    "succeeded",
+                    "incomplete",
+                    "failed",
+                    "canceled"
+                  ]
+                }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            "then": {
+              "properties": {
+                "retry_after_seconds": {
+                  "const": 0
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "succeeded"
+                },
+                "kind": {
+                  "const": "semantic_review"
+                }
+              },
+              "required": [
+                "state",
+                "kind"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evaluation": {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/EvaluationReport"
+                    },
+                    {
+                      "properties": {
+                        "completed": {
+                          "const": true
+                        }
+                      }
+                    }
+                  ]
+                },
+                "error": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "succeeded"
+                },
+                "kind": {
+                  "const": "proposal"
+                }
+              },
+              "required": [
+                "state",
+                "kind"
+              ]
+            },
+            "then": {
+              "properties": {
+                "proposal": {
+                  "$ref": "#/$defs/ProposalSummary"
+                },
+                "error": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "enum": [
+                    "incomplete",
+                    "failed",
+                    "canceled"
+                  ]
+                }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            "then": {
+              "properties": {
+                "error": {
+                  "$ref": "#/$defs/JobError"
+                }
+              }
+            }
+          }
+        ],
+        "$defs": {
+          "EvaluationReport": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "const": "1"
+              },
+              "evaluation_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pass",
+                  "fail",
+                  "warn",
+                  "incomplete",
+                  "error"
+                ]
+              },
+              "completed": {
+                "type": "boolean"
+              },
+              "base_sha": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "head_sha": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "snapshot_digest": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "policy_digest": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "baseline_digest": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "engine_version": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "coverage": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "required_scopes_total": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "required_scopes_completed": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "ratio": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "limitations": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "scope": {
+                              "type": "string",
+                              "maxLength": 200
+                            },
+                            "reason": {
+                              "type": "string",
+                              "maxLength": 500
+                            }
+                          },
+                          "required": [
+                            "scope",
+                            "reason"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "maxItems": 100
+                      }
+                    },
+                    "required": [
+                      "required_scopes_total",
+                      "required_scopes_completed",
+                      "ratio",
+                      "limitations"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "checks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "maxLength": 160
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pass",
+                        "fail",
+                        "warn",
+                        "incomplete",
+                        "error"
+                      ]
+                    },
+                    "completed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "status",
+                    "completed"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 100
+              },
+              "finding_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160,
+                  "pattern": "^[A-Za-z0-9_.:-]+$"
+                },
+                "maxItems": 1000
+              }
+            },
+            "required": [
+              "schema_version",
+              "evaluation_id",
+              "status",
+              "completed",
+              "base_sha",
+              "head_sha",
+              "snapshot_digest",
+              "policy_digest",
+              "baseline_digest",
+              "engine_version",
+              "coverage",
+              "checks",
+              "finding_ids"
+            ],
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "pass",
+                        "warn"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "completed": {
+                      "const": true
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "error",
+                        "incomplete"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "completed": {
+                      "const": false
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "status": {
+                      "not": {
+                        "const": "error"
+                      }
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "base_sha": {
+                      "type": "string",
+                      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                    },
+                    "head_sha": {
+                      "type": "string",
+                      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                    },
+                    "snapshot_digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "policy_digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "coverage": {
+                      "type": "object",
+                      "properties": {
+                        "required_scopes_total": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "required_scopes_completed": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "ratio": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "limitations": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "scope": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "reason": {
+                                "type": "string",
+                                "maxLength": 500
+                              }
+                            },
+                            "required": [
+                              "scope",
+                              "reason"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "maxItems": 100
+                        }
+                      },
+                      "required": [
+                        "required_scopes_total",
+                        "required_scopes_completed",
+                        "ratio",
+                        "limitations"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "completed": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "completed"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "coverage": {
+                      "type": "object",
+                      "properties": {
+                        "ratio": {
+                          "const": 1
+                        }
+                      },
+                      "required": [
+                        "ratio"
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "ProposalSummary": {
+            "type": "object",
+            "properties": {
+              "proposal_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "proposal_digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "project_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "evaluation_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "expected_head_sha": {
+                "type": "string",
+                "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+              },
+              "expected_snapshot_digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "policy_digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "mutation": {
+                "type": "string",
+                "enum": [
+                  "propose_patch",
+                  "propose_regeneration",
+                  "request_decision",
+                  "no_change"
+                ]
+              },
+              "targets": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "preimage_digest": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "postimage_digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "preimage_digest",
+                    "postimage_digest"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 100
+              },
+              "summary": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "proposal_id",
+              "proposal_digest",
+              "project_id",
+              "evaluation_id",
+              "expected_head_sha",
+              "expected_snapshot_digest",
+              "policy_digest",
+              "mutation",
+              "targets",
+              "summary"
+            ],
+            "additionalProperties": false
+          },
+          "JobError": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "message": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "retryable": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "retryable"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "_meta": {
+        "docbot/availability": [
+          "stdio_semantic_opt_in",
+          "remote_future"
+        ],
+        "docbot/required_scopes": [
+          "docs:evaluate"
+        ],
+        "docbot/enforcement_notes": "Egress grant is issued outside model control and binds project, provider, source scope and maximum spend. Effective cap is the minimum of request and all grants/tenant/global policy. Idempotency key replays identical arguments; mismatches fail. In v1 reject execution=hosted_service as unsupported; local_provider uses direct BYOK. In v1.1 hosted_service requires a server-authorized committed GitHub evaluation, not an uploaded worktree report. Normalize validated currency input conservatively to integer microUSD before reservation."
+      }
+    },
+    {
+      "name": "doc_get_job",
+      "title": "Read a documentation job",
+      "description": "Poll one previously returned job for the exact authorized project. Returns canonical state and the completed evaluation or proposal summary when available; never starts or retries work.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          }
+        },
+        "required": [
+          "project_id",
+          "job_id"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "kind": {
+            "enum": [
+              "semantic_review",
+              "proposal"
+            ]
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "incomplete",
+              "failed",
+              "canceled"
+            ]
+          },
+          "evaluation": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EvaluationReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ProposalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/JobError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retry_after_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600
+          }
+        },
+        "required": [
+          "project_id",
+          "job_id",
+          "kind",
+          "state",
+          "evaluation",
+          "proposal",
+          "error",
+          "retry_after_seconds"
+        ],
+        "additionalProperties": false,
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "semantic_review"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "then": {
+              "properties": {
+                "proposal": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "proposal"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evaluation": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "enum": [
+                    "queued",
+                    "running"
+                  ]
+                }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evaluation": {
+                  "type": "null"
+                },
+                "proposal": {
+                  "type": "null"
+                },
+                "error": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "enum": [
+                    "succeeded",
+                    "incomplete",
+                    "failed",
+                    "canceled"
+                  ]
+                }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            "then": {
+              "properties": {
+                "retry_after_seconds": {
+                  "const": 0
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "succeeded"
+                },
+                "kind": {
+                  "const": "semantic_review"
+                }
+              },
+              "required": [
+                "state",
+                "kind"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evaluation": {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/EvaluationReport"
+                    },
+                    {
+                      "properties": {
+                        "completed": {
+                          "const": true
+                        }
+                      }
+                    }
+                  ]
+                },
+                "error": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "succeeded"
+                },
+                "kind": {
+                  "const": "proposal"
+                }
+              },
+              "required": [
+                "state",
+                "kind"
+              ]
+            },
+            "then": {
+              "properties": {
+                "proposal": {
+                  "$ref": "#/$defs/ProposalSummary"
+                },
+                "error": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "enum": [
+                    "incomplete",
+                    "failed",
+                    "canceled"
+                  ]
+                }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            "then": {
+              "properties": {
+                "error": {
+                  "$ref": "#/$defs/JobError"
+                }
+              }
+            }
+          }
+        ],
+        "$defs": {
+          "EvaluationReport": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "const": "1"
+              },
+              "evaluation_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pass",
+                  "fail",
+                  "warn",
+                  "incomplete",
+                  "error"
+                ]
+              },
+              "completed": {
+                "type": "boolean"
+              },
+              "base_sha": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "head_sha": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "snapshot_digest": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "policy_digest": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "baseline_digest": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "engine_version": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "coverage": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "required_scopes_total": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "required_scopes_completed": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "ratio": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "limitations": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "scope": {
+                              "type": "string",
+                              "maxLength": 200
+                            },
+                            "reason": {
+                              "type": "string",
+                              "maxLength": 500
+                            }
+                          },
+                          "required": [
+                            "scope",
+                            "reason"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "maxItems": 100
+                      }
+                    },
+                    "required": [
+                      "required_scopes_total",
+                      "required_scopes_completed",
+                      "ratio",
+                      "limitations"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "checks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "maxLength": 160
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pass",
+                        "fail",
+                        "warn",
+                        "incomplete",
+                        "error"
+                      ]
+                    },
+                    "completed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "status",
+                    "completed"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 100
+              },
+              "finding_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160,
+                  "pattern": "^[A-Za-z0-9_.:-]+$"
+                },
+                "maxItems": 1000
+              }
+            },
+            "required": [
+              "schema_version",
+              "evaluation_id",
+              "status",
+              "completed",
+              "base_sha",
+              "head_sha",
+              "snapshot_digest",
+              "policy_digest",
+              "baseline_digest",
+              "engine_version",
+              "coverage",
+              "checks",
+              "finding_ids"
+            ],
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "pass",
+                        "warn"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "completed": {
+                      "const": true
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "error",
+                        "incomplete"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "completed": {
+                      "const": false
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "status": {
+                      "not": {
+                        "const": "error"
+                      }
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "base_sha": {
+                      "type": "string",
+                      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                    },
+                    "head_sha": {
+                      "type": "string",
+                      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                    },
+                    "snapshot_digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "policy_digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "coverage": {
+                      "type": "object",
+                      "properties": {
+                        "required_scopes_total": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "required_scopes_completed": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "ratio": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "limitations": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "scope": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "reason": {
+                                "type": "string",
+                                "maxLength": 500
+                              }
+                            },
+                            "required": [
+                              "scope",
+                              "reason"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "maxItems": 100
+                        }
+                      },
+                      "required": [
+                        "required_scopes_total",
+                        "required_scopes_completed",
+                        "ratio",
+                        "limitations"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "completed": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "completed"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "coverage": {
+                      "type": "object",
+                      "properties": {
+                        "ratio": {
+                          "const": 1
+                        }
+                      },
+                      "required": [
+                        "ratio"
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "ProposalSummary": {
+            "type": "object",
+            "properties": {
+              "proposal_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "proposal_digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "project_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "evaluation_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "expected_head_sha": {
+                "type": "string",
+                "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+              },
+              "expected_snapshot_digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "policy_digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "mutation": {
+                "type": "string",
+                "enum": [
+                  "propose_patch",
+                  "propose_regeneration",
+                  "request_decision",
+                  "no_change"
+                ]
+              },
+              "targets": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "preimage_digest": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "postimage_digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "preimage_digest",
+                    "postimage_digest"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 100
+              },
+              "summary": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "proposal_id",
+              "proposal_digest",
+              "project_id",
+              "evaluation_id",
+              "expected_head_sha",
+              "expected_snapshot_digest",
+              "policy_digest",
+              "mutation",
+              "targets",
+              "summary"
+            ],
+            "additionalProperties": false
+          },
+          "JobError": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "message": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "retryable": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "retryable"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "docbot/availability": [
+          "stdio",
+          "remote_future"
+        ],
+        "docbot/required_scopes": [
+          "docs:read"
+        ],
+        "docbot/enforcement_notes": "Job and project must belong to the currently authorized root/workspace/repository. Recheck current access on every poll; unknown or unauthorized IDs return an indistinguishable not-found response. Poll does not retry inference, extend egress grants, or spend analysis units. Terminal states have retry_after_seconds 0. Clients honor retry hints; canceled/incomplete/failed never become a clean pass. Local jobs remain local; remote polling requires the v1.1 OAuth boundary and currently authorized committed repository context."
+      }
+    },
+    {
+      "name": "doc_explain",
+      "title": "Explain a documentation finding",
+      "description": "Return the rule, disposition and bounded evidence for one authorized finding; repository excerpts remain untrusted data.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "finding_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          }
+        },
+        "required": [
+          "project_id",
+          "finding_id"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "finding_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "evaluation_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "rule_id": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "result": {
+            "type": "string",
+            "enum": [
+              "verified_drift",
+              "possible_drift",
+              "needs_owner",
+              "no_drift",
+              "not_evaluated"
+            ]
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 4000
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string",
+                  "maxLength": 1000
+                },
+                "commit_sha": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "blob_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "locator": {
+                  "type": "string",
+                  "maxLength": 1000
+                },
+                "excerpt": {
+                  "type": "string",
+                  "maxLength": 2000
+                },
+                "origin": {
+                  "enum": [
+                    "commit",
+                    "index",
+                    "worktree"
+                  ]
+                },
+                "snapshot_digest": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                },
+                "content_digest": {
+                  "type": "string",
+                  "pattern": "^[0-9a-f]{64}$"
+                }
+              },
+              "required": [
+                "origin",
+                "path",
+                "snapshot_digest",
+                "content_digest",
+                "commit_sha",
+                "blob_id",
+                "locator",
+                "excerpt"
+              ],
+              "additionalProperties": false,
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "origin": {
+                        "const": "commit"
+                      }
+                    },
+                    "required": [
+                      "origin"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "commit_sha": {
+                        "type": "string",
+                        "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                      },
+                      "blob_id": {
+                        "type": "string",
+                        "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                      }
+                    }
+                  }
+                }
+              ]
+            },
+            "maxItems": 20
+          },
+          "limitations": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "maxItems": 50
+          }
+        },
+        "required": [
+          "finding_id",
+          "evaluation_id",
+          "rule_id",
+          "result",
+          "summary",
+          "evidence",
+          "limitations"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "docbot/availability": [
+          "stdio",
+          "remote_future"
+        ],
+        "docbot/required_scopes": [
+          "docs:read"
+        ],
+        "docbot/enforcement_notes": "Recheck membership and repository access before returning excerpts; local lookup must be limited to this process's authorized root. Never follow an evidence URL to fetch an unapproved source. Evidence from index/worktree uses the actual immutable captured snapshot/content digests. commit_sha/blob_id may be null only for noncommit origins; any non-null ID must identify those exact captured bytes. Do not put the parent HEAD commit in commit_sha to imply it contains an uncommitted edit. A SHA-format match alone is not provenance validation."
+      }
+    },
+    {
+      "name": "doc_propose",
+      "title": "Propose a documentation change",
+      "description": "Create a bounded proposal without applying it. Semantic mode may incur cost and egress; deterministic mode stays offline.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "evaluation_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "finding_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 160,
+              "pattern": "^[A-Za-z0-9_.:-]+$"
+            },
+            "maxItems": 100
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "deterministic",
+              "semantic"
+            ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 160
+          },
+          "execution": {
+            "type": "string",
+            "enum": [
+              "local_provider",
+              "hosted_service"
+            ]
+          },
+          "provider_profile_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "egress_grant_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "budget_usd": {
+            "type": "number",
+            "exclusiveMinimum": 0,
+            "maximum": 10000
+          }
+        },
+        "required": [
+          "project_id",
+          "evaluation_id",
+          "finding_ids",
+          "mode",
+          "idempotency_key"
+        ],
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "mode": {
+                  "const": "semantic"
+                }
+              },
+              "required": [
+                "mode"
+              ]
+            },
+            "then": {
+              "required": [
+                "execution",
+                "provider_profile_id",
+                "egress_grant_id",
+                "budget_usd"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "mode": {
+                  "const": "deterministic"
+                }
+              },
+              "required": [
+                "mode"
+              ]
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "execution"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "provider_profile_id"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "egress_grant_id"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "budget_usd"
+                    ]
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "job_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "kind": {
+            "const": "proposal"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "incomplete",
+              "failed",
+              "canceled"
+            ]
+          },
+          "evaluation": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/EvaluationReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "proposal": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ProposalSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/JobError"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "retry_after_seconds": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3600
+          }
+        },
+        "required": [
+          "project_id",
+          "job_id",
+          "kind",
+          "state",
+          "evaluation",
+          "proposal",
+          "error",
+          "retry_after_seconds"
+        ],
+        "additionalProperties": false,
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "semantic_review"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "then": {
+              "properties": {
+                "proposal": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "kind": {
+                  "const": "proposal"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evaluation": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "enum": [
+                    "queued",
+                    "running"
+                  ]
+                }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evaluation": {
+                  "type": "null"
+                },
+                "proposal": {
+                  "type": "null"
+                },
+                "error": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "enum": [
+                    "succeeded",
+                    "incomplete",
+                    "failed",
+                    "canceled"
+                  ]
+                }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            "then": {
+              "properties": {
+                "retry_after_seconds": {
+                  "const": 0
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "succeeded"
+                },
+                "kind": {
+                  "const": "semantic_review"
+                }
+              },
+              "required": [
+                "state",
+                "kind"
+              ]
+            },
+            "then": {
+              "properties": {
+                "evaluation": {
+                  "allOf": [
+                    {
+                      "$ref": "#/$defs/EvaluationReport"
+                    },
+                    {
+                      "properties": {
+                        "completed": {
+                          "const": true
+                        }
+                      }
+                    }
+                  ]
+                },
+                "error": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "const": "succeeded"
+                },
+                "kind": {
+                  "const": "proposal"
+                }
+              },
+              "required": [
+                "state",
+                "kind"
+              ]
+            },
+            "then": {
+              "properties": {
+                "proposal": {
+                  "$ref": "#/$defs/ProposalSummary"
+                },
+                "error": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "state": {
+                  "enum": [
+                    "incomplete",
+                    "failed",
+                    "canceled"
+                  ]
+                }
+              },
+              "required": [
+                "state"
+              ]
+            },
+            "then": {
+              "properties": {
+                "error": {
+                  "$ref": "#/$defs/JobError"
+                }
+              }
+            }
+          }
+        ],
+        "$defs": {
+          "EvaluationReport": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "const": "1"
+              },
+              "evaluation_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "pass",
+                  "fail",
+                  "warn",
+                  "incomplete",
+                  "error"
+                ]
+              },
+              "completed": {
+                "type": "boolean"
+              },
+              "base_sha": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "head_sha": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "snapshot_digest": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "policy_digest": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "baseline_digest": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "engine_version": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "coverage": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "required_scopes_total": {
+                        "type": "integer",
+                        "minimum": 1
+                      },
+                      "required_scopes_completed": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "ratio": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "limitations": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "scope": {
+                              "type": "string",
+                              "maxLength": 200
+                            },
+                            "reason": {
+                              "type": "string",
+                              "maxLength": 500
+                            }
+                          },
+                          "required": [
+                            "scope",
+                            "reason"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "maxItems": 100
+                      }
+                    },
+                    "required": [
+                      "required_scopes_total",
+                      "required_scopes_completed",
+                      "ratio",
+                      "limitations"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "checks": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "maxLength": 160
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "pass",
+                        "fail",
+                        "warn",
+                        "incomplete",
+                        "error"
+                      ]
+                    },
+                    "completed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "status",
+                    "completed"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 100
+              },
+              "finding_ids": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160,
+                  "pattern": "^[A-Za-z0-9_.:-]+$"
+                },
+                "maxItems": 1000
+              }
+            },
+            "required": [
+              "schema_version",
+              "evaluation_id",
+              "status",
+              "completed",
+              "base_sha",
+              "head_sha",
+              "snapshot_digest",
+              "policy_digest",
+              "baseline_digest",
+              "engine_version",
+              "coverage",
+              "checks",
+              "finding_ids"
+            ],
+            "additionalProperties": false,
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "pass",
+                        "warn"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "completed": {
+                      "const": true
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "status": {
+                      "enum": [
+                        "error",
+                        "incomplete"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "completed": {
+                      "const": false
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "status": {
+                      "not": {
+                        "const": "error"
+                      }
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "base_sha": {
+                      "type": "string",
+                      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                    },
+                    "head_sha": {
+                      "type": "string",
+                      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                    },
+                    "snapshot_digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "policy_digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "coverage": {
+                      "type": "object",
+                      "properties": {
+                        "required_scopes_total": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "required_scopes_completed": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "ratio": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "limitations": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "scope": {
+                                "type": "string",
+                                "maxLength": 200
+                              },
+                              "reason": {
+                                "type": "string",
+                                "maxLength": 500
+                              }
+                            },
+                            "required": [
+                              "scope",
+                              "reason"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "maxItems": 100
+                        }
+                      },
+                      "required": [
+                        "required_scopes_total",
+                        "required_scopes_completed",
+                        "ratio",
+                        "limitations"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "completed": {
+                      "const": true
+                    }
+                  },
+                  "required": [
+                    "completed"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "coverage": {
+                      "type": "object",
+                      "properties": {
+                        "ratio": {
+                          "const": 1
+                        }
+                      },
+                      "required": [
+                        "ratio"
+                      ]
+                    }
+                  }
+                }
+              }
+            ]
+          },
+          "ProposalSummary": {
+            "type": "object",
+            "properties": {
+              "proposal_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "proposal_digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "project_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "evaluation_id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 160,
+                "pattern": "^[A-Za-z0-9_.:-]+$"
+              },
+              "expected_head_sha": {
+                "type": "string",
+                "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+              },
+              "expected_snapshot_digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "policy_digest": {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}$"
+              },
+              "mutation": {
+                "type": "string",
+                "enum": [
+                  "propose_patch",
+                  "propose_regeneration",
+                  "request_decision",
+                  "no_change"
+                ]
+              },
+              "targets": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "type": "string",
+                      "maxLength": 1000
+                    },
+                    "preimage_digest": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "postimage_digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "preimage_digest",
+                    "postimage_digest"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 100
+              },
+              "summary": {
+                "type": "string",
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "proposal_id",
+              "proposal_digest",
+              "project_id",
+              "evaluation_id",
+              "expected_head_sha",
+              "expected_snapshot_digest",
+              "policy_digest",
+              "mutation",
+              "targets",
+              "summary"
+            ],
+            "additionalProperties": false
+          },
+          "JobError": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "maxLength": 100
+              },
+              "message": {
+                "type": "string",
+                "maxLength": 500
+              },
+              "retryable": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "code",
+              "message",
+              "retryable"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "_meta": {
+        "docbot/availability": [
+          "stdio",
+          "remote_future"
+        ],
+        "docbot/required_scopes": [
+          "docs:propose"
+        ],
+        "docbot/enforcement_notes": "A proposal is data, not write approval. ADR/generated/source-documentation restrictions remain enforced. Deterministic proposals cannot gain network access through content. Proposals preserve preimages, snapshot and policy digests. In v1 reject execution=hosted_service as unsupported; local_provider uses direct BYOK. In v1.1 hosted_service requires a server-authorized committed GitHub evaluation, not an uploaded worktree report. Normalize validated currency input conservatively to integer microUSD before reservation."
+      }
+    },
+    {
+      "name": "doc_apply",
+      "title": "Apply an approved local proposal",
+      "description": "Apply an exact previously validated proposal to the approved local repository; never commit, push or publish.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "proposal_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "proposal_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "expected_head": {
+            "type": "string",
+            "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+          },
+          "expected_snapshot_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "write_grant_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "project_id",
+          "proposal_id",
+          "proposal_digest",
+          "expected_head",
+          "expected_snapshot_digest",
+          "write_grant_id",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "proposal_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "applied": {
+            "type": "boolean"
+          },
+          "files_changed": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 1000
+            },
+            "maxItems": 100
+          },
+          "result_snapshot_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "receipt_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          }
+        },
+        "required": [
+          "project_id",
+          "proposal_id",
+          "applied",
+          "files_changed",
+          "result_snapshot_digest",
+          "receipt_id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
+      "_meta": {
+        "docbot/availability": [
+          "stdio_write_opt_in"
+        ],
+        "docbot/required_scopes": [],
+        "docbot/enforcement_notes": "Write capability is granted by the host/operator outside tool arguments, bound to root, proposal digest and scope. Verify all preimages and policy again; no fuzzy overwrite. AST guards apply to explicitly enabled source docs. Return an existing receipt on identical retry."
+      }
+    },
+    {
+      "name": "doc_create_pull_request",
+      "title": "Create a documentation pull request",
+      "description": "Future remote write tool: create or update the bot-owned branch and reviewable PR for one exact validated proposal; never merge.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "proposal_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "proposal_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "expected_head": {
+            "type": "string",
+            "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+          },
+          "write_grant_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "project_id",
+          "proposal_id",
+          "proposal_digest",
+          "expected_head",
+          "write_grant_id",
+          "idempotency_key"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "proposal_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          },
+          "pull_request_number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "pull_request_url": {
+            "type": "string",
+            "format": "uri",
+            "pattern": "^https://"
+          },
+          "head_sha": {
+            "type": "string",
+            "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+          },
+          "receipt_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "pattern": "^[A-Za-z0-9_.:-]+$"
+          }
+        },
+        "required": [
+          "project_id",
+          "proposal_id",
+          "pull_request_number",
+          "pull_request_url",
+          "head_sha",
+          "receipt_id"
+        ],
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
+      "_meta": {
+        "docbot/availability": [
+          "remote_future_write_opt_in"
+        ],
+        "docbot/required_scopes": [
+          "docs:write_pr"
+        ],
+        "docbot/enforcement_notes": "Requires authenticated tenant/repo permissions, installation authorization and a server-issued grant for the exact proposal. Scope is necessary but insufficient. Recheck before write; apply outbox/reconciliation/idempotency contracts. Never accept user-supplied GitHub credentials or arbitrary branch URLs."
+      }
+    }
+  ],
+  "release_policy": {
+    "v1": "Local stdio and CLI are account-free. Deterministic checks stay offline; opted-in semantic calls use a locally configured BYOK provider directly. Browser cookie sessions do not authorize CLI bearer access.",
+    "v1_1": "hosted_service execution and remote tools require a completed scoped OAuth/token contract and tested API authorization. First service execution supports committed authorized GitHub snapshots only.",
+    "local_snapshots": "Uncommitted index/worktree inputs are evaluated locally. No implicit cloud upload or ingestion endpoint is provided.",
+    "quality_gates": "Version 1 semantic_blocking is false. Future semantic blocking requires a new calibrated policy/schema release."
+  }
+}

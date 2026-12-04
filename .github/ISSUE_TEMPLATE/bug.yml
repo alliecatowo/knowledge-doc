@@ -1,0 +1,10 @@
+name: Report a bug
+description: Show the behavior on a synthetic repository or local example.
+body:
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened?
+      description: Include version, steps, expected result and observed result. Remove private file paths and credentials.
+    validations:
+      required: true

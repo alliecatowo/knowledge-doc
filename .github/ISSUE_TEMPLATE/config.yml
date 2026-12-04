@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security issue privately
+    url: https://github.com/alliecatowo/knowledge-doc/security/advisories/new
+    about: Share a confidential report with the maintainers.

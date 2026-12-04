@@ -1,0 +1,18 @@
+{
+  "name": "@doc-maintain/cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": "./src/local.ts",
+  "bin": {
+    "doc-maintain": "./src/main.ts"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@doc-maintain/engine": "workspace:*",
+    "@doc-maintain/mcp": "workspace:*"
+  }
+}

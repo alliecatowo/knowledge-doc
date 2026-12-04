@@ -1,0 +1,26 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4
+        with:
+          cache: true
+      - run: mise run setup
+      - run: pnpm --filter @docmaint/web exec playwright install --with-deps chromium
+      - run: mise run check
+      - run: pnpm exec wrangler deploy --dry-run --config wrangler.stage.json --outdir .local/worker
+      - run: pnpm audit --prod --audit-level high
