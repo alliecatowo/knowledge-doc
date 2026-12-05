@@ -1,4 +1,5 @@
-import { ArrowRight } from 'lucide-react'
+import { ArrowRight, ArrowUpRight } from 'lucide-react'
+import { brand } from '../lib/brand'
 import { Footer, PublicHeader, Signup } from './Landing'
 
 export function Product() {
@@ -8,10 +9,14 @@ export function Product() {
         <p>Your team knows the setup steps by heart. A new contributor has only the page in front of them. Knowledge Doc helps maintainers find the instructions that got lost between the two.</p>
         <Signup/>
       </div>
-      <aside className="reader-brief" aria-labelledby="reader-brief-title">
-        <h2 id="reader-brief-title">A question for your next review</h2>
-        <p>“I’ve built the project. How can I tell it’s working?”</p>
-        <div>Look for a way to verify the result, alongside the command that produces it.</div>
+      <aside className="sample-finding" aria-labelledby="sample-finding-title">
+        <h2 id="sample-finding-title">Example finding</h2>
+        <p>The client now requires a token. The guide still shows one argument.</p>
+        <dl>
+          <div><dt>In the guide</dt><dd><code>createClient(endpoint: string): Client</code></dd></div>
+          <div><dt>Proposed correction</dt><dd><code>createClient(endpoint: string, <strong>token: string</strong>): Client</code></dd></div>
+        </dl>
+        <a href={brand.repository + '/blob/0d7bdffc2f1f209501398025d8fd83c83e18750b/fixtures/drift/head/src/client.ts#L1'}>View the source declaration <ArrowUpRight size={16}/></a>
       </aside>
     </header>
     <section className="market-width workflow-story" aria-labelledby="workflow-steps">

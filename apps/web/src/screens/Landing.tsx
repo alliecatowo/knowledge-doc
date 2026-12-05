@@ -76,7 +76,7 @@ export function Landing() {
       <section className="market-width market-hero">
         <div className="hero-editorial">
           <h1>Keep your guides<br /><em>worth following.</em></h1>
-          <p>An AI maintainer for your GitHub docs. It checks your guides against repository evidence and opens documentation pull requests on the schedule you approve.</p>
+          <p>An AI maintainer for your GitHub guides. Find the setup step a newcomer can’t follow, check API examples against the code, and get documentation pull requests on the schedule you approve.</p>
           <div className="editorial-actions">
             <Signup />
             <Link href="/pricing" className="market-text-link">Compare plans <ArrowRight size={15}/></Link>
@@ -93,7 +93,7 @@ export function Landing() {
           <div className="process-columns">
             <article><FileCode2/><h3>Choose what to maintain</h3><p>Connect the repository behind your guides, VitePress site, or wiki. Set the documentation paths, sources, and schedule in repository policy.</p></article>
             <article><BookOpen/><h3>Review the evidence</h3><p>See which source or guide passage supports a finding. Run a focused reader review to spot missing steps, confusing prerequisites, or examples that need clarification.</p></article>
-            <article><GitPullRequest/><h3>Get a documentation PR</h3><p>Approve recurring maintenance and review supported corrections as GitHub pull requests. The repository’s normal review and merge rules still apply.</p></article>
+            <article><GitPullRequest/><h3>Get a documentation PR</h3><p>Approve a schedule for recurring maintenance. When a check finds a supported correction, your team can review and merge the documentation pull request on GitHub.</p></article>
           </div>
         </div>
       </section>
