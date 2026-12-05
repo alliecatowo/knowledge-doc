@@ -529,7 +529,8 @@ test("only an owner can authorize a public Pages branch and independently verify
   const run=crypto.randomUUID(), proposal=crypto.randomUUID(), hash='e'.repeat(64), root='/api/v1/workspaces/'+workspace+'/repos/'+repoId+'/publishing'
   const html='<html><title>Approved documentation</title></html>', file=blob('index.html',html), marker=blob('.nojekyll','')
   const source='8'.repeat(40), oldFetch=globalThis.fetch, oldWrites=env.WRITES_ENABLED
-  let sha=source, enabled=false, count=0, granted=true, siteBody=html
+  let sha=source, enabled=false, count=0, granted=true, siteBody=html, publicReads=0
+  let finalOverride: Record<string,unknown> | undefined, metadataReads=0
   const decision={proposal_id:proposal,proposal_digest:hash,destination:'github_pages',visibility:'public',explicit_visibility_consent:true}
   const send=(path:string,body:unknown)=>app.request(root+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)},env)
   const repo=(await repository())!
@@ -542,7 +543,7 @@ test("only an owner can authorize a public Pages branch and independently verify
   env.WRITES_ENABLED='true'
   globalThis.fetch=async(input,init)=>{
     const req=new Request(input,init), u=new URL(req.url), path=u.pathname
-    if(u.origin==='https://fixture.github.io'){assert.equal(u.href,'https://fixture.github.io/guide/');assert.equal(req.headers.get('authorization'),null);return new Response(siteBody)}
+    if(u.origin==='https://fixture.github.io'){publicReads++;assert.equal(u.href,'https://fixture.github.io/guide/');assert.equal(req.headers.get('authorization'),null);return new Response(siteBody)}
     assert.equal(u.origin,'https://api.github.com')
     if(path.endsWith('/installation')){
       const token=req.headers.get('authorization')?.split(' ')[1]
@@ -556,7 +557,11 @@ test("only an owner can authorize a public Pages branch and independently verify
       assert.ok(!input.permissions.workflows && input.permissions.contents==='read')
       return Response.json({token:'publisher-token',expires_at:new Date(Date.now()+3600000).toISOString(),permissions:input.permissions})
     }
-    if(path==='/repositories/'+gitRepo)return Response.json({...gitRepository,has_pages:enabled})
+    if(path==='/repositories/'+gitRepo){
+      const companionRead=req.headers.get('authorization')?.includes('publisher-token')
+      if(companionRead) metadataReads++
+      return Response.json({...gitRepository,has_pages:enabled,...(companionRead && metadataReads===2 ? finalOverride : {})})
+    }
     if(path.endsWith('/git/ref/heads/gh-pages'))return Response.json({object:{sha}})
     if(path.endsWith('/git/commits/'+sha))return Response.json({sha,tree:{sha:treeA}})
     if(path.endsWith('/git/trees/'+treeA))return Response.json({truncated:false,tree:[file,marker]})
@@ -590,9 +595,19 @@ test("only an owner can authorize a public Pages branch and independently verify
     assert.equal((await send('/pages',approve)).status,409)
     await sql(env.DB,"UPDATE membership SET role='owner' WHERE workspace_id=? AND user_id=?",workspace,owner).run()
     assert.equal(count,0)
+    for(const changed of [{visibility:'private'},{full_name:'fixture/renamed'},{default_branch:'new-default'},{has_pages:true}]){
+      metadataReads=0;finalOverride=changed
+      assert.equal((await send('/pages',approve)).status,409)
+      assert.equal(count,0)
+    }
+    finalOverride=undefined
     const published=await send('/pages',approve)
     assert.equal(published.status,202,await published.clone().text())
     assert.equal(count,1)
+    metadataReads=0;finalOverride={visibility:'private'}
+    assert.equal((await send('/readiness',decision)).status,409)
+    assert.equal(publicReads,0)
+    finalOverride=undefined
     siteBody='wrong content'
     assert.equal(((await (await send('/readiness',decision)).json()) as {public_url:string|null}).public_url,null)
     siteBody=html

@@ -30,3 +30,15 @@ The assisted public-site path requires a separately installed GitHub App. Assign
 The service previews the contents of a public repository's dedicated prebuilt branch, records a single owner approval and asks GitHub to create a branch-based Pages site. It never modifies an existing site or workflow. If a setup call has an uncertain outcome, inspect repository settings and build history. A repeated request cannot start another publication. A successful build and the expected index file at the canonical public URL are both required for a verified result.
 
 [GitHub Pages REST permissions and endpoints](https://docs.github.com/en/rest/pages/pages)
+
+Generate the companion registration locally with the following command. Substitute your own organization, deployment and unique App name. Omit `--org` for a personal account. Add `--manifest` to print the JSON permission configuration for inspection. These commands neither contact GitHub nor create credentials.
+
+```sh
+pnpm github:pages-config --name "Example Docs Publisher" --origin https://docs.example.org --org example
+```
+
+Open the printed GitHub registration URL as the intended App owner. Review the three repository permissions, leave webhooks and user OAuth disabled, and select **Only on this account** for a single-owner deployment. After creation, copy the numeric App ID and generate a private key under the App's **General** settings. Bind the ID and PEM to the deployment using the two variable names above. In **Install App**, or at `https://github.com/apps/APP-SLUG/installations/new`, select **Only select repositories** and choose the intended public site repository. A multi-customer operator must explicitly choose whether to make its companion installable by other owners.
+
+Immediately before requesting site creation, the service uses the companion token to re-read GitHub's repository ID, name, visibility, default branch and Pages status. The branch revision is checked against the preview. GitHub's create-site API takes a branch name and has no atomic precondition on visibility, repository metadata or branch SHA. A change made after the last successful read can therefore race GitHub's processing of the request. Coordinate visibility, branch and Pages configuration changes with the owner during publication. Verification also checks live public repository metadata before requesting the public URL.
+
+[GitHub App registration parameters](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-using-url-parameters) · [GitHub App manifest fields](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest)

@@ -5,7 +5,7 @@ import { ghRepoPath, pagesPublisher, type Git } from './github'
 import { body } from './input'
 import { findProposal } from './runs'
 import { headSha } from './snapshot'
-import { audit, denied, digest, Fault, now, sql, stale, type Ctx, type Service } from './types'
+import { audit, denied, digest, Fault, now, sql, stale, type Ctx, type Repository, type Service } from './types'
 import { rr } from './workspaces'
 
 const branch = 'gh-pages'
@@ -63,8 +63,27 @@ type Receipt = {
   commit_sha: string
   index_sha: string
 }
-async function verifiedSite(git: Git, root: string, name: string, receipt: Receipt) {
-  const url = canonicalSite(name)
+async function currentPublicRepository(git: Git, r: Repository) {
+  const remote = await git<{
+    id: number
+    full_name: string
+    visibility: string
+    has_pages: boolean
+    default_branch: string
+  }>('/repositories/' + r.github_repo_id)
+  if (
+    String(remote.id) !== r.github_repo_id ||
+    remote.full_name !== r.full_name ||
+    remote.visibility !== 'public' ||
+    remote.default_branch !== r.default_branch ||
+    typeof remote.has_pages !== 'boolean'
+  )
+    throw stale()
+  return remote
+}
+
+async function verifiedSite(git: Git, root: string, repo: Repository, receipt: Receipt) {
+  const url = canonicalSite(repo.full_name)
   const site = await git<{
     html_url: string
     public: boolean
@@ -89,6 +108,7 @@ async function verifiedSite(git: Git, root: string, name: string, receipt: Recei
     return manual(
       'GitHub has not reported a successful build of the approved commit. Check the Pages deployment log.',
     )
+  if (!(await currentPublicRepository(git, repo)).has_pages) throw stale()
   const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(10000) })
   if (!response.ok || !response.body)
     return manual('The approved public URL has not served the site yet.')
@@ -160,20 +180,7 @@ async function inspect(c: Ctx, b: any) {
     }
   const { git, installation } = await pagesPublisher(c.env, r.github_repo_id, r.full_name)
   const root = ghRepoPath(r.full_name)
-  const remote = await git<{
-    id: number
-    full_name: string
-    visibility: string
-    has_pages: boolean
-    default_branch: string
-  }>('/repositories/' + r.github_repo_id)
-  if (
-    String(remote.id) !== r.github_repo_id ||
-    remote.full_name !== r.full_name ||
-    remote.visibility !== 'public' ||
-    typeof remote.has_pages !== 'boolean'
-  )
-    throw stale()
+  const remote = await currentPublicRepository(git, r)
   if (remote.default_branch === branch)
     return { report: manual('Prepare a dedicated deployment branch separate from the default branch.') }
   const receipt = await sql(
@@ -192,7 +199,7 @@ async function inspect(c: Ctx, b: any) {
       }
     return {
       report: remote.has_pages
-        ? await verifiedSite(git, root, r.full_name, receipt)
+        ? await verifiedSite(git, root, r, receipt)
         : manual(
             'An earlier request may still be processing. Check GitHub Pages settings before changing publication.',
           ),
@@ -223,6 +230,7 @@ async function inspect(c: Ctx, b: any) {
       r.generation,
       r.github_repo_id,
       r.full_name,
+      r.default_branch,
       installation,
       p.id,
       p.proposal_digest,
@@ -286,6 +294,7 @@ export function registerPages(app: Hono<Service>) {
       fresh.visibility !== 'public' ||
       fresh.generation !== r.generation ||
       fresh.full_name !== r.full_name ||
+      fresh.default_branch !== r.default_branch ||
       (await headSha(writer.git, r.full_name, branch)) !== sha
     )
       throw stale()
@@ -316,6 +325,15 @@ export function registerPages(app: Hono<Service>) {
     ).run()
     if (!claimed.meta.changes) throw stale()
     await audit(c.env.DB, r.workspace_id, c.get('actor').id, 'pages.publication_approved', p.id).run()
+    // Every failure in this block precedes dispatch. Retire only this attempt's claim.
+    try {
+      if ((await currentPublicRepository(writer.git, r)).has_pages) throw stale()
+    } catch (error) {
+      await sql(c.env.DB,
+        'DELETE FROM pages_publication WHERE workspace_id=? AND repository_id=? AND generation=? AND plan_digest=?',
+        r.workspace_id, r.id, r.generation, plan).run()
+      throw error
+    }
     await writer.git(root + '/pages', 'POST', { build_type: 'legacy', source: { branch, path: '/' } })
     return c.json(
       manual(
