@@ -76,7 +76,7 @@ export function Landing() {
       <section className="market-width market-hero">
         <div className="hero-editorial">
           <h1>Keep your guides<br /><em>worth following.</em></h1>
-          <p>An AI maintainer for your GitHub guides. Find the setup step a newcomer can’t follow, check API examples against the code, and get documentation pull requests on the schedule you approve.</p>
+          <p>An AI maintainer for your GitHub guides. Find the setup step a newcomer can’t follow, catch conflicting advice across pages, and get documentation pull requests on the schedule you approve.</p>
           <div className="editorial-actions">
             <Signup />
             <Link href="/pricing" className="market-text-link">Compare plans <ArrowRight size={15}/></Link>

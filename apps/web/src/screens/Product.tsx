@@ -1,5 +1,4 @@
 import { ArrowRight, ArrowUpRight } from 'lucide-react'
-import { brand } from '../lib/brand'
 import { Footer, PublicHeader, Signup } from './Landing'
 
 export function Product() {
@@ -10,13 +9,13 @@ export function Product() {
         <Signup/>
       </div>
       <aside className="sample-finding" aria-labelledby="sample-finding-title">
-        <h2 id="sample-finding-title">Example finding</h2>
-        <p>The client now requires a token. The guide still shows one argument.</p>
+        <h2 id="sample-finding-title">From an onboarding review</h2>
+        <p>Can I connect my first repository on the free plan?</p>
         <dl>
-          <div><dt>In the guide</dt><dd><code>createClient(endpoint: string): Client</code></dd></div>
-          <div><dt>Proposed correction</dt><dd><code>createClient(endpoint: string, <strong>token: string</strong>): Client</code></dd></div>
+          <div><dt>What the editor found</dt><dd>The onboarding guide asked readers to choose a paid plan. The plans page included one repository for free.</dd></div>
+          <div><dt>Suggested edit</dt><dd>“Choose Connect GitHub to add your first repository.”</dd></div>
         </dl>
-        <a href={brand.repository + '/blob/0d7bdffc2f1f209501398025d8fd83c83e18750b/fixtures/drift/head/src/client.ts#L1'}>View the source declaration <ArrowUpRight size={16}/></a>
+        <a href="/docs/connect">Connect your first repository <ArrowUpRight size={16}/></a>
       </aside>
     </header>
     <section className="market-width workflow-story" aria-labelledby="workflow-steps">
