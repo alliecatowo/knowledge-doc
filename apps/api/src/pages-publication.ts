@@ -5,7 +5,7 @@ import { ghRepoPath, pagesPublisher, type Git } from './github'
 import { body } from './input'
 import { findProposal } from './runs'
 import { headSha } from './snapshot'
-import { audit, denied, digest, Fault, now, sql, stale, type Ctx, type Repository, type Service } from './types'
+import { denied, digest, Fault, id, now, sql, stale, type Ctx, type Repository, type Service } from './types'
 import { rr } from './workspaces'
 
 const branch = 'gh-pages'
@@ -298,36 +298,40 @@ export function registerPages(app: Hono<Service>) {
       (await headSha(writer.git, r.full_name, branch)) !== sha
     )
       throw stale()
+    const actor = c.get('actor').id
+    const authority = `SELECT 1 FROM repository r JOIN workspace w ON w.id=r.workspace_id
+      JOIN installation i ON i.workspace_id=w.id AND i.id=r.installation_id
+      JOIN membership m ON m.workspace_id=w.id JOIN repo_grant g ON (g.repository_id,g.workspace_id,g.user_id)=(r.id,w.id,m.user_id)
+      WHERE r.workspace_id=? AND r.id=? AND r.generation=? AND w.status='active' AND i.state='active'
+      AND r.state IN ('active','preview') AND m.user_id=? AND m.status='active' AND m.role='owner' AND g.role='admin'
+      AND NOT EXISTS (SELECT 1 FROM deletion_tombstone WHERE workspace_id=w.id)`
+    const authorityArgs = [r.workspace_id, r.id, r.generation, actor]
     const claimed = await sql(
       c.env.DB,
       `INSERT OR IGNORE INTO pages_publication
       (workspace_id,repository_id,generation,proposal_id,plan_digest,installation_id,actor_id,commit_sha,index_sha,created_at)
-      SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS(
-        SELECT 1 FROM repository r JOIN workspace w ON w.id=r.workspace_id
-        JOIN membership m ON m.workspace_id=w.id JOIN repo_grant g ON (g.repository_id,g.workspace_id,g.user_id)=(r.id,w.id,m.user_id)
-        WHERE r.workspace_id=? AND r.id=? AND r.generation=? AND w.status='active' AND r.state IN ('active','preview')
-        AND m.user_id=? AND m.status='active' AND m.role='owner' AND g.role='admin'
-        AND NOT EXISTS (SELECT 1 FROM deletion_tombstone WHERE workspace_id=w.id))`,
+      SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS(${authority})`,
       r.workspace_id,
       r.id,
       r.generation,
       p.id,
       plan,
       installation,
-      c.get('actor').id,
+      actor,
       sha,
       index,
       now(),
-      r.workspace_id,
-      r.id,
-      r.generation,
-      c.get('actor').id,
+      ...authorityArgs,
     ).run()
     if (!claimed.meta.changes) throw stale()
-    await audit(c.env.DB, r.workspace_id, c.get('actor').id, 'pages.publication_approved', p.id).run()
     // Every failure in this block precedes dispatch. Retire only this attempt's claim.
     try {
       if ((await currentPublicRepository(writer.git, r)).has_pages) throw stale()
+      const approved = await sql(c.env.DB,`INSERT INTO audit(id,workspace_id,actor_id,action,resource_id,at)
+        SELECT ?,?,?, 'pages.publication_approved',?,? WHERE EXISTS(${authority})
+        AND EXISTS(SELECT 1 FROM pages_publication WHERE workspace_id=? AND repository_id=? AND generation=? AND plan_digest=?)`,
+        id(), r.workspace_id, actor, p.id, now(), ...authorityArgs, r.workspace_id, r.id, r.generation, plan).run()
+      if (!approved.meta.changes) throw stale()
     } catch (error) {
       await sql(c.env.DB,
         'DELETE FROM pages_publication WHERE workspace_id=? AND repository_id=? AND generation=? AND plan_digest=?',

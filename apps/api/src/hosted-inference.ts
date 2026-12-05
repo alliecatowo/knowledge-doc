@@ -116,28 +116,37 @@ function reviewFields(row: Receipt): HostedReview {
   }
 }
 // Callers must already hold current repository read access. Join the immutable run and both tenant keys.
-export async function hostedInboxReviews(
+export async function retainedInboxReviews(
   env: Bindings,
   repo: Repository,
   runId?: string,
-): Promise<HostedReview[]> {
+) {
+  const current = Date.now()
   const result = await sql(
     env.DB,
-    `SELECT h.* FROM hosted_review h JOIN run r ON
+    `SELECT h.*,min(h.expires_at,r.expires_at) AS source_expires FROM hosted_review h JOIN run r ON
     (h.workspace_id,h.repository_id,h.run_id)=(r.workspace_id,r.repository_id,r.id)
     WHERE h.workspace_id=? AND h.repository_id=? AND h.generation=? AND h.head_sha=? AND h.policy_digest=?
-    AND h.state='completed' AND h.expires_at>? AND r.artifact_key IS NOT NULL AND (? IS NULL OR h.run_id=?)
+    AND h.state='completed' AND h.expires_at>? AND r.expires_at>? AND r.generation=h.generation
+    AND r.artifact_key IS NOT NULL AND (? IS NULL OR h.run_id=?)
     ORDER BY h.created_at DESC,h.id DESC LIMIT 12`,
     repo.workspace_id,
     repo.id,
     repo.generation,
     repo.source_sha,
     repo.policy_digest,
-    Date.now(),
+    current,
+    current,
     runId ?? null,
     runId ?? null,
-  ).all<Receipt>()
-  return result.results.map(reviewFields)
+  ).all<Receipt & {source_expires: number}>()
+  return {
+    reviews: result.results.map(reviewFields),
+    expires: result.results.length ? Math.min(...result.results.map(row => row.source_expires)) : null,
+  }
+}
+export async function hostedInboxReviews(env: Bindings, repo: Repository, runId?: string): Promise<HostedReview[]> {
+  return (await retainedInboxReviews(env, repo, runId)).reviews
 }
 async function planId(env: Bindings, ws: string) {
   return (

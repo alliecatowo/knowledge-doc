@@ -157,6 +157,18 @@ export async function schedules(env: Bindings) {
 export async function retention(env: Bindings) {
   const current = Date.now();
   await env.DB.batch([
+    // A stopped Worker cannot deliver a review after its retained source expires.
+    // Retire its dispatch identity and release only undelivered included units.
+    sql(env.DB, "UPDATE hosted_review SET state='uncertain' WHERE expires_at<=? AND state IN ('prepared','dispatched')", current),
+    sql(env.DB, `UPDATE usage_reservation SET status='released',actual_cost=NULL
+      WHERE (workspace_id,effect_id) IN (
+        SELECT u.workspace_id,u.effect_id FROM usage_reservation u
+        LEFT JOIN run r ON r.id=u.run_id AND r.workspace_id=u.workspace_id
+        LEFT JOIN hosted_review h ON h.id=u.effect_id AND h.workspace_id=u.workspace_id AND h.run_id=u.run_id
+        WHERE u.billing_kind='hosted' AND u.status='reserved' AND u.run_id IS NOT NULL
+          AND (r.id IS NULL OR r.expires_at<=? OR h.expires_at<=?)
+          AND (h.state IS NULL OR h.state!='completed')
+        LIMIT 500)`, current, current),
     sql(env.DB, "UPDATE hosted_review SET findings_json=NULL WHERE expires_at<=? AND findings_json IS NOT NULL", current),
     sql(env.DB, "DELETE FROM hosted_review WHERE expires_at<? AND (scheduled_ai_grant IS NULL OR scheduled_ai_grant NOT IN (SELECT id FROM scheduled_review_grant WHERE active=1 AND expires_at>?))", current - 31 * 86400000, current),
   ]);

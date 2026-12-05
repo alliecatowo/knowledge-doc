@@ -23,7 +23,8 @@ import {
   unseal,
 } from '../src/inference-profile'
 import { requestRun } from '../src/runs'
-import { schedules,consume } from '../src/jobs'
+import { exportWorkspace, registerPrivacy } from '../src/privacy'
+import { schedules,consume,retention } from '../src/jobs'
 import { readBudget, setSpendLimit } from '../src/metering'
 import { Fault, sql, type Bindings, type Service } from '../src/types'
 
@@ -61,6 +62,7 @@ app.onError((e, c) =>
 )
 registerInference(app)
 registerHostedInference(app)
+registerPrivacy(app)
 const base = 'https://service.invalid/api/v1/workspaces/' + workspace
 const send = (
   p: string,
@@ -656,4 +658,80 @@ test('indexed repository route previews the full approved corpus before dispatch
       assert.ok(await env.ARTIFACTS.head(key+'.index'))
     }
   } finally {globalThis.fetch=get}
+})
+
+test('expiry releases stranded included credits, preserves native cost holds and delivered units, and removes source artifacts', async () => {
+  const now=Date.now()
+  const expired=crypto.randomUUID(), current=crypto.randomUUID(), removed=crypto.randomUUID()
+  for(const [id,expires] of [[expired,now-1],[current,now+3600000],[removed,now+3600000]] as const){
+    const artifact=workspace+'/'+repo+'/'+id+'/report.json'
+    await sql(env.DB,`INSERT INTO run(id,workspace_id,repository_id,actor_id,request_key,request_hash,status,created_at,artifact_key,expires_at)
+      VALUES(?,?,?,?,?,?,'succeeded',?,?,?)`,id,workspace,repo,owner,id,id,new Date(now).toISOString(),artifact,expires).run()
+    if(id===expired){await env.ARTIFACTS.put(artifact,'fixture');await env.ARTIFACTS.put(artifact+'.index','vectors')}
+  }
+  const rows = [
+    {run:expired,provider:'cloudflare',state:'dispatched',usage:'reserved',expected:'released'},
+    {run:expired,provider:'openai',state:'dispatched',usage:'reserved',expected:'reserved'},
+    {run:expired,provider:'cloudflare',state:'completed',usage:'settled',expected:'settled'},
+    {run:current,provider:'cloudflare',state:'dispatched',usage:'reserved',expected:'reserved'},
+    {run:removed,provider:'cloudflare',state:'dispatched',usage:'reserved',expected:'released'},
+  ].map(item=>({...item,id:crypto.randomUUID()}))
+  for(const row of rows){
+    const native=row.provider==='openai'
+    await sql(env.DB,`INSERT INTO hosted_review(id,workspace_id,repository_id,run_id,actor_id,model_id,provider,reader_task,generation,
+      head_sha,policy_digest,context_digest,disclosure_digest,request_key,state,created_at,expires_at,findings_json)
+      VALUES(?,?,?,?,?,?,?,'guide',0,'head','policy',?,'disclosure',?,?,?,?,?)`,row.id,workspace,repo,row.run,owner,native?'openai':'llama',row.provider,
+      row.id,row.id,row.state,new Date(now).toISOString(),row.run===expired?now-1:now+3600000,row.state==='completed'?'[]':null).run()
+    await sql(env.DB,`INSERT INTO usage_reservation(workspace_id,effect_id,period,max_cost,units,status,actual_cost,billing_kind,run_id)
+      VALUES(?,?,?,?,1,?,?,?,?)`,workspace,row.id,new Date(now).toISOString().slice(0,7),native?1000:0,row.usage,
+      row.usage==='settled'?0:null,native?'byok':'hosted',row.run).run()
+  }
+  await sql(env.DB,'DELETE FROM run WHERE id=?',removed).run()
+  await retention(env)
+  await retention(env)
+  for(const row of rows){
+    assert.equal(await sql(env.DB,'SELECT status FROM usage_reservation WHERE workspace_id=? AND effect_id=?',workspace,row.id).first('status'),row.expected)
+    const receipt=await sql(env.DB,'SELECT state,findings_json FROM hosted_review WHERE workspace_id=? AND id=?',workspace,row.id).first<{state:string;findings_json:string|null}>()
+    if(row.run===removed)assert.equal(receipt,null)
+    else if(row.run===expired){assert.equal(receipt?.state,row.state==='completed'?'completed':'uncertain');assert.equal(receipt?.findings_json,null)}
+    else assert.equal(receipt?.state,'dispatched')
+  }
+  const artifact=workspace+'/'+repo+'/'+expired+'/report.json'
+  assert.equal(await env.ARTIFACTS.get(artifact),null)
+  assert.equal(await env.ARTIFACTS.get(artifact+'.index'),null)
+})
+
+test('source exports carry only the authorized repository generation and inherit the earliest review expiry', async () => {
+  const id=crypto.randomUUID(), oldRun=crypto.randomUUID(), selected=crypto.randomUUID(), review=crypto.randomUUID()
+  const initial=Date.now(), reviewExpiry=initial+120000, artifactExpiry=initial+300000
+  const r=await sql(env.DB,'UPDATE repository SET generation=generation+1 WHERE id=? RETURNING generation,policy_digest,source_sha',repo)
+    .first<{generation:number;policy_digest:string;source_sha:string}>()
+  assert.ok(r)
+  for(const [run,generation,created] of [[selected,r.generation,initial],[oldRun,r.generation-1,initial+10000]] as const){
+    const artifact=workspace+'/'+repo+'/'+run+'/export-fixture.json'
+    await env.ARTIFACTS.put(artifact,JSON.stringify({source_fixture:run}))
+    await sql(env.DB,`INSERT INTO run(id,workspace_id,repository_id,actor_id,request_key,request_hash,status,created_at,artifact_key,expires_at,generation)
+      VALUES(?,?,?,?,?,?,'succeeded',?,?,?,?)`,run,workspace,repo,owner,run,run,new Date(created).toISOString(),artifact,artifactExpiry,generation).run()
+  }
+  await sql(env.DB,`INSERT INTO hosted_review(id,workspace_id,repository_id,run_id,actor_id,model_id,reader_task,generation,
+    head_sha,policy_digest,context_digest,disclosure_digest,request_key,state,created_at,expires_at,findings_json)
+    VALUES(?,?,?,?,?,'llama','guide',?,?,?,?,'disclosure',?,'completed',?,?,'[]')`,review,workspace,repo,selected,owner,r.generation,
+    r.source_sha,r.policy_digest,review,review,new Date(initial).toISOString(),reviewExpiry).run()
+  await sql(env.DB,`INSERT INTO data_job(id,workspace_id,actor_id,kind,request_key,created_at,include_source)
+    VALUES(?,?,?,'export',?,?,1)`,id,workspace,owner,id,new Date(initial).toISOString()).run()
+  await exportWorkspace(env,id)
+  assert.equal(await sql(env.DB,'SELECT expires_at FROM data_job WHERE id=?',id).first('expires_at'),reviewExpiry)
+  const download=()=>send('/exports/'+id+'/download'), valid=await download()
+  assert.equal(valid.status,200,await valid.clone().text())
+  const bundle=await valid.json() as {repositories:{repository:{generation?:number};latest_assessment:{source_fixture:string};ai_reviews:{id:string}[]}[]}
+  assert.equal(bundle.repositories[0].latest_assessment.source_fixture,selected)
+  assert.deepEqual(bundle.repositories[0].ai_reviews.map(entry=>entry.id),[review])
+  assert.ok(!JSON.stringify(bundle).includes(oldRun))
+  const key=workspace+'/exports/'+id, original=JSON.stringify(bundle)
+  delete bundle.repositories[0].repository.generation
+  await env.ARTIFACTS.put(key,JSON.stringify(bundle))
+  assert.equal((await download()).status,410)
+  await env.ARTIFACTS.put(key,original)
+  await sql(env.DB,'UPDATE repository SET generation=generation+1 WHERE id=?',repo).run()
+  assert.equal((await download()).status,410)
 })

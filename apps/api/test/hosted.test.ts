@@ -531,7 +531,7 @@ test("only an owner can authorize a public Pages branch and independently verify
   const html='<html><title>Approved documentation</title></html>', file=blob('index.html',html), marker=blob('.nojekyll','')
   const source='8'.repeat(40), oldFetch=globalThis.fetch, oldWrites=env.WRITES_ENABLED
   let sha=source, enabled=false, count=0, granted=true, siteBody=html, publicReads=0
-  let finalOverride: Record<string,unknown> | undefined, metadataReads=0
+  let finalOverride: Record<string,unknown> | undefined, metadataReads=0, revokeDuringRead=false
   const decision={proposal_id:proposal,proposal_digest:hash,destination:'github_pages',visibility:'public',explicit_visibility_consent:true}
   const send=(path:string,body:unknown)=>app.request(root+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)},env)
   const repo=(await repository())!
@@ -561,6 +561,8 @@ test("only an owner can authorize a public Pages branch and independently verify
     if(path==='/repositories/'+gitRepo){
       const companionRead=req.headers.get('authorization')?.includes('publisher-token')
       if(companionRead) metadataReads++
+      if(companionRead && metadataReads===2 && revokeDuringRead)
+        await sql(env.DB,"UPDATE repo_grant SET role='read' WHERE workspace_id=? AND repository_id=? AND user_id=?",workspace,repoId,owner).run()
       return Response.json({...gitRepository,has_pages:enabled,...(companionRead && metadataReads===2 ? finalOverride : {})})
     }
     if(path.endsWith('/git/ref/heads/gh-pages'))return Response.json({object:{sha}})
@@ -602,6 +604,13 @@ test("only an owner can authorize a public Pages branch and independently verify
       assert.equal(count,0)
     }
     finalOverride=undefined
+    metadataReads=0;revokeDuringRead=true
+    assert.equal((await send('/pages',approve)).status,409)
+    assert.equal(count,0)
+    assert.equal(await sql(env.DB,'SELECT id FROM audit WHERE resource_id=? AND action=?',proposal,'pages.publication_approved').first(),null)
+    assert.equal(await sql(env.DB,'SELECT plan_digest FROM pages_publication WHERE proposal_id=?',proposal).first(),null)
+    await sql(env.DB,"UPDATE repo_grant SET role='admin' WHERE workspace_id=? AND repository_id=? AND user_id=?",workspace,repoId,owner).run()
+    revokeDuringRead=false
     const published=await send('/pages',approve)
     assert.equal(published.status,202,await published.clone().text())
     assert.equal(count,1)
