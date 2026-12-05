@@ -4,7 +4,7 @@ import type { DocKind, Finding, Policy, Scope, SourceFile } from "./types.ts";
 export const ENGINE_VERSION = "0.1.0";
 export const defaultPolicy: Policy = {
   schema_version: "1",
-  docs: { include: ["README.md", "docs/**/*.md", "docs/**/*.mdx", "CHANGELOG.md", "SECURITY.md"] },
+  docs: { include: ["**/*.md", "**/*.mdx"] },
   source: {
     include: [
       "src/**",
@@ -110,9 +110,24 @@ export function validatePolicy(value: unknown): Policy {
   const policy=value as Policy;
   // Reject unsupported syntax explicitly. Silently reading a complex protected
   // glob as literal text would weaken the owner's write boundary.
-  const patterns=[...policy.docs.include,...(policy.docs.exclude??[]),...(policy.docs.protected??[]),...(policy.docs.generated??[]),...policy.source.include,...(policy.source.exclude??[]),...(policy.docs.sections??[]).map(s=>s.path),...(policy.mappings??[]).flatMap(m=>[...m.sources,...m.documents]),...(policy.source_docstrings?.include??[]),...(policy.source_docstrings?.exclude??[])];
-  if(patterns.some(p=>/[{}[\]]|[!@?*+]\(/.test(p)))throw new Error("unsupported_policy_glob");
+  if (unsupportedGlobPath(policy)) throw new Error("unsupported_policy_glob");
   return policy;
+}
+export function unsupportedGlobPath(policy: Policy): (string | number)[] | undefined {
+  const groups: [Array<string | number>, string[] | undefined][] = [
+    [["docs", "include"], policy.docs.include], [["docs", "exclude"], policy.docs.exclude],
+    [["docs", "protected"], policy.docs.protected], [["docs", "generated"], policy.docs.generated],
+    [["source", "include"], policy.source.include], [["source", "exclude"], policy.source.exclude],
+    [["source_docstrings", "include"], policy.source_docstrings?.include], [["source_docstrings", "exclude"], policy.source_docstrings?.exclude],
+  ];
+  policy.mappings?.forEach((m, i) => groups.push([["mappings", i, "sources"], m.sources], [["mappings", i, "documents"], m.documents]));
+  const unsupported = (p: string) => /[{}[\]]|[!@?*+]\(/.test(p);
+  for (const [path, patterns] of groups) {
+    const index = patterns?.findIndex(unsupported) ?? -1;
+    if (index >= 0) return [...path, index];
+  }
+  const index = policy.docs.sections?.findIndex(section => unsupported(section.path)) ?? -1;
+  if (index >= 0) return ["docs", "sections", index, "path"];
 }
 export const POLICY_PATHS = ["", ".github/"].flatMap(prefix =>
   ["yaml", "yml", "json"].map(extension => prefix + "docs-maintenance." + extension),

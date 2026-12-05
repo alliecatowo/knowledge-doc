@@ -6,6 +6,7 @@ docs:
     - README.md
     - docs/**/*.md
     - apps/web/README.md
+    - apps/web/handbook/**/*.md
   protected:
     - docs/release.md
     - docs/billing.md

@@ -2,16 +2,18 @@
 
 [![CI](https://github.com/alliecatowo/knowledge-doc/actions/workflows/ci.yml/badge.svg)](https://github.com/alliecatowo/knowledge-doc/actions/workflows/ci.yml)
 
-Knowledge Doc helps maintainers find the documentation that needs to change with a public interface. A report points to the source and the affected passage, explains the discrepancy, and proposes a small correction when the evidence supports one.
+Knowledge Doc maintains documentation on GitHub. Its AI editor reads guides alongside related pages and source code, finds instructions that disagree, and proposes a correction with the evidence attached. A versioned repository policy sets the schedule and which pages the app can edit. Maintainers review changes in pull requests.
 
-**[Download the CLI](https://github.com/alliecatowo/knowledge-doc/releases)** · **[Check your own example in the browser](https://knowledge-doc.alliecatowo.workers.dev/check)** · [Open a hosted workspace](https://knowledge-doc.alliecatowo.workers.dev/workspace) · [Explore a sample assessment](https://knowledge-doc.alliecatowo.workers.dev/sample)
-
-Paste an old function signature, its replacement, and a Markdown guide into the browser checker. The shared engine runs on your device. Try adding a required parameter, then apply the suggested guide revision and check again. Unsupported inputs produce an explicit coverage limitation.
+**[Sign up with GitHub](https://knowledge-doc.alliecatowo.workers.dev/)** · [Read the docs](https://knowledge-doc.alliecatowo.workers.dev/docs/) · [Compare plans](https://knowledge-doc.alliecatowo.workers.dev/pricing) · [Download the CLI](https://github.com/alliecatowo/knowledge-doc/releases)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/workspace-dark.png">
-  <img src="docs/images/workspace-light.png" alt="The workspace lists a synthetic repository in preview and its recent GitHub activity." width="960">
+  <img src="docs/images/workspace-light.png" alt="The documentation map shows the pages, headings and related guides in an example repository." width="960">
 </picture>
+
+## Start with a repository
+
+Sign in with GitHub, select a repository and open its first assessment. Free workspaces include one repository and 20 hosted AI reviews each month. Pick a reader task and review the passages before sending them to the model. Each supported edit links back to the commit it used. You can also connect a provider key or run a review locally with your Codex subscription. [First repository](https://knowledge-doc.alliecatowo.workers.dev/docs/connect) · [AI review and credits](https://knowledge-doc.alliecatowo.workers.dev/docs/inference)
 
 ## Download the CLI
 
@@ -81,7 +83,7 @@ Install the Playwright Chromium binary before the first browser test using `mise
 | `packages/engine` | Portable repository policy, syntax-aware evidence, proposals and validation |
 | `packages/cli`, `packages/mcp` | Local Git snapshots, guarded file changes and agent access |
 | `apps/api` | Hono Worker, GitHub integration, D1 migrations, billing and jobs |
-| `apps/web` | React dashboard, onboarding, pricing and local checker |
+| `apps/web` | React dashboard, onboarding and public pricing |
 | `contracts` | Public API, report and policy contracts. Coverage evolves by milestone. |
 | `actions`, `fixtures` | CI integration and reproducible synthetic examples |
 

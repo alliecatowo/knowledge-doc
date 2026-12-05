@@ -239,8 +239,8 @@ export function registerInference(app: Hono<Service>) {
     const m = await requireMember(c, ['owner', 'admin', 'billing'])
     const rows = await sql(
       c.env.DB,
-      "SELECT id,state,created_at FROM inference_effect WHERE workspace_id=? AND state IN ('dispatched','uncertain') ORDER BY created_at DESC LIMIT 25",
-      m.workspace_id,
+      "SELECT id,state,created_at FROM inference_effect WHERE workspace_id=? AND state IN ('dispatched','uncertain') UNION ALL SELECT id,state,created_at FROM hosted_review WHERE workspace_id=? AND state IN ('dispatched','uncertain') ORDER BY created_at DESC LIMIT 25",
+      m.workspace_id, m.workspace_id,
     ).all()
     return c.json(list(rows.results))
   })

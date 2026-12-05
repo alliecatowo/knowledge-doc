@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
-  BookOpen,
   Check,
   ChevronRight,
   FileCode2,
@@ -11,16 +10,19 @@ import {
   GitPullRequest,
   Pause,
   Play,
-  ShieldCheck,
+  Sparkles,
 } from 'lucide-react'
 import { api, date, human, useResource, wsPath, type List, type Model } from '../lib/api'
 import { Badge, Dialog, Empty, Fault, Loading, useAction } from '../components/common'
 import { Button } from '../components/ui/button'
-import { Link, navigate } from '../lib/nav'
+import { Link, navigate, usePageTitle, useRoute } from '../lib/nav'
+import { DocumentationMap } from './DocumentationMap'
+import { PolicyOutline } from './PolicyOutline'
+import { HostedAIReview } from './HostedAIReview'
 import { RepoConsent, FindingAdvisory } from './Provider'
 import { RepositoryAccess } from './Team'
 import { Authoring, PolicyEditor, PublicationReadiness } from './Authoring'
-import { Diff } from './Sample'
+import { Diff } from '../components/Diff'
 
 type Models = Model<'Repository'>
 type F = Model<'Finding'>
@@ -306,25 +308,28 @@ export function Repository({
   const base = wsPath(workspace.id) + '/repos/' + enc(repo.id)
   const runs = useResource<List<Run>>(base + '/runs', runPoll)
   const finding = useResource<List<F>>(
-    ['overview', 'findings', 'map'].includes(tab) ? base + '/findings' : null,
+    tab === 'findings' ? base + '/findings' : null,
     60000,
   )
   const proposals = useResource<List<P>>(
-    ['overview', 'proposals'].includes(tab) ? base + '/proposals' : null,
+    tab === 'proposals' ? base + '/proposals' : null,
     60000,
   )
   const activation = useResource<Model<'Activation'>>(base + '/activation')
   const policy = useResource<Model<'EffectivePolicy'>>(tab === 'policy' ? base + '/policy' : null)
   const [detail, setDetail] = useState<{ kind: 'finding' | 'proposal' | 'run'; id: string; run?: string }>(),
     [consent, setConsent] = useState(false)
-  const [mapOpen, setMapOpen] = useState('')
   const [scheduleWrites,setScheduleWrites]=useState(true),[prChecks,setPrChecks]=useState(false)
   const act = useAction()
   const writable = ['owner', 'maintainer', 'admin'].includes(workspace.role)
   const admin = ['owner', 'admin'].includes(workspace.role)
+  const route=useRoute(), requestedFinding=route.searchParams.get('finding'), requestedRun=route.searchParams.get('run')
   useEffect(() => {
-    setDetail(undefined)
-  }, [tab])
+    setDetail(tab==='findings' && requestedFinding && requestedRun ? {kind:'finding',id:requestedFinding,run:requestedRun} : undefined)
+  }, [tab,requestedFinding,requestedRun])
+  const requestedProposal=route.searchParams.get('proposal')
+  useEffect(()=>{if(tab==='proposals' && requestedProposal)setDetail({kind:'proposal',id:requestedProposal})},[tab,requestedProposal])
+  const closeDetail=()=>{setDetail(undefined);if(requestedFinding||requestedProposal)navigate(href(tab),true)}
   const latest = runs.data?.data[0]
   const pending = runs.data?.data.find((run) => run.status === 'running' || run.status === 'queued')
   const lastAssessment = runs.data?.data.find(run => run.status === 'succeeded' || run.status === 'incomplete')?.id
@@ -332,13 +337,13 @@ export function Repository({
   useEffect(() => {
     if (tab === 'policy' && lastAssessment) refreshPolicy()
   }, [lastAssessment, tab, refreshPolicy])
-  async function check() {
+  async function check(stayOnReview=false) {
     const run = await api<Run>(base + '/runs', {
       method: 'POST',
       body: { mode: 'check', semantic: false, max_cost_micro_usd: 0, max_units: 1 },
     })
     runs.refresh()
-    navigate(href('runs'))
+    if(!stayOnReview)navigate(href('runs'))
     return 'Assessment ' + run.status + '.'
   }
   async function toggle(active: boolean) {
@@ -375,12 +380,22 @@ export function Repository({
   const allTabs: Record<string, string> = {
     overview: 'Overview',
     findings: 'Findings',
+    ai:'AI review',
     proposals: 'Proposals',
     map: 'Documentation map',
     runs: 'Runs',
     policy: 'Policy',
     ...(admin ? { authoring: 'Authoring', access: 'Access' } : {}),
   }
+  const areas = [
+    { label: 'Overview', tabs: ['overview'] },
+    { label: 'Review', tabs: ['findings', 'ai', 'proposals', 'runs'] },
+    { label: 'Documentation', tabs: admin ? ['map', 'authoring'] : ['map'] },
+    { label: 'Settings', tabs: admin ? ['policy', 'access'] : ['policy'] },
+  ]
+  const currentArea = areas.find(area => area.tabs.includes(tab)) ?? areas[0]
+  const section = allTabs[tab] || 'Repository'
+  usePageTitle(section + ' · ' + repo.full_name)
   const findingList = finding.error ? (
     <Fault error={finding.error} retry={finding.refresh} />
   ) : !finding.data ? (
@@ -446,7 +461,7 @@ export function Repository({
       <div className="page-heading">
         <div>
           <span className="eyebrow">{repo.full_name.split('/')[0]}</span>
-          <h1>{title}</h1>
+          <h1>{title}<span className="sr-only"> · {section}</span></h1>
           <div className="meta">
             <span>
               <GitBranch size={15} />
@@ -456,105 +471,66 @@ export function Repository({
             <Badge value={activation.data?.state || repo.status} />
           </div>
         </div>
-        {writable && (
-          <Button
+        {(tab === 'overview' || tab === 'runs') && <div className="button-row">
+          {tab === 'overview' && <Button asChild><Link href={href('ai')}><Sparkles size={15}/>Review with AI</Link></Button>}
+          {writable && <Button variant={tab === 'runs' ? 'primary' : 'outline'}
             disabled={!!pending || act.pending || repo.status === 'revoked'}
-            onClick={() => void act.execute(check)}
-          >
-            <Play size={15} />
+            onClick={() => void act.execute(() => check())}>
+            <Play size={15} aria-hidden />
             {pending ? 'Assessment in progress' : 'Run assessment'}
-          </Button>
-        )}
+          </Button>}
+        </div>}
       </div>
-      <label className="repo-tab-select">
-        <span>Repository section</span>
-        <select aria-label="Repository section" value={tab} onChange={event => navigate(href(event.target.value))}>
-          {Object.entries(allTabs).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-        </select>
-      </label>
-      <nav className="tabs repository-tabs" aria-label="Repository sections">
-        {Object.entries(allTabs).map(([key, label]) => (
-          <Link key={key} href={href(key)} aria-current={tab === key ? 'page' : undefined}>
-            {label}
+      <nav className="repository-tabs" aria-label="Repository sections">
+        {areas.map(area => (
+          <Link key={area.label} href={href(area.tabs[0])} aria-current={area === currentArea ? 'page' : undefined}>
+            {area.label}
           </Link>
         ))}
       </nav>
+      {currentArea.tabs.length > 1 && <nav className="repository-section-links" aria-label={currentArea.label + ' pages'}>
+        {currentArea.tabs.map(key => <Link key={key} href={href(key)} aria-current={tab === key ? 'page' : undefined}>{allTabs[key]}</Link>)}
+      </nav>}
       {act.feedback}
       {tab === 'overview' && (
-        <>
-          <div className="panel section-body">
-            <span className="eyebrow">
-              <ShieldCheck size={15} />
-              Maintenance
-            </span>
-            <h2>
-              {activation.data?.state === 'active'
-                ? 'Maintenance is active'
-                : activation.data?.state === 'paused'
-                  ? 'Maintenance is paused'
-                  : 'Read-only preview'}
-            </h2>
-            <p>
-              {repo.coverage_note ||
-                'Assess this repository to see supported scope, evidence and proposed changes.'}
-            </p>
-            {latest && (
-              <button className="text-link" onClick={() => setDetail({ kind: 'run', id: latest.id })}>
-                Inspect latest assessment <ArrowRight size={15} />
-              </button>
-            )}
-          </div>
-          <div className="panel">
-            <div className="panel-caption">
-              <FileText size={16} /> Findings
+        <div className="repository-overview">
+          <section aria-labelledby="maintenance-heading">
+            <div className="repository-section-head">
+              <h2 id="maintenance-heading">Maintenance</h2>
+              <Link className="text-link" href={href('policy')}>{admin ? 'Manage maintenance' : 'View policy'} <ArrowRight size={15} /></Link>
             </div>
-            {findingList}
-          </div>
-          <div className="panel">
-            <div className="panel-caption">
-              <GitPullRequest size={16} />
-              Proposals
+            <dl className="repository-facts">
+              <div><dt>Scheduled pull requests</dt><dd>{activation.data?.maintenance_enabled ? 'Enabled' : activation.data ? 'Off' : 'Checking…'}</dd></div>
+              <div><dt>Pull request checks</dt><dd>{activation.data?.review_enabled ? 'Enabled' : activation.data ? 'Off' : 'Checking…'}</dd></div>
+              {approvedSchedule?.enabled && <div><dt>Approved schedule</dt><dd><code>{approvedSchedule.cron}</code> · {approvedSchedule.timezone}</dd></div>}
+            </dl>
+            {activation.error && <Fault error={activation.error} retry={activation.refresh} />}
+          </section>
+          <section aria-labelledby="latest-assessment-heading">
+            <div className="repository-section-head">
+              <h2 id="latest-assessment-heading">Latest assessment</h2>
+              <Link className="text-link" href={href('runs')}>View history <ArrowRight size={15} /></Link>
             </div>
-            {proposalList}
-          </div>
-        </>
-      )}
-      {tab === 'findings' && <div className="panel">{findingList}</div>}
-      {tab === 'proposals' && <div className="panel">{proposalList}</div>}
-      {tab === 'map' && (
-        <div className="panel">
-          <div className="panel-caption">
-            <BookOpen size={16} /> Evidence-linked documents
-          </div>
-          {finding.error ? (
-            <Fault error={finding.error} retry={finding.refresh} />
-          ) : !finding.data ? (
-            <Loading />
-          ) : finding.data.data.length ? (
-            finding.data.data.map((f) => (
-              <details
-                key={f.id}
-                className="map-detail"
-                open={mapOpen === f.id}
-                onToggle={(e) => {
-                  if (e.currentTarget.open) setMapOpen(f.id)
-                  else setMapOpen((id) => (id === f.id ? '' : id))
-                }}
-              >
-                <summary>{f.summary}</summary>
-                {mapOpen === f.id &&
-                  f.evidence_ids.map((id) => (
-                    <EvidenceItem key={id} id={id} base={base} run={f.run_id} repository={repo.full_name} />
-                  ))}
-              </details>
-            ))
-          ) : (
-            <Empty title="No linked evidence">
-              Mappings become available when a supported claim is linked to its source.
-            </Empty>
-          )}
+            {runs.error ? <Fault error={runs.error} retry={runs.refresh} /> : !runs.data ? <Loading /> : latest ? (
+              <div className="list-row">
+                <div><strong>{human(latest.mode)} assessment</strong><small>{date(latest.created_at)}</small></div>
+                <div className="button-row">
+                  <Badge value={latest.status} />
+                  {['succeeded', 'incomplete'].includes(latest.status) && <Button size="small" variant="outline"
+                    onClick={() => setDetail({ kind: 'run', id: latest.id })}>Report</Button>}
+                </div>
+              </div>
+            ) : <p className="help">Run an assessment to check this repository’s documentation.</p>}
+            {repo.coverage_note && <p className="help">{repo.coverage_note}</p>}
+          </section>
         </div>
       )}
+      {tab === 'ai' && <HostedAIReview base={base} runId={runs.data?.data.find(run=>run.mode==='check' && ['succeeded','incomplete'].includes(run.status))?.id}
+        admin={admin} owner={workspace.role==='owner'} policyLink={href('policy')} repository={repo.full_name} settings={'/workspace?workspace='+enc(workspace.id)+'&view=settings&section=providers'}
+        access={href('access')} proposalsLink={href('proposals')} pending={!!pending||act.pending} onAssess={()=>void act.execute(()=>check(true))} inbox={'/workspace?workspace='+enc(workspace.id)+'&view=findings'}/>}
+      {tab === 'findings' && <div className="panel">{findingList}</div>}
+      {tab === 'proposals' && <div className="panel">{proposalList}</div>}
+      {tab === 'map' && <DocumentationMap base={base} repository={repo.full_name} tabLink={href('map')}/>}
       {tab === 'runs' && (
         <div className="panel">
           <div className="panel-caption">
@@ -640,7 +616,7 @@ export function Repository({
                 : <p>This revision uses the built-in policy. Add <code>docs-maintenance.yaml</code> at the repository root to set its documentation rules.</p>}
               {policy.data.policy_comparison_only && <p>The parent policy governs this change comparison. <a href={href('runs')}>View runs</a> to see the separate assessment of the merged file.</p>}
               <small className="mono">Assessed head {policy.data.source_sha}</small>
-              <pre className="snippet" aria-label="Effective policy YAML">{policy.data.policy_yaml ?? JSON.stringify(policy.data.config, null, 2)}</pre>
+              <PolicyOutline policy={policy.data} activation={activation.data}/>
             </>
           )}
           {activation.error ? (
@@ -707,7 +683,7 @@ export function Repository({
         <Dialog
           open={true}
           onOpenChange={(open) => {
-            if (!open) setDetail(undefined)
+            if (!open) closeDetail()
           }}
           title={
             detail.kind === 'run'
@@ -727,7 +703,7 @@ export function Repository({
               writable={writable}
               onDone={() => {
                 finding.refresh()
-                setDetail(undefined)
+                closeDetail()
               }}
             />
           ) : detail.kind === 'proposal' ? (

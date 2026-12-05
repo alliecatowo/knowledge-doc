@@ -1,8 +1,12 @@
 import type { Hono } from "hono";
-import { stringifyPolicy } from "@doc-maintain/engine";
+import { createTwoFilesPatch, FILE_HEADERS_ONLY } from "diff";
+import { policyDiagnostics, stringifyPolicy } from "@doc-maintain/engine";
 import { allowedProposal, hasAuthoring, parseCandidate } from "./authoring";
 import { repositoryClient } from "./github";
 import { snapshots } from "./snapshot";
+import { registerReviewEdits } from "./review-edits";
+import { registerDocumentation } from "./documentation";
+import { workspaceInbox } from "./inbox";
 import { requireRepo } from "./access";
 import { page, slicePage } from "./pagination";
 import { body } from "./input";
@@ -38,6 +42,9 @@ import {
   type Service,
 } from "./types";
 export function registerReviews(app: Hono<Service>) {
+  app.get("/api/v1/workspaces/:workspaceId/findings", workspaceInbox);
+  registerDocumentation(app);
+  registerReviewEdits(app);
   app.get(rr + "/runs", async (c) => {
     const r = await requireRepo(c);
     const { size, offset } = page(c);
@@ -230,12 +237,6 @@ export function registerReviews(app: Hono<Service>) {
     const r = await requireRepo(c, "admin"),
       b = await body(c, "BootstrapPlan");
     await hasAuthoring(c.env, r.workspace_id);
-    if (b.generator !== "zola")
-      throw new Fault(
-        422,
-        "UNSUPPORTED_SCOPE",
-        "Only the Zola scaffold is supported.",
-      );
     const run = await requestRun(
       c.env,
       r,
@@ -308,7 +309,7 @@ export function registerReviews(app: Hono<Service>) {
       instructions: [
         "Review and merge the scaffold PR.",
         "Confirm the repository and the hosting plan support the selected site visibility.",
-        "Install a reviewed Zola build workflow and configure GitHub Pages in repository Settings.",
+        "Install a reviewed workflow for the selected site generator and configure GitHub Pages in repository Settings.",
         "Verify the deployed URL and its access controls.",
       ],
     });
@@ -426,22 +427,15 @@ export function registerReviews(app: Hono<Service>) {
     const r = await requireRepo(c, "admin");
     const b = await body(c, "ConfigValidate");
     if (b.expected_policy_digest !== r.policy_digest) throw stale();
-    try {
-      await parseCandidate(b);
-      return c.json({ valid: true, errors: [], requires_owner_approval: true });
-    } catch {
-      return c.json({
-        valid: false,
-        errors: [
-          {
-            path: "config",
-            code: "INVALID_CONFIG",
-            message: "The policy does not satisfy the configuration schema.",
-          },
-        ],
-        requires_owner_approval: true,
-      });
+    const errors = policyDiagnostics(b.candidate_yaml ?? JSON.stringify(b.candidate));
+    if (!errors.length) {
+      try { await parseCandidate(b); } catch {
+        errors.push({path:"$", line:1, column:1, code:"CANDIDATE_MISMATCH",
+          message:"The supplied policy representations differ or exceed the size limit.",
+          guidance:"Send one complete policy document of at most 64 KiB."});
+      }
     }
+    return c.json({valid: errors.length === 0, errors, requires_owner_approval:true});
   });
   app.get(rr + "/proposals", async (c) => {
     const r = await requireRepo(c);
@@ -473,33 +467,21 @@ export function registerReviews(app: Hono<Service>) {
     const r = await requireRepo(c),
       p = await findProposal(c.env, r, c.req.param("proposalId")!),
       result = await proposedChanges(c.env, r, p);
-    const lines = (text: string, mark: string) =>
-      text
-        .replace(/\n$/, "")
-        .split("\n")
-        .map((x) => mark + x);
-    return c.text(
-      result.files
-        .map((f) => {
-          const old = f.before === null ? [] : lines(f.before, "-"),
-            updated = lines(f.after, "+");
-          return [
-            f.before === null ? "--- /dev/null" : "--- a/" + f.path,
-            "+++ b/" + f.path,
-            "@@ -" +
-              (old.length ? "1" : "0") +
-              "," +
-              old.length +
-              " +1," +
-              updated.length +
-              " @@",
-            ...old,
-            ...updated,
-            "",
-          ].join("\n");
-        })
-        .join(""),
-    );
+    const patches = result.files.map((file) => {
+      const patch = createTwoFilesPatch(
+        file.before === null ? "/dev/null" : "a/" + file.path,
+        "b/" + file.path,
+        file.before ?? "",
+        file.after,
+        undefined,
+        undefined,
+        { context: 3, maxEditLength: result.policy.pull_requests?.max_changed_lines ?? 400, headerOptions: FILE_HEADERS_ONLY },
+      );
+      if (patch === undefined)
+        throw invalid("The patch exceeds the repository’s changed-line limit.");
+      return patch;
+    });
+    return c.text(patches.join(""));
   });
   app.post(rr + "/proposals/:proposalId/decisions", async (c) => {
     const r = await requireRepo(c, "maintain"),
@@ -532,17 +514,12 @@ export function registerReviews(app: Hono<Service>) {
     revision(c, p.revision);
     key(c);
     if (p.mode !== "maintenance") await requireRepo(c, "admin");
-    if (
-      c.env.WRITES_ENABLED !== "true" ||
-      r.state !== "active" ||
-      !r.maintenance_enabled ||
-      r.approved_policy_digest !== p.policy_digest
-    )
-      throw new Fault(
-        403,
-        "PUBLISHING_NOT_AUTHORIZED",
-        "Maintenance publishing is paused.",
-      );
+    if (c.env.WRITES_ENABLED !== "true")
+      throw new Fault(403, "PUBLISHING_NOT_AUTHORIZED", "Repository writes are paused for this deployment.");
+    if (r.state !== "active" || !r.maintenance_enabled)
+      throw new Fault(403, "PUBLISHING_NOT_AUTHORIZED", "A repository administrator can enable maintenance pull requests in Settings → Policy.");
+    if (r.approved_policy_digest !== p.policy_digest)
+      throw new Fault(403, "PUBLISHING_NOT_AUTHORIZED", "The approval on file covers a different policy. Check the effective policy in Settings → Policy and approve the current revision.");
     if (
       b.expected_head_sha !== p.expected_head_sha ||
       b.policy_digest !== p.policy_digest ||
@@ -552,7 +529,7 @@ export function registerReviews(app: Hono<Service>) {
       throw stale();
     const change = await proposedChanges(c.env, r, p);
     if (change.policy.pull_requests?.maintenance === false ||
-        !allowedProposal(p.mode, change.files, change.policy, change.outputDir))
+        !allowedProposal(p.mode, change.files, change.policy, change.outputDir, change.generator))
       throw new Fault(403, "PUBLISHING_NOT_AUTHORIZED", "The proposal exceeds the repository’s current write policy.");
     const out = await c.env.DB.batch([
       sql(

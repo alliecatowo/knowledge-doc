@@ -1,3 +1,4 @@
+import { scheduledHostedReview } from "./hosted-inference";
 import { assess, requestRun } from "./runs";
 import { publish } from "./writer";
 import { exportWorkspace, purgeWorkspace } from "./privacy";
@@ -40,7 +41,10 @@ export async function consume(env: Bindings, jobId: string) {
   ).first<Job>();
   if (!j) return;
   try {
-    if (j.kind === "assessment") await assess(env, j.resource_id);
+    if (j.kind === "assessment") {
+      await assess(env, j.resource_id);
+      await scheduledHostedReview(env, j.resource_id);
+    }
     if (j.kind === "publish") await publish(env, j.resource_id);
     if (j.kind === "export") await exportWorkspace(env, j.resource_id);
     if (j.kind === "deletion") await purgeWorkspace(env, j.workspace_id);
@@ -133,7 +137,7 @@ export async function schedules(env: Bindings) {
     if (until > Date.now() && r.next_schedule_at - last >= minGap) {
       const k = "scheduled/" + r.next_schedule_at;
       try {
-        await requestRun(env, r, r.approved_by, k, null, k, until);
+        await requestRun(env, r, r.approved_by, k, null, k, until, "check", null, true);
         last = r.next_schedule_at;
       } catch (e) {
         if (e instanceof Fault && e.status === 429) continue;
@@ -152,13 +156,17 @@ export async function schedules(env: Bindings) {
 }
 export async function retention(env: Bindings) {
   const current = Date.now();
+  await env.DB.batch([
+    sql(env.DB, "UPDATE hosted_review SET findings_json=NULL WHERE expires_at<=? AND findings_json IS NOT NULL", current),
+    sql(env.DB, "DELETE FROM hosted_review WHERE expires_at<? AND (scheduled_ai_grant IS NULL OR scheduled_ai_grant NOT IN (SELECT id FROM scheduled_review_grant WHERE active=1 AND expires_at>?))", current - 31 * 86400000, current),
+  ]);
   const expired = await sql(
     env.DB,
     "SELECT id,artifact_key FROM run WHERE artifact_key IS NOT NULL AND expires_at<=? LIMIT 50",
     current,
   ).all<{ id: string; artifact_key: string }>();
   for (const r of expired.results) {
-    await env.ARTIFACTS.delete(r.artifact_key);
+    await env.ARTIFACTS.delete([r.artifact_key, r.artifact_key + ".index"]);
     await sql(
       env.DB,
       "UPDATE run SET artifact_key=NULL,options_json=NULL WHERE id=?",

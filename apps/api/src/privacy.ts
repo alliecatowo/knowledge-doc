@@ -1,6 +1,7 @@
 import type { Hono } from "hono";
 import { authorizeRepo, requireMember } from "./access";
 import { body } from "./input";
+import { hostedInboxReviews } from "./hosted-inference";
 import { getArtifact } from "./runs";
 import { cancelBillingForDeletion } from "./billing";
 import {
@@ -68,6 +69,7 @@ export async function exportWorkspace(env: Bindings, jobId: string) {
       records.push({
         repository: { id: r.id, full_name: r.full_name },
         latest_assessment: recent ? await getArtifact(env, recent) : null,
+        ai_reviews: await hostedInboxReviews(env,r),
       });
       if (JSON.stringify(records).length > 2_000_000)
         throw new Fault(

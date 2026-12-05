@@ -5,6 +5,10 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { Hono } from 'hono'
 import { symmetricEncrypt } from 'better-auth/crypto'
+import { nativeModels, nativeMax } from '../src/reader-providers'
+import { registerHostedInference, scheduledHostedReview } from '../src/hosted-inference'
+import { hostedContext, hostedModels, hostedPrompt, parseHostedOutput } from '../src/hosted-model'
+import { defaultPolicy, policyDigest } from '@doc-maintain/engine'
 import { registerInference, runAdvisory } from '../src/inference'
 import { approvedSnippets } from '../src/inference-provider'
 import {
@@ -18,6 +22,8 @@ import {
   seal,
   unseal,
 } from '../src/inference-profile'
+import { requestRun } from '../src/runs'
+import { schedules,consume } from '../src/jobs'
 import { readBudget, setSpendLimit } from '../src/metering'
 import { Fault, sql, type Bindings, type Service } from '../src/types'
 
@@ -54,6 +60,7 @@ app.onError((e, c) =>
   ),
 )
 registerInference(app)
+registerHostedInference(app)
 const base = 'https://service.invalid/api/v1/workspaces/' + workspace
 const send = (
   p: string,
@@ -342,4 +349,300 @@ test('uncertain generation retains its reservation, redacts provider text and ca
   assert.equal(modelCalls, before + 1)
   assert.equal((await readBudget(env, workspace)).budget.reserved_micro_usd, maxCost)
   modelFail = false
+})
+
+test('review a guide with no implementation or deterministic findings, enforce evidence, credit and retained access', async () => {
+  const rr = '/repos/' + repo + '/inference/hosted'
+  const head = {origin:'commit' as const, sha:canonical, files:[{path:'docs/guide.md',blobId:'a'.repeat(40),
+    text:'# Setup guide\nOpen the inventory and select a workspace.\n\n## Build a release\nEnter the release identifier in the workspace.\n'}]}
+  const context = hostedContext(head,head,defaultPolicy)
+  const first = context.excerpts[0]
+  assert.equal(first.kind,'documentation')
+  assert.match(hostedPrompt(context.excerpts,'setup').prompt,/reader_task/)
+  const observation = {doc:first.id,source:first.id,kind:'editorial_question',summary:'The setup guide refers to an unspecified workspace.',
+    recommendation:'Which workspace should a first-time reader select here?',replacement:null}
+  const text=JSON.stringify({findings:[observation]})
+  await assert.rejects(parseHostedOutput(JSON.stringify({findings:[{...observation,source:'forged'}]}),context.excerpts))
+  await assert.rejects(parseHostedOutput(JSON.stringify({findings:[{...observation,kind:'supported_edit',replacement:'A suggested replacement.'}]}),context.excerpts))
+  const createRun = async () => {
+    const run = crypto.randomUUID()
+    await sql(env.DB,`INSERT INTO run(id,workspace_id,repository_id,actor_id,request_key,request_hash,mode,status,created_at,artifact_key,expires_at)
+      VALUES(?,?,?,?,?,?,'check','succeeded',?,'hosted.json',?)`,run,workspace,repo,owner,run,run,new Date().toISOString(),Date.now()+600000).run()
+    return run
+  }
+  const run = await createRun()
+  const artifact={report:fixture.report,findings:[],proposals:[],policy:{...defaultPolicy,inference:{enabled:true}},hostedContext:context}
+  await env.ARTIFACTS.put('hosted.json',JSON.stringify(artifact))
+  let calls=0
+  const duringGeneration = { removeRun: '', text }
+  env.AI={run:async (model:string,input:{messages:unknown[]},opts:{gateway:{collectLog:boolean;skipCache:boolean}})=>{
+    calls++
+    assert.equal(model,hostedModels[0].model)
+    assert.equal(opts.gateway.collectLog,false)
+    assert.equal(opts.gateway.skipCache,true)
+    assert.ok(!JSON.stringify(input).includes('fixture/guide'))
+    if (duringGeneration.removeRun) await sql(env.DB,'DELETE FROM run WHERE id=?',duringGeneration.removeRun).run()
+    return Response.json({choices:[{index:0,finish_reason:'stop',message:{role:'assistant',content:duringGeneration.text}}],usage:{prompt_tokens:110,completion_tokens:80,total_tokens:190}})
+  }} as unknown as Ai
+  env.HOSTED_AI_ENABLED='true'
+  const contextResult=await send(rr+'/context?run_id='+run+'&reader_task=setup')
+  assert.equal(contextResult.status,200,await contextResult.clone().text())
+  const preview = await contextResult.json() as {context_digest:string}
+  const profile = await (await send(rr)).json() as {disclosure_digest:string}
+  const request={run_id:run,model_id:'llama',reader_task:'setup',context_digest:preview.context_digest,disclosure_digest:profile.disclosure_digest,consent:true}
+  assert.equal((await send(rr+'/reviews','POST',{...request,consent:false})).status,422)
+  assert.equal((await send(rr+'/reviews','POST',{...request,context_digest:'0'.repeat(64)})).status,409)
+  assert.equal((await send(rr+'/reviews','POST',{...request,model_id:'gemma'})).status,403)
+  assert.equal((await send(rr+'/reviews','POST',request,undefined,viewer)).status,404)
+  assert.equal(calls,0)
+  const before=(await readBudget(env,workspace)).units_used
+  const created=await send(rr+'/reviews','POST',request)
+  assert.equal(created.status,201,await created.clone().text())
+  const observed=await created.json() as {findings:{kind:string;source:{blob_id:string}}[]}
+  assert.equal(observed.findings[0].kind,'editorial_question')
+  assert.equal(observed.findings[0].source.blob_id,first.blob_id)
+  assert.equal((await send(rr+'/reviews','POST',request)).status,200)
+  assert.equal((await readBudget(env,workspace)).units_used,before+1)
+  assert.equal(calls,1)
+  const anotherPreview=await (await send(rr+'/context?run_id='+run+'&reader_task=guide')).json() as {context_digest:string}
+  const overLimit=await send(rr+'/reviews','POST',{...request,reader_task:'guide',context_digest:anotherPreview.context_digest})
+  assert.equal(overLimit.status,429,await overLimit.clone().text())
+  assert.equal(calls,1)
+  assert.equal(((await (await send(rr)).json()) as {reviews:unknown[]}).reviews.length,1)
+  gitAllowed=false
+  assert.equal((await send(rr)).status,404)
+  gitAllowed=true
+  await env.ARTIFACTS.put('hosted.json',JSON.stringify({...artifact,policy:{...defaultPolicy,inference:{enabled:false}}}))
+  assert.equal((await send(rr+'/reviews','POST',request)).status,422)
+  assert.equal(calls,1)
+  // Source deletion after dispatch must remove the receipt and release its unit.
+  await env.ARTIFACTS.put('hosted.json',JSON.stringify(artifact))
+  const removed = await createRun()
+  const removingPreview = await (await send(rr+'/context?run_id='+removed+'&reader_task=setup')).json() as {context_digest: string}
+  duringGeneration.removeRun = removed
+  const race = await send(rr+'/reviews','POST',{...request,run_id:removed,context_digest:removingPreview.context_digest})
+  assert.equal(race.status,409,await race.clone().text())
+  assert.equal(calls,2)
+  assert.equal((await readBudget(env,workspace)).units_used,before+1)
+  assert.equal(await sql(env.DB,'SELECT status FROM usage_reservation WHERE workspace_id=? AND run_id=?',workspace,removed).first('status'),'released')
+  assert.equal(await sql(env.DB,`SELECT a.id FROM audit a JOIN usage_reservation u ON a.resource_id=u.effect_id
+    WHERE u.workspace_id=? AND u.run_id=? AND a.action='hosted_review.completed'`,workspace,removed).first(),null)
+  // Replaying an unsupported answer cannot spend a credit or call the model again.
+  const invalidRun = await createRun()
+  duringGeneration.removeRun = ''
+  duringGeneration.text = JSON.stringify({findings:[{...observation,source:'absent',original:null}]})
+  const invalidPreview=await (await send(rr+'/context?run_id='+invalidRun+'&reader_task=setup')).json() as {context_digest:string}
+  const invalidRequest={...request,run_id:invalidRun,context_digest:invalidPreview.context_digest}
+  const failed=await send(rr+'/reviews','POST',invalidRequest)
+  assert.equal(failed.status,503,await failed.clone().text())
+  assert.match(await failed.text(),/no included credit/)
+  const callsAfterFailure=calls
+  assert.equal((await send(rr+'/reviews','POST',invalidRequest)).status,503)
+  assert.equal(calls,callsAfterFailure)
+  assert.equal((await readBudget(env,workspace)).units_used,before+1)
+  assert.equal(await sql(env.DB,'SELECT state FROM hosted_review WHERE workspace_id=? AND run_id=?',workspace,invalidRun).first('state'),'failed')
+  assert.equal(await sql(env.DB,'SELECT status FROM usage_reservation WHERE workspace_id=? AND run_id=?',workspace,invalidRun).first('status'),'released')
+})
+
+test('customer-key reader reviews bind each provider, repo grant, consent, expense and reference across three native transports',async()=>{
+  const root='/repos/'+repo+'/inference', home=root+'/providers', get=globalThis.fetch
+  const run=crypto.randomUUID(), excerpts=[{id:'d1',kind:'documentation',path:'docs/start.md',line:3,excerpt:'Configure your workspace to begin.',blob_id:'b'.repeat(40)}]
+  const artifact={report:fixture.report,findings:[],proposals:[],policy:defaultPolicy,hostedContext:{excerpts,limitations:[]}}
+  await sql(env.DB,`INSERT INTO run(id,workspace_id,repository_id,actor_id,request_key,request_hash,mode,status,created_at,artifact_key,expires_at) VALUES(?,?,?,?,?,?,'check','succeeded',?,'native.json',?)`,
+    run,workspace,repo,owner,run,run,new Date().toISOString(),Date.now()+600000).run()
+  await env.ARTIFACTS.put('native.json',JSON.stringify(artifact))
+  const generated=JSON.stringify({findings:[{doc:'d1',source:'d1',kind:'editorial_question',summary:'The setup step leaves the configuration unspecified.',recommendation:'Which workspace setting must the reader change?',replacement:null}]})
+  const sent: string[]=[]
+  env.NATIVE_BYOK_ENABLED='true'
+  const before=(await readBudget(env,workspace)).units_used
+  try {
+    globalThis.fetch=async (input,options)=>{
+      const req=new Request(input,options), u=new URL(req.url)
+      if(u.origin==='https://api.github.com')return get(input,options)
+      const m=nativeModels.find(m=>u.host===({openai:'api.openai.com',anthropic:'api.anthropic.com',gemini:'generativelanguage.googleapis.com'})[m.id])!
+      assert.ok(m)
+      assert.equal(req.redirect,'error')
+      const secret=m.prefix+'SYNTHETIC_abcdefghijklmnopqrst'
+      const hdr=m.id==='openai'?'authorization':m.id==='anthropic'?'x-api-key':'x-goog-api-key'
+      assert.equal(req.headers.get(hdr),m.id==='openai'?'Bearer '+secret:secret)
+      assert.ok(!req.url.includes(secret))
+      sent.push(m.id+':'+req.method+':'+u.pathname)
+      if(req.method==='GET') return Response.json(m.id==='gemini'?{name:'models/'+m.model}:{id:m.model})
+      const payload=await req.json()
+      assert.ok(!JSON.stringify(payload).includes(secret))
+      assert.ok(JSON.stringify(payload).includes(excerpts[0].excerpt))
+      if(u.pathname.endsWith('input_tokens')||u.pathname.endsWith('count_tokens')||u.pathname.endsWith('countTokens'))
+        return Response.json(m.id==='gemini'?{totalTokens:160}:{input_tokens:160})
+      if(m.id==='openai') {assert.equal(payload.store,false);return Response.json({model:m.model,status:'completed',output:[{type:'message',content:[{type:'output_text',text:generated}]}],usage:{input_tokens:160,output_tokens:100}})}
+      if(m.id==='anthropic') return Response.json({model:m.model,stop_reason:'end_turn',content:[{type:'text',text:generated}],usage:{input_tokens:160,output_tokens:100}})
+      return Response.json({modelVersion:m.model,candidates:[{finishReason:'STOP',content:{parts:[{text:generated}]}}],usageMetadata:{promptTokenCount:160,candidatesTokenCount:100}})
+    }
+    const wrongVendor=await send(home+'/openai/credential','PUT',{label:'Fixture',commercial_data_policy_attested:true,secret:'sk-ant-SYNTHETIC_abcdefghijklmnopqrst'},0)
+    assert.equal(wrongVendor.status,422)
+    assert.equal(sent.length,0)
+    for(const m of nativeModels){
+      const url=home+'/'+m.id+'/credential'
+      const secret=m.prefix+'SYNTHETIC_abcdefghijklmnopqrst'
+      const body={label:'Fixture project',commercial_data_policy_attested:true,secret}
+      assert.equal((await send(url,'PUT',body,0,viewer)).status,404)
+      const created=await send(url,'PUT',body,0)
+      assert.equal(created.status,201,await created.clone().text())
+      const keyInfo=await created.json() as {id:string;revision:number}
+      assert.equal(keyInfo.revision,1)
+      const stored=await sql(env.DB,'SELECT envelope FROM reader_credential WHERE id=?',keyInfo.id).first<string>('envelope')
+      assert.ok(stored&&!stored.includes(secret))
+      const profile=(await (await send(home)).json() as {providers:{id:string;disclosure_digest:string}[]}).providers.find(row=>row.id===m.id)!
+      const ctx=await send(root+'/hosted/context?run_id='+run+'&provider='+m.id)
+      assert.equal(ctx.status,200,await ctx.clone().text())
+      const preview=await ctx.json() as {context_digest:string}
+      const request={run_id:run,context_digest:preview.context_digest,disclosure_digest:profile.disclosure_digest,consent:true,credential_id:keyInfo.id,credential_revision:1,max_cost_micro_usd:nativeMax(m)}
+      const path=home+'/'+m.id+'/reviews'
+      assert.equal((await send(path,'POST',{...request,max_cost_micro_usd:0})).status,422)
+      assert.equal((await send(path,'POST',{...request,credential_id:crypto.randomUUID()})).status,409)
+      const reviewed=await send(path,'POST',request)
+      assert.equal(reviewed.status,201,await reviewed.clone().text())
+      const output=await reviewed.json() as {provider:string; billing_mode:string; units:number;cost_micro_usd:number;findings:unknown[]}
+      assert.equal(output.provider,m.id)
+      assert.equal(output.billing_mode,'byok')
+      assert.equal(output.units,0)
+      assert.ok(output.cost_micro_usd>0&&output.cost_micro_usd<nativeMax(m))
+      assert.equal(output.findings.length,1)
+      assert.equal((await send(path,'POST',request)).status,200)
+      assert.equal((await send(url,'DELETE',undefined,1)).status,204)
+      assert.equal((await send(path,'POST',request)).status,409)
+    }
+    assert.equal(sent.length,9)
+    assert.equal((await readBudget(env,workspace)).units_used,before)
+  } finally{globalThis.fetch=get}
+})
+
+test('scheduled grants restrict owner consent by policy, default branch, credit ceiling, expiry and real scheduled origin',async()=>{
+  const rr='/repos/'+repo+'/inference/hosted/schedule'
+  await sql(env.DB,"UPDATE repository SET state='active',maintenance_enabled=1,approved_policy_digest=policy_digest WHERE id=?",repo).run()
+  const r=await sql(env.DB,"SELECT * FROM repository WHERE id=?",repo).first<import('../src/types').Repository>()
+  assert.ok(r)
+  const p=await (await send(rr)).json() as {disclosure_digest:string}
+  const request={disclosure_digest:p.disclosure_digest,consent:true,reader_task:'setup',model_id:'llama',max_credits:1,expires_at:new Date(Date.now()+86400000).toISOString()}
+  assert.equal((await send(rr,'PUT',request,0,viewer)).status,404)
+  assert.equal((await send(rr,'PUT',request,0)).status,422)
+  const syntheticRun=async(scheduled:boolean)=>{
+    const k='scheduled/'+crypto.randomUUID()
+    const row=await requestRun(env,r,owner,k,null,k,Date.now()+600000,'check',null,scheduled)
+    await sql(env.DB,"UPDATE run SET status='succeeded',artifact_key='schedule.json',expires_at=? WHERE id=?",Date.now()+600000,row.id).run()
+    return row.id
+  }
+  const content={report:fixture.report,findings:[],proposals:[],policy:{...defaultPolicy,inference:{enabled:true}},policySource:{path:'docs-maintenance.yaml',revision:canonical,text:'schema_version: "1"'},
+    hostedContext:{excerpts:[{id:'d1',kind:'documentation',path:'docs/start.md',line:1,blob_id:'b'.repeat(40),excerpt:'Run the setup command for your workspace.'}],limitations:[]}}
+  await env.ARTIFACTS.put('schedule.json',JSON.stringify(content))
+  const beforeGrant=await syntheticRun(true)
+  let calls=0
+  env.AI={run:async()=>{calls++;return Response.json({choices:[{index:0,finish_reason:'stop',message:{role:'assistant',content:'{"findings":[]}'}}],usage:{prompt_tokens:90,completion_tokens:10,total_tokens:100}})}} as unknown as Ai
+  const approved=await send(rr,'PUT',request,0)
+  assert.equal(approved.status,201,await approved.clone().text())
+  await scheduledHostedReview(env,beforeGrant)
+  await scheduledHostedReview(env,await syntheticRun(false)) // A caller cannot forge scheduler provenance with the same prefix.
+  assert.equal(calls,0)
+  const dueAt=Date.now()-1000
+  await sql(env.DB,'UPDATE repository SET approved_by=?,schedule_json=?,next_schedule_at=?,last_schedule_at=0 WHERE id=?',
+    owner,JSON.stringify({enabled:true,cron:'0 9 * * 1',timezone:'UTC',window_minutes:180,minimum_interval_hours:168}),dueAt,repo).run()
+  await schedules(env)
+  const due=await sql(env.DB,'SELECT id FROM run WHERE repository_id=? AND request_key=?',repo,'scheduled/'+dueAt).first<string>('id')
+  assert.ok(due)
+  // Resume a queue delivery after a successfully persisted deterministic assessment.
+  await sql(env.DB,"UPDATE run SET status='succeeded',artifact_key='schedule.json',expires_at=? WHERE id=?",Date.now()+600000,due).run()
+  const job=await sql(env.DB,"SELECT id FROM job WHERE kind='assessment' AND resource_id=?",due).first<string>('id')
+  assert.ok(job)
+  await consume(env,job)
+  assert.equal(await sql(env.DB,'SELECT state FROM job WHERE id=?',job).first('state'),'done')
+  assert.equal(calls,1)
+  await scheduledHostedReview(env,due)
+  await scheduledHostedReview(env,await syntheticRun(true))
+  type GrantState = {grant:{used_credits:number;attempts_used:number;active:boolean}}
+  const current=await (await send(rr)).json() as GrantState
+  assert.equal(current.grant.attempts_used,1)
+  assert.equal(current.grant.used_credits,1)
+  assert.equal(current.grant.active,false)
+  assert.equal(calls,1)
+  const renewed=await send(rr,'PUT',{...request,max_credits:2},1)
+  assert.equal(renewed.status,200,await renewed.clone().text())
+  const pending=await syntheticRun(true)
+  await sql(env.DB,"UPDATE repository SET approved_policy_digest=NULL WHERE id=?",repo).run()
+  await scheduledHostedReview(env,pending)
+  assert.equal(calls,1)
+  await sql(env.DB,"UPDATE repository SET approved_policy_digest=policy_digest WHERE id=?",repo).run()
+  assert.equal((await send(rr,'DELETE',undefined,2)).status,204)
+  await scheduledHostedReview(env,pending)
+  assert.equal(calls,1)
+  // An undelivered result uses the last permitted attempt and zero credits.
+  const capped = await send(rr,'PUT',request,3)
+  assert.equal(capped.status,200,await capped.clone().text())
+  const before = (await readBudget(env,workspace)).units_used
+  env.AI={run:async()=>{calls++;throw new Error('Synthetic provider interruption')}} as unknown as Ai
+  await assert.rejects(scheduledHostedReview(env,await syntheticRun(true)),/no included credit/)
+  const after = await (await send(rr)).json() as GrantState
+  assert.equal(after.grant.attempts_used,1)
+  assert.equal(after.grant.used_credits,0)
+  assert.equal(after.grant.active,false)
+  assert.equal((await readBudget(env,workspace)).units_used,before)
+  await scheduledHostedReview(env,await syntheticRun(true))
+  assert.equal(calls,2)
+  const fresh = await send(rr,'PUT',request,4)
+  assert.equal(fresh.status,200,await fresh.clone().text())
+  await sql(env.DB,"UPDATE scheduled_review_grant SET disclosure_digest='superseded' WHERE repository_id=?",repo).run()
+  assert.equal(((await (await send(rr)).json()) as GrantState).grant.active,false)
+  await scheduledHostedReview(env,await syntheticRun(true))
+  assert.equal(calls,2)
+})
+
+test('indexed repository route previews the full approved corpus before dispatch and reuses private R2 vectors',async()=>{
+  const rr='/repos/'+repo+'/inference/hosted'
+  const id=crypto.randomUUID(), key=workspace+'/'+repo+'/'+id+'/assessment.json'
+  const policy=await policyDigest(defaultPolicy)
+  await sql(env.DB,'UPDATE repository SET policy_digest=? WHERE id=?',policy,repo).run()
+  await sql(env.DB,`INSERT INTO run(id,workspace_id,repository_id,actor_id,request_key,request_hash,mode,status,created_at,artifact_key,expires_at)
+    VALUES(?,?,?,?,?,?,'check','succeeded',?,?,?)`,id,workspace,repo,owner,id,id,new Date().toISOString(),key,Date.now()+600000).run()
+  const tree='a'.repeat(40), blob='b'.repeat(40), get=globalThis.fetch
+  const content='# Read the setup guide\nOpen your workspace settings to configure the service.'
+  await env.ARTIFACTS.put(key,JSON.stringify({policy:defaultPolicy,report:{...fixture.report,policy_digest:policy}}))
+  let current=canonical, embedded=0
+  globalThis.fetch=async(input,init)=>{
+    const path=new URL(new Request(input,init).url).pathname
+    if(path.endsWith('/git/ref/heads/main'))return Response.json({object:{sha:current}})
+    if(path.endsWith('/git/commits/'+canonical))return Response.json({sha:canonical,parents:[],tree:{sha:tree}})
+    if(path.endsWith('/git/trees/'+tree))return Response.json({truncated:false,tree:[{type:'blob',mode:'100644',path:'docs/setup.md',sha:blob,size:content.length}]})
+    if(path.endsWith('/git/blobs/'+blob))return Response.json({encoding:'base64',sha:blob,size:content.length,content:btoa(content)})
+    return get(input,init)
+  }
+  env.HOSTED_AI_ENABLED='true'
+  env.AI={run:async(model:string,input:{text:string[]})=>{
+    if(model==='@cf/baai/bge-base-en-v1.5'){
+      embedded++
+      assert.ok(input.text.some(t=>t.includes('Open your workspace settings')))
+      return {data:input.text.map(()=>Array.from({length:768},()=>1))}
+    }
+    return Response.json({choices:[{index:0,finish_reason:'stop',message:{role:'assistant',content:'{"findings":[]}'}}],usage:{prompt_tokens:80,completion_tokens:8,total_tokens:88}})
+  }} as unknown as Ai
+  try {
+    const disclosure=await (await send(rr)).json() as {disclosure_digest:string}
+    for(const reader_task of ['setup','guide']) {
+      const path=rr+'/context?index_repository=true&run_id='+id+'&reader_task='+reader_task
+      const preview=await send(path)
+      assert.equal(preview.status,200,await preview.clone().text())
+      const {context_digest}=await preview.json() as {context_digest:string}
+      const request={index_repository:true,consent:true,run_id:id,model_id:'llama',disclosure_digest:disclosure.disclosure_digest,context_digest,reader_task}
+      if(reader_task==='setup'){
+        assert.equal(embedded,0)
+        assert.equal((await send(rr+'/reviews','POST',{...request,consent:false})).status,422)
+        assert.equal((await send(rr+'/reviews','POST',request,undefined,viewer)).status,404)
+        current='c'.repeat(40)
+        assert.equal((await send(rr+'/reviews','POST',request)).status,409)
+        current=canonical
+        assert.equal(embedded,0)
+      }
+      const response=await send(rr+'/reviews','POST',request)
+      assert.equal(response.status,201,await response.clone().text())
+      assert.equal(embedded,1)
+      assert.ok(await env.ARTIFACTS.head(key+'.index'))
+    }
+  } finally {globalThis.fetch=get}
 })

@@ -1,19 +1,52 @@
+import { siteConfiguration } from "./documentation.ts";
 import { declarations, markdownFacts, selectedSourceLanguage } from "./parse.ts";
 import { inScope, safePath } from "./policy.ts";
 import { reservedWritePath, withinProposalLimits } from "./write-policy.ts";
 import type { Policy, Snapshot } from "./types.ts";
 
+export const scaffoldNames: Record<string, readonly string[]> = {
+  zola: ["zola.toml","content/_index.md","content/getting-started.md","content/reference.md","templates/index.html","templates/page.html"],
+  vitepress: ["package.json",".vitepress/config.mts","index.md","getting-started.md","reference.md"],
+  sphinx: ["conf.py","requirements.txt","index.md","getting-started.md","reference.md"],
+};
+const vitePackage = JSON.stringify({
+  name: "project-documentation", private: true, type: "module",
+  scripts: { dev: "vitepress dev .", build: "vitepress build .", preview: "vitepress preview ." },
+  devDependencies: { vitepress: "1.6.4" },
+}, null, 2) + "\n";
+const viteConfig = `export default {
+  title: "Developer documentation",
+  themeConfig: {
+    search: { provider: "local" },
+    sidebar: [
+      { text: "Overview", link: "/" },
+      { text: "Get started", link: "/getting-started" },
+      { text: "Public interface", link: "/reference" }
+    ]
+  }
+}
+`;
+const sphinxConfig = `project = "Developer documentation"
+extensions = ["myst_parser"]
+exclude_patterns = ["_build", ".venv"]
+html_theme = "alabaster"
+`;
+export const fixedScaffoldFiles: Record<string, Record<string,string>> = {
+  vitepress: {"package.json": vitePackage, ".vitepress/config.mts": viteConfig},
+  sphinx: {"conf.py": sphinxConfig, "requirements.txt": "sphinx==8.2.3\nmyst-parser==4.0.1\n"},
+};
 export function planBootstrap(snapshot: Snapshot, policy: Policy) {
   const prefix = policy.bootstrap?.output_dir ?? "site";
   if (!safePath(prefix) || prefix.split("/").some((p) => p.startsWith(".")))
     throw new Error("invalid_bootstrap_directory");
-  if (policy.bootstrap?.generator && policy.bootstrap.generator !== "zola")
+  const generator = policy.bootstrap?.generator ?? "zola";
+  if (!Object.hasOwn(scaffoldNames, generator))
     throw new Error("generator_unavailable");
   const paths = snapshot.paths ?? snapshot.files.map((f) => f.path);
   if (paths.some((p) => p === prefix || p.startsWith(prefix + "/")))
     throw new Error("existing_site_preserved");
   if (snapshot.limitations?.length) throw new Error("incomplete_snapshot");
-  if(paths.some(p=>/^(?:docs\/)?(?:zola\.toml|mkdocs\.ya?ml|docusaurus\.config\.[cm]?[jt]s|\.vitepress\/config\.[cm]?[jt]s)$/.test(p)))throw new Error("existing_site_preserved");
+  if(paths.some(siteConfiguration))throw new Error("existing_site_preserved");
   const guides = snapshot.files.filter(f=>inScope(f.path,policy.docs)&&(!policy.docs.formats || policy.docs.formats.includes("markdown"))&&/\.md$/.test(f.path)).map(f=>({path:f.path,headings:markdownFacts(f).headings})).filter(f=>f.headings.length);
   const symbols:{name:string;signature:string;path:string}[]=[];
   for(const f of snapshot.files.filter(f=>inScope(f.path,policy.source) && selectedSourceLanguage(f.path,policy))){
@@ -28,14 +61,15 @@ export function planBootstrap(snapshot: Snapshot, policy: Policy) {
   // Numeric entities also prevent reader-task text or code from introducing Markdown links,
   // image loads, HTML, Zola shortcodes and block syntax in generated content.
   const escape=(value:string)=>value.replace(/[^\p{L}\p{N} .,-]/gu,ch=>"&#"+ch.codePointAt(0)+";");
-  const code = (value: string) => "<code>" + escape(value) + "</code>";
-  const plain = (value: string) => "<span>" + escape(value.slice(0, 500)) + "</span>";
+  const inert = generator === "vitepress" ? " v-pre" : "";
+  const code = (value: string) => "<code" + inert + ">" + escape(value) + "</code>";
+  const plain = (value: string) => "<span" + inert + ">" + escape(value.slice(0, 500)) + "</span>";
   const entry = (title: string, body: string) =>
     "+++\ntitle = " + JSON.stringify(title) + "\n+++\n\n" + body + "\n";
   const reference = symbols
     .map(
       (s) =>
-        "<h3>" + escape(s.name) + "</h3>\n\n" + code(s.signature) + "\n\nDeclared in " + code(s.path) + ".",
+        "<h3" + inert + ">" + escape(s.name) + "</h3>\n\n" + code(s.signature) + "\n\nDeclared in " + code(s.path) + ".",
     )
     .join("\n\n");
   const guideList = guides
@@ -81,7 +115,7 @@ export function planBootstrap(snapshot: Snapshot, policy: Policy) {
     "## Repository guides\n\n" +
     (guideList ||
       "The selected snapshot contains no introductory guide. Ask the maintainer for the supported setup steps.");
-  const files = [
+  const zolaFiles = [
     {
       path: "zola.toml",
       text: 'base_url = "http://127.0.0.1:1111"\ntitle = "Developer documentation"\ncompile_sass = false\nbuild_search_index = false\n',
@@ -127,12 +161,24 @@ export function planBootstrap(snapshot: Snapshot, policy: Policy) {
 {% block content %}<h1>{{ page.title }}</h1>{{ page.content | safe }}{% endblock content %}
 `,
     },
-  ].map((f) => ({ ...f, path: prefix + "/" + f.path }));
+  ];
+  const home = landing.replaceAll("](@/", "](");
+  const markdownFiles = [
+    { path: "index.md", text: "# Developer documentation\n\n" + home + "\n" +
+      (generator === "sphinx" ? "\n```{toctree}\n:maxdepth: 2\n\ngetting-started\nreference\n```\n" : "") },
+    { path: "getting-started.md", text: "# Get started\n\n" + guide + "\n" },
+    { path: "reference.md", text: "# Public interface\n\n" +
+      (reference || "No supported declarations were found in the selected source files.") + "\n" },
+  ];
+  const selected = generator === "zola" ? zolaFiles : [
+    ...Object.entries(fixedScaffoldFiles[generator]!).map(([path,text]) => ({path,text})), ...markdownFiles,
+  ];
+  const files = selected.map(f => ({ ...f, path: prefix + "/" + f.path }));
   if (files.some((f) => reservedWritePath(f.path, policy)) ||
       !withinProposalLimits(files.map((f) => ({path:f.path, before:null, after:f.text})), policy))
     throw new Error("bootstrap_exceeds_repository_policy");
   return {
-    generator: "zola",
+    generator,
     publishing: "manual_approval",
     head_sha: snapshot.sha,
     output_dir: prefix,

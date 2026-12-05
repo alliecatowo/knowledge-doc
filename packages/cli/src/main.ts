@@ -103,8 +103,22 @@ async function main() {
   const cmd = positionals[0];
   if (opts.help || !cmd) {
     process.stdout.write(
-      "doc-maintain <init | config show | config validate | check | explain | suggest | apply | bootstrap | source-docs | consent | mcp serve>\n  --root <repository> --base <ref> --head <ref|index|worktree> --format <text|json|sarif>\n",
+      "doc-maintain <init | config show | config validate | check | explain | suggest | apply | bootstrap | source-docs | consent | codex login|status|logout|review | mcp serve>\n  --root <repository> --base <ref> --head <ref|index|worktree> --format <text|json|sarif>\n",
     );
+    return;
+  }
+  if (cmd === "codex") {
+    const action = positionals[1];
+    const { codexAccount, codexReview } = await import("./codex.ts");
+    if (action === "login" || action === "status" || action === "logout") {
+      output(await codexAccount(action));
+      return;
+    }
+    if (action !== "review") throw new Error("select_codex_login_status_logout_or_review");
+    if (!opts.finding) throw new Error("finding_required");
+    if (opts["budget-usd"] !== undefined) throw new Error("codex_review_uses_chatgpt_plan_allowance");
+    const root = repositoryRoot(opts.root ?? process.cwd());
+    output(await codexReview(root, opts.base, opts.head, opts.finding, opts["accept-disclosure"]));
     return;
   }
   const root = repositoryRoot(opts.root ?? process.cwd());
@@ -242,7 +256,7 @@ async function main() {
       if(result.decision!=="review_reference")a.proposals=[];
       if(!opts.format||opts.format==="text")console.log("Advisory: "+(result.decision??"incomplete")+". Estimated provider cost: "+result.cost_micro_usd+" microUSD.");
     }catch(e){
-      const code=e instanceof Error && /^[a-z_]{1,100}$/.test(e.message)?e.message:"provider_unavailable_or_uncertain";
+      const code=e instanceof Error && /^[a-z_0-9]{1,100}$/.test(e.message)?e.message:"provider_unavailable_or_uncertain";
       a.report=semanticReport(a.report,null,code);a.proposals=[];
     }
   }
@@ -290,7 +304,7 @@ try {
   await main();
 } catch (e) {
   const code =
-    e instanceof Error && /^[a-z_]{1,100}$/.test(e.message)
+    e instanceof Error && /^[a-z_0-9]{1,100}$/.test(e.message)
       ? e.message
       : "invalid_or_unavailable_repository_input";
   if (opts.format === "json") output(errorReport());

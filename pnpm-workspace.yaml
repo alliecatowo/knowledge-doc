@@ -5,6 +5,7 @@ allowBuilds:
   esbuild: true
   workerd: true
   sharp: false
+  core-js-pure: false
 minimumReleaseAgeExclude:
   - '@cloudflare/workers-types@5.20261203.1'
   - '@lezer/python@1.1.21'
@@ -30,5 +31,8 @@ minimumReleaseAgeExclude:
   - '@radix-ui/react-roving-focus@1.2.2'
   - '@radix-ui/react-tabs@1.2.2'
   - '@radix-ui/react-use-is-hydrated@0.1.4'
+  - '@ai-sdk/gateway@4.0.163'
+  - agents@0.35.0
+  - ai@7.1.1
 overrides:
   'ws@8.21.0': 8.23.1

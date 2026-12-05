@@ -1,5 +1,8 @@
 # Optional OpenAI advisory review
 
+The workspace also offers the [hosted documentation editor and native provider connections](hosted-ai.md). This page describes the narrower project-key adapter for signature classification and existing grants.
+
+
 Standard hosted checks run locally on static source. This optional operation lets a repository administrator request one advisory judgment about a retained public-function signature finding. The result is a category for a human reviewer. It cannot create a proposal, change the deterministic gate, open a PR or modify the repository.
 
 ## What leaves the service

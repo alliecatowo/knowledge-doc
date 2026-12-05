@@ -8,10 +8,14 @@ type Policy = Model<'EffectivePolicy'>
 export function Authoring({ base, onQueued }: { base: string; onQueued: () => void }) {
   const policy = useResource<Policy>(base + '/policy')
   const [mode, setMode] = useState('bootstrap'),
+    [generatorChoice, setGenerator] = useState<'zola' | 'vitepress' | 'sphinx'>('vitepress'),
     [audience, setAudience] = useState('Developers integrating the public API'),
     [tasks, setTasks] = useState('Make a first request'),
-    [dir, setDir] = useState('site'),
+    [directoryChoice, setDir] = useState('site'),
     action = useAction()
+  const bootstrap = policy.data?.config.bootstrap
+  const generator = bootstrap?.generator ?? generatorChoice
+  const dir = bootstrap?.output_dir ?? directoryChoice
   return (
     <div className="panel section-body">
       <span className="eyebrow">
@@ -23,13 +27,10 @@ export function Authoring({ base, onQueued }: { base: string; onQueued: () => vo
         Hosted authoring requires an eligible plan. The plan produces reviewable files from the selected
         snapshot. Publishing a site requires a separate decision.
       </p>
-      <label className="field">
-        Proposal type
-        <select value={mode} onChange={(e) => setMode(e.target.value)}>
-          <option value="bootstrap">Start a Zola documentation site</option>
-          <option value="source_docstrings">Public API documentation</option>
-        </select>
-      </label>
+      <fieldset className="author-choice"><legend>What would you like to prepare?</legend>
+        {([['bootstrap','Documentation site'],['source_docstrings','API docstrings']] as const).map(([value,label]) =>
+          <label key={value}><input type="radio" name="author-mode" checked={mode===value} onChange={() => setMode(value)} /> {label}</label>)}
+      </fieldset>
       {policy.error ? (
         <Fault error={policy.error} retry={policy.refresh} />
       ) : !policy.data ? (
@@ -44,7 +45,7 @@ export function Authoring({ base, onQueued }: { base: string; onQueued: () => vo
                 await api<Model<'AsyncJob'>>(base + '/bootstrap-plans', {
                   method: 'POST',
                   body: {
-                    generator: 'zola',
+                    generator,
                     audience: audience.trim(),
                     tasks: tasks
                       .split('\n')
@@ -73,6 +74,11 @@ export function Authoring({ base, onQueued }: { base: string; onQueued: () => vo
         >
           {mode === 'bootstrap' ? (
             <>
+              <fieldset className="author-choice" disabled={!!bootstrap}><legend>Site generator</legend>
+                {(['vitepress','zola','sphinx'] as const).map((value) =>
+                  <label key={value}><input type="radio" name="site-generator" checked={generator===value} onChange={() => setGenerator(value)} />
+                    {' ' + {vitepress:'VitePress',zola:'Zola',sphinx:'Sphinx'}[value]}</label>)}
+              </fieldset>
               <label className="field">
                 Audience
                 <input
@@ -94,8 +100,9 @@ export function Authoring({ base, onQueued }: { base: string; onQueued: () => vo
               </label>
               <label className="field">
                 New site directory
-                <input required maxLength={150} value={dir} onChange={(e) => setDir(e.target.value)} />
+                <input required maxLength={150} value={dir} readOnly={!!bootstrap} onChange={(e) => setDir(e.target.value)} />
               </label>
+              {bootstrap && <p className="help">The repository policy sets the generator and directory.</p>}
               <p className="help">
                 Visibility is unpublished. Existing documentation and site files are preserved.
               </p>
@@ -128,6 +135,7 @@ export function PolicyEditor({base, policy, onQueued}: {
   const path = policy.policy_file ?? 'docs-maintenance.yaml'
   const [candidate, setCandidate] = useState(initial), [validated, setValidated] = useState<string>()
   const action = useAction()
+  const [diagnostics, setDiagnostics] = useState<Model<'ConfigValidation'>['errors']>([])
   const changed = candidate !== initial || policy.policy_file === null
   const validSize = candidate.trim().length > 0 && new TextEncoder().encode(candidate).length <= 65536
   const payload = {candidate_yaml: candidate, expected_policy_digest: policy.policy_digest}
@@ -138,15 +146,20 @@ export function PolicyEditor({base, policy, onQueued}: {
       e.preventDefault()
       void action.execute(async () => {
         const result = await api<Model<'ConfigValidation'>>(base + '/policy/validate', {method: 'POST', body: payload})
-        if (!result.valid) throw new Error(result.errors.map(item => item.message).join(' '))
+        setDiagnostics(result.errors)
+        if (!result.valid) { setValidated(undefined); return }
+
         setValidated(candidate)
         return 'Policy YAML validated.'
       })
     }}>
       <label className="field">Proposed policy YAML
         <textarea className="mono" rows={16} maxLength={65536} spellCheck={false} value={candidate}
-          onChange={e => {setCandidate(e.target.value); setValidated(undefined)}} />
+          onChange={e => {setCandidate(e.target.value); setValidated(undefined);setDiagnostics([])}} />
       </label>
+      {diagnostics.length>0 && <div role="alert" className="notice"><strong>Fix the following policy settings</strong><ul>{diagnostics.map((error,i)=><li key={i}>
+        <strong>Line {error.line}, column {error.column} · <code>{error.path}</code></strong><p>{error.message} {error.guidance}</p>
+      </li>)}</ul></div>}
       {!validSize && <p className="help">Enter a policy of up to 64 KiB.</p>}
       <div className="button-row">
         <Button variant="outline" disabled={!changed || !validSize || action.pending}>Validate policy</Button>

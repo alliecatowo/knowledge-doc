@@ -1,5 +1,5 @@
 import * as Drawer from '@radix-ui/react-dialog'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Activity as ActivityIcon,
   ArrowRight,
@@ -23,21 +23,32 @@ import { ThemeSelect } from '../components/ThemeSelect'
 import { Button } from '../components/ui/button'
 import { Badge, Dialog, Empty, Fault, GitHub, Loading, Logo, useAction } from '../components/common'
 import { api, RequestError, useResource, wsPath, type List, type Model } from '../lib/api'
-import { Link, navigate, useRoute } from '../lib/nav'
+import { closeAfterNavigation, Link, navigate, noteDialogOpen, usePageTitle, useRoute } from '../lib/nav'
 import { Connection, CreateWorkspace, SignIn } from './Connect'
 import { Activity, Billing, Settings, Usage } from './Settings'
 import { Invitations } from './Team'
+import { DocumentationSources } from './DocumentationSources'
+import { FindingsInbox } from './FindingsInbox'
 import { Repository } from './Repository'
 
-const sections = [
-  { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
-  { id: 'repos', label: 'Repositories', Icon: FolderGit2 },
-  { id: 'findings', label: 'Findings', Icon: CircleDot },
-  { id: 'activity', label: 'Activity', Icon: ActivityIcon },
-  { id: 'usage', label: 'Usage', Icon: Wallet },
-  { id: 'billing', label: 'Billing', Icon: CreditCard },
-  { id: 'settings', label: 'Settings', Icon: Settings2 },
+const navigationGroups = [
+  { label: 'Work', sections: [
+    { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
+    { id: 'findings', label: 'Findings', Icon: CircleDot },
+    { id: 'activity', label: 'Activity', Icon: ActivityIcon },
+  ] },
+  { label: 'Content', sections: [
+    { id: 'repos', label: 'Repositories', Icon: FolderGit2 },
+    { id: 'sites', label: 'Documentation sources', Icon: BookOpen },
+  ] },
+  { label: 'Workspace', sections: [
+    { id: 'settings', label: 'Settings', Icon: Settings2 },
+    { id: 'usage', label: 'Usage', Icon: Wallet },
+    { id: 'billing', label: 'Billing', Icon: CreditCard },
+  ] },
 ]
+const sections = navigationGroups.flatMap(group => group.sections)
+
 function links(id: string, view: string, repo = '', tab = 'overview') {
   const q = new URLSearchParams({ workspace: id, view })
   if (repo) {
@@ -50,6 +61,10 @@ export function Workspace() {
   const route = useRoute(),
     me = useResource<Model<'User'>>('/api/v1/me'),
     list = useResource<List<Model<'Workspace'>>>(me.data ? '/api/v1/workspaces' : null, 30000)
+  const wanted = route.searchParams.get('workspace')
+  const workspace = wanted ? list.data?.data.find((w) => w.id === wanted) : list.data?.data[0]
+  const unavailable = list.error || (list.data?.data.length && !workspace && route.searchParams.get('view') !== 'new')
+  usePageTitle(unavailable ? 'Workspace unavailable' : null)
   if (me.error)
     return (
       <SignIn
@@ -94,8 +109,6 @@ export function Workspace() {
         </div>
       </main>
     )
-  const wanted = route.searchParams.get('workspace'),
-    workspace = wanted ? list.data.data.find((w) => w.id === wanted) : list.data.data[0]
   if (!workspace)
     return (
       <main id="main" className="shell loading-page">
@@ -170,10 +183,12 @@ function WorkspaceShell({
     setFilter('')
     setRepoStatus('all')
   }, [view, repoId, tab])
-  const repo = list.data?.data.find((r) => r.id === repoId)
+  const listedRepo = list.data?.data.find((r) => r.id === repoId)
+  const explicitRepo = useResource<Model<'Repository'>>(repoId && list.data && !listedRepo && w.role !== 'billing' ? wsPath(w.id)+'/repos/'+encodeURIComponent(repoId) : null)
+  const repo = listedRepo ?? explicitRepo.data
   const title =
     sections.find((s) => s.id === view)?.label || (view === 'connect' ? 'Connect GitHub' : 'Workspace')
-  function repositoryRows(chooseFinding = false) {
+  function repositoryRows() {
     if (list.error) return <Fault error={list.error} retry={list.refresh} />
     if (!list.data) return <Loading>Loading repositories…</Loading>
     if (!list.data.data.length)
@@ -192,7 +207,7 @@ function WorkspaceShell({
           }
         >
           Select a repository to preview its documentation assessment. An owner can connect your workspace to
-          GitHub.
+          GitHub. For guides and wiki pages from connected repositories, <Link href={go('sites')} className="text-link">open Documentation sources</Link>.
         </Empty>
       )
     const rows = list.data.data.filter(
@@ -207,7 +222,7 @@ function WorkspaceShell({
             <Link
               key={r.id}
               className="item-button repo-row"
-              href={go('repos', r.id, chooseFinding ? 'findings' : 'overview')}
+              href={go('repos', r.id, 'overview')}
             >
               <span className="item-icon">
                 <BookMarked size={20} />
@@ -247,6 +262,11 @@ function WorkspaceShell({
     )
   }
   const canView = allowed.some((s) => s.id === view) || (view === 'connect' && canInstall)
+  const drawerPage = useRef<number | null>(null)
+  const commandInput = useRef<HTMLInputElement>(null)
+  const heading = view === 'overview' ? 'Workspace overview' : title
+  const detailView = repoId && view === 'repos'
+  usePageTitle(!canView ? 'Access restricted' : detailView ? (list.error || (list.data && !repo) ? 'Repository unavailable' : null) : heading)
   const sidebarContent = (
     <>
       <div className="sidebar-brand">
@@ -282,18 +302,25 @@ function WorkspaceShell({
         </select>
       </label>
       <nav aria-label="Workspace navigation">
-        {allowed.map(({ id, label, Icon }) => (
-          <Link key={id} aria-current={id === view ? 'page' : undefined} href={go(id)}>
-            <Icon size={17} />
-            {label}
-          </Link>
-        ))}
+        {navigationGroups.map(group => {
+          const items = group.sections.filter(section => allowed.includes(section))
+          if (!items.length) return null
+          return <div className="workspace-nav-group" key={group.label}>
+            <p>{group.label}</p>
+            {items.map(({ id, label, Icon }) => (
+              <Link key={id} aria-current={id === view ? 'page' : undefined} href={go(id)} onClick={() => setMenu(false)}>
+                <Icon size={16} aria-hidden />
+                {label}
+              </Link>
+            ))}
+          </div>
+        })}
       </nav>
       <div className="sidebar-foot">
-        <Link href="/check">
-          <BookOpen size={16} />
-          Local checker
-        </Link>
+        <a href="/docs/">
+          <BookOpen size={16} aria-hidden />
+          Help and docs
+        </a>
         <button
           disabled={action.pending}
           onClick={() =>
@@ -319,7 +346,9 @@ function WorkspaceShell({
         <aside className="sidebar">{sidebarContent}</aside>
         <Drawer.Portal>
           <Drawer.Overlay className="scrim" />
-          <Drawer.Content className="sidebar visible mobile-drawer" aria-describedby={undefined}>
+          <Drawer.Content className="sidebar visible mobile-drawer" aria-describedby={undefined}
+            onOpenAutoFocus={() => { drawerPage.current = noteDialogOpen() }}
+            onCloseAutoFocus={event => { closeAfterNavigation(event, drawerPage.current) }}>
             <Drawer.Title className="sr-only">Workspace navigation</Drawer.Title>
             {sidebarContent}
           </Drawer.Content>
@@ -355,7 +384,7 @@ function WorkspaceShell({
             ) : repoId && view === 'repos' ? (
               list.error ? (
                 <Fault error={list.error} retry={list.refresh} />
-              ) : !list.data ? (
+              ) : !list.data || (!repo && !explicitRepo.error) ? (
                 <Loading />
               ) : repo ? (
                 <Repository
@@ -375,7 +404,7 @@ function WorkspaceShell({
               <>
                 <div className="page-heading">
                   <div>
-                    <h1>{view === 'overview' ? 'Workspace overview' : title}</h1>
+                    <h1>{heading}</h1>
                   </div>
                   {canInstall && ['overview', 'repos'].includes(view) && (
                     <Button asChild>
@@ -391,11 +420,15 @@ function WorkspaceShell({
                     workspace={w}
                     selected={(id) => {
                       list.refresh()
-                      navigate(go('repos', id))
+                      navigate(go('repos', id,'ai'))
                     }}
                   />
                 ) : view === 'billing' ? (
                   <Billing workspace={w} returnState={q.get('billing')} />
+                ) : view === 'sites' ? (
+                  <DocumentationSources workspace={w} />
+                ) : view === 'findings' ? (
+                  <FindingsInbox workspace={w.id} repoLink={(id,t)=>go('repos',id,t)} />
                 ) : view === 'activity' ? (
                   <Activity workspace={w} />
                 ) : view === 'usage' ? (
@@ -412,10 +445,9 @@ function WorkspaceShell({
                         }}
                       />
                     )}
-                    <section className="panel">
+                    <section className="panel" aria-label="Connected repositories">
                       <div className="panel-caption">
-                        <FolderGit2 size={17} />
-                        {view === 'findings' ? 'Choose a repository to review' : 'Your repositories'}
+                        {view === 'overview' && <h2 className="workspace-list-title">Repositories</h2>}
                         <label className="repo-search">
                           <Search size={14} />
                           <input
@@ -447,7 +479,7 @@ function WorkspaceShell({
                           </label>
                         </div>
                       )}
-                      {repositoryRows(view === 'findings')}
+                      {repositoryRows()}
                     </section>
                     {view === 'overview' && canInstall && (
                       <section className="overview-activity">
@@ -463,6 +495,7 @@ function WorkspaceShell({
         </div>
         {open && (
           <Dialog
+            initialFocus={commandInput}
             open
             onOpenChange={setOpen}
             title="Search workspace"
@@ -471,7 +504,7 @@ function WorkspaceShell({
             <label className="field">
               <span className="sr-only">Search commands</span>
               <input
-                autoFocus
+                ref={commandInput}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search commands or repositories…"

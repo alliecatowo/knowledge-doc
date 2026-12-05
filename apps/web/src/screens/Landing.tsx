@@ -1,76 +1,65 @@
-import { ArrowRight, ArrowUpRight, ChevronDown, GitPullRequest, Menu } from 'lucide-react'
-import { ThemeSelect } from '../components/ThemeSelect'
-import { ReviewExample } from '../components/ReviewExample'
+import { ArrowRight, ArrowUpRight, BookOpen, ChevronDown, FileCode2, GitPullRequest, Menu, X } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '../components/ui/button'
-import { GitHub, Logo } from '../components/common'
-import { Link } from '../lib/nav'
+import { GitHub, Logo, useAction } from '../components/common'
+import { ThemeSelect } from '../components/ThemeSelect'
+import { Link, useRoute } from '../lib/nav'
 import { brand } from '../lib/brand'
-import { type Catalog, useResource } from '../lib/api'
+import { signInWithGitHub, type Catalog } from '../lib/api'
+import '../marketing.css'
 
+export function Signup({ compact = false }: { compact?: boolean }) {
+  const action = useAction()
+  return <div className={compact ? 'mast-signup' : 'market-signup'}>
+    <Button className={compact ? 'mast-start' : undefined} disabled={action.pending} onClick={() => void action.execute(signInWithGitHub)}>
+      <GitHub size={16}/>{action.pending ? 'Connecting…' : 'Sign up with GitHub'}
+    </Button>
+    {action.feedback}
+  </div>
+}
 export function PublicHeader() {
   const [open, setOpen] = useState(false)
-  const links = (
-    <>
-      <Link href="/sample" onClick={() => setOpen(false)}>
-        Sample review
-      </Link>
-      <Link href="/check" onClick={() => setOpen(false)}>
-        Local checker
-      </Link>
-      <Link href="/#pricing" onClick={() => setOpen(false)}>
-        Pricing
-      </Link>
-    </>
-  )
-  return (
-    <header className="public-header">
-      <div className="shell header-row">
-        <Logo />
-        <nav aria-label="Main navigation" className="desktop-nav">
-          {links}
-        </nav>
-        <div className="header-acts">
-          <Button asChild variant="outline" size="small">
-            <Link href="/workspace">
-              <GitHub size={16} />
-              Sign in
-            </Link>
-          </Button>
-          <button
-            className="mobile-menu icon"
-            onClick={() => setOpen(!open)}
-            aria-label="Toggle navigation"
-            aria-expanded={open}
-          >
-            <Menu size={20} />
-          </button>
-        </div>
+  const { pathname } = useRoute()
+  const links = [
+    { href: '/product', label: 'How it works' },
+    { href: '/integrations', label: 'Integrations' },
+    { href: '/pricing', label: 'Pricing' },
+  ]
+  return <header className="site-masthead">
+    <div className="market-width mast-layout">
+      <Logo />
+      <nav aria-label="Main navigation" className="mast-links">
+        {links.map(({ href, label }) => <Link key={href} href={href} aria-current={pathname === href ? 'page' : undefined}>{label}</Link>)}
+        <a href="/docs/">Docs</a>
+      </nav>
+      <div className="mast-actions">
+        <ThemeSelect />
+        <Link className="mast-signin" href="/workspace">Sign in</Link>
+        <Signup compact />
+        <button type="button" className="mast-toggle" aria-label={open ? 'Close navigation' : 'Open navigation'} aria-expanded={open}
+          aria-controls={open ? "public-mobile-menu" : undefined} onClick={() => setOpen(!open)}>{open ? <X size={19} /> : <Menu size={19} />}</button>
       </div>
-      {open && (
-        <nav className="mobile-nav" aria-label="Mobile navigation">
-          {links}
-        </nav>
-      )}
-    </header>
-  )
+    </div>
+    {open && <nav id="public-mobile-menu" className="market-width mast-mobile" aria-label="Mobile navigation"
+      onKeyDown={event => { if (event.key === 'Escape') { setOpen(false); document.querySelector<HTMLButtonElement>('.mast-toggle')?.focus() } }}>
+      {links.map(({ href, label }) => <Link key={href} href={href} onClick={() => setOpen(false)}>{label}<ArrowRight size={15}/></Link>)}
+      <Link href="/workspace" onClick={() => setOpen(false)}>Sign in <ArrowRight size={15}/></Link>
+      <a href="/docs/">Docs <ArrowUpRight size={15}/></a>
+    </nav>}
+  </header>
 }
 export function Footer() {
-  return (
-    <footer className="footer shell">
-      <Logo />
-      <div>
-        <a href={brand.repository}>
-          GitHub <ArrowUpRight size={13} />
-        </a>
-        {brand.support && <a href={brand.support}>Support</a>}
-        {brand.privacy && <a href={brand.privacy}>Privacy</a>}
-        {brand.terms && <a href={brand.terms}>Terms</a>}
-        <ThemeSelect />
-        {brand.refunds && <a href={brand.refunds}>Cancellations and refunds</a>}
-      </div>
-    </footer>
-  )
+  return <footer className="market-footer"><div className="market-width foot-layout">
+    <Logo />
+    <nav aria-label="Footer navigation">
+      <Link href="/product">How it works</Link><Link href="/integrations">Integrations</Link><Link href="/pricing">Pricing</Link><a href="/docs/">Docs</a>
+      <a href={brand.repository + '/releases'}>CLI downloads</a>
+      {brand.support && <a href={brand.support}>Support</a>}
+      {brand.privacy && <a href={brand.privacy}>Privacy</a>}
+      {brand.terms && <a href={brand.terms}>Terms</a>}
+      {brand.refunds && <a href={brand.refunds}>Refunds</a>}
+    </nav>
+  </div></footer>
 }
 export const previewPlans: Catalog['plans'] = [
   { plan_id: 'free', monthly_cents: 0, active_repositories: 1 },
@@ -79,144 +68,44 @@ export const previewPlans: Catalog['plans'] = [
   { plan_id: 'team', monthly_cents: 3900, active_repositories: 25 },
 ]
 export const planTitle = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
+
 export function Landing() {
-  const catalog = useResource<Catalog>('/api/v1/catalog')
-  const plans = catalog.data?.plans || previewPlans
-  return (
-    <>
-      <PublicHeader />
-      <main id="main" className="landing">
-        <div className="shell">
-          <section className="landing-intro" aria-labelledby="landing-title">
-            <div>
-              <h1 id="landing-title">
-                See which docs a<br className="title-break" /> code change affects
-                <span className="title-stop">.</span>
-              </h1>
-            </div>
-            <div className="intro-action">
-              <p>
-                Compare the changed source with the guide line that describes it. Review the suggested edit,
-                then open a pull request with the correction.
-              </p>
-              <Button asChild>
-                <Link href="/workspace">
-                  <GitHub size={17} />
-                  Connect GitHub
-                  <ArrowRight size={16} />
-                </Link>
-              </Button>
-            </div>
-          </section>
-          <ReviewExample />
-          <section id="workflow" className="split-section">
-            <div className="section-lead">
-              <GitPullRequest aria-hidden="true" />
-              <h2>
-                From a finding to
-                <br />a pull request.
-              </h2>
-              <p>Your first assessment is read-only. Commit <code>docs-maintenance.yaml</code> to choose which files to check and when to propose changes.</p>
-              <a className="text-link" href={brand.repository + '/blob/main/docs/repository-configuration.md'}>Repository configuration <ArrowUpRight size={14} /></a>
-            </div>
-            <dl className="workflow-list">
-              <div>
-                <dt>Select a repository</dt>
-                <dd>
-                  Install the GitHub App on the repositories you choose. The first run maps documentation to
-                  public interfaces.
-                </dd>
-              </div>
-              <div>
-                <dt>Trace the claim</dt>
-                <dd>
-                  Open a finding to compare the changed declaration with the exact guide line. The report
-                  lists anything the engine could not check.
-                </dd>
-              </div>
-              <div>
-                <dt>Review the edit</dt>
-                <dd>
-                  Inspect the patch and approve a pull request. Enable recurring maintenance separately for
-                  each repository.
-                </dd>
-              </div>
-            </dl>
-          </section>
+  return <div className="marketing">
+    <PublicHeader />
+    <main id="main">
+      <section className="market-width market-hero">
+        <div className="hero-editorial">
+          <h1>Keep your guides<br /><em>worth following.</em></h1>
+          <p>An AI maintainer for your GitHub guides. Find the setup step a newcomer can’t follow, catch conflicting advice across pages, and get documentation pull requests on the schedule you approve.</p>
+          <div className="editorial-actions">
+            <Signup />
+            <Link href="/pricing" className="market-text-link">Compare plans <ArrowRight size={15}/></Link>
+          </div>
+          <p className="hero-fineprint">Free for one repository · 20 AI review units each month</p>
         </div>
-        <section id="pricing" className="pricing-band">
-          <div className="shell split-section">
-            <div className="section-lead">
-              <h2>Hosted plans</h2>
-              <p>
-                Plans set how many repositories can have active maintenance. The local checker is free to use.
-              </p>
-              <Link className="text-link" href="/check">
-                Open local checker <ArrowRight size={16} />
-              </Link>
-            </div>
-            <div>
-              <table className="plan-table">
-                <caption className="sr-only">Hosted workspace plans and monthly prices</caption>
-                <thead>
-                  <tr>
-                    <th>Plan</th>
-                    <th>Active repos</th>
-                    <th>Monthly</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {plans.map((p) => (
-                    <tr key={p.plan_id}>
-                      <th scope="row">{planTitle(p.plan_id)}</th>
-                      <td>{p.active_repositories}</td>
-                      <td>${p.monthly_cents / 100}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <p className="pricing-note">
-                {!catalog.data?.checkout_enabled
-                  ? 'Paid checkout is closed. These are the planned monthly prices. '
-                  : catalog.data.mode === 'test'
-                    ? 'Checkout uses Stripe test mode. '
-                    : ''}
-                Model usage has a separate budget. Your provider bills you directly when you use your own key.
-              </p>
-            </div>
+        <figure className="hero-manual"><img src="/reference-manual.jpg" alt="" width={1400} height={1120} fetchPriority="high" /></figure>
+      </section>
+      <section className="market-process" id="workflow" aria-labelledby="workflow-title">
+        <div className="market-width">
+          <div className="process-head"><h2 id="workflow-title">From source changes to documentation pull requests.</h2>
+            <Link href="/product" className="market-text-link">See how it works <ArrowRight size={15}/></Link>
           </div>
-        </section>
-        <section className="shell split-section connection-faq">
-          <div className="section-lead">
-            <h2>Before you connect</h2>
+          <div className="process-columns">
+            <article><FileCode2/><h3>Choose what to maintain</h3><p>Connect the repository behind your guides, VitePress site, or wiki. Set the documentation paths, sources, and schedule in repository policy.</p></article>
+            <article><BookOpen/><h3>Review the evidence</h3><p>See which source or guide passage supports a finding. Run a focused reader review to spot missing steps, confusing prerequisites, or examples that need clarification.</p></article>
+            <article><GitPullRequest/><h3>Get a documentation PR</h3><p>Approve a schedule for recurring maintenance. When a check finds a supported correction, your team can review and merge the documentation pull request on GitHub.</p></article>
           </div>
-          <div>
-            {[
-              [
-                'Which files can the app access?',
-                'GitHub grants content access across each selected repository. Your repository policy limits which files the app can change.',
-              ],
-              [
-                'What gets checked?',
-                'The engine checks supported static declarations, declared references and repository rules. Partial coverage and unsupported code appear in the report. An incomplete assessment cannot pass the quality gate.',
-              ],
-              [
-                'Can I run a check locally?',
-                'Yes. Compare source and Markdown in the browser checker, or run the open-source CLI against a local Git repository. Deterministic checks require no model key.',
-              ],
-            ].map(([question, answer]) => (
-              <details key={question}>
-                <summary>
-                  {question}
-                  <ChevronDown size={16} />
-                </summary>
-                <p>{answer}</p>
-              </details>
-            ))}
-          </div>
-        </section>
-      </main>
-      <Footer />
-    </>
-  )
+        </div>
+      </section>
+      <section className="market-width market-faq">
+        <div><h2>Before you<br /><em>connect.</em></h2><a className="market-text-link" href="/docs/policy">Read the configuration guide <ArrowUpRight size={15}/></a></div>
+        <div>{[
+          ['Which docs can I bring?', 'Connect the GitHub repository that holds your Markdown or MDX. That includes VitePress guide pages and wiki pages kept as files in the repository. For a Zola site, connect the repository containing its content.'],
+          ['What does the GitHub App read?', 'You choose the repositories during installation. The first assessment reads source and documentation within your configured scope. Recurring writes require separate approval.'],
+          ['What comes with a free workspace?', 'Free includes one active repository and 20 monthly AI review units. You can run documentation checks without supplying a model key.'],
+          ['Who sees the text I review?', 'The included AI review sends approved repository excerpts to Cloudflare Workers AI. If you connect your own provider, the review preview identifies the provider and the excerpts it will receive.'],
+        ].map(([question, answer]) => <details key={question}><summary>{question}<ChevronDown size={18}/></summary><p>{answer}</p></details>)}</div>
+      </section>
+    </main><Footer />
+  </div>
 }

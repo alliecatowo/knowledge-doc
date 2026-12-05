@@ -5,6 +5,7 @@ import { registerBilling, billingTick, processStripeReceipt } from "./billing";
 import { reconcilePullRequests } from "./writer";
 import { feedbackTick } from "./feedback";
 import { consume, dispatch, retention, schedules } from "./jobs";
+import { registerHostedInference } from "./hosted-inference";
 import { registerInference } from "./inference";
 import { registerPrivacy } from "./privacy";
 import { registerReviews } from "./reviews";
@@ -110,6 +111,7 @@ app.use("/api/v1/*", async (c, next) => {
     c.executionCtx.waitUntil(dispatch(c.env));
 });
 registerInference(app);
+registerHostedInference(app);
 registerBilling(app);
 registerWorkspaces(app);
 registerTeam(app);
@@ -126,6 +128,11 @@ app.all("/api/*", () => {
 app.all("/webhooks/*", () => {
   throw denied();
 });
+app.on("GET", ["/workspace", "/connect", "/product", "/integrations", "/pricing", "/demo", "/sample", "/check"], (c) =>
+  c.env.ASSETS
+    ? c.env.ASSETS.fetch(new Request(new URL("/", c.req.url), c.req.raw))
+    : c.notFound(),
+);
 app.all("*", (c) =>
   c.env.ASSETS ? c.env.ASSETS.fetch(c.req.raw) : c.notFound(),
 );

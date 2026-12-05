@@ -87,75 +87,46 @@ async function account(page: Page, role: 'owner' | 'billing' = 'owner') {
   })
   return requests
 }
-test('landing → sample → evidence, diff, map and scope', async ({ page }) => {
+test('pricing explains capacity and signup calls the GitHub authentication endpoint', async ({ page }) => {
   await guest(page)
   await page.goto('/')
-  await page.getByRole('link', { name: 'Try a sample repository' }).click()
-  await expect(page.getByRole('heading', { name: 'Client SDK' })).toBeVisible()
-  await page.getByLabel('Snapshot').selectOption('Previous contract')
-  await expect(page.locator('.snippet')).toContainText('createClient(endpoint: string): Client')
-  await page.getByRole('button', { name: 'Before / after' }).click()
-  await expect(page.getByRole('heading', { name: 'After', exact: true })).toBeVisible()
-  await page.getByRole('button', { name: 'Documentation map' }).click()
-  await expect(page.getByText('src/client.ts · createClient')).toBeVisible()
-  await page.getByRole('button', { name: 'Coverage' }).click()
-  await expect(page.getByText(/2 of 2 required checks/)).toBeVisible()
-})
-test('local engine checks edited inputs without submitting their contents', async ({ page }) => {
-  await page.goto('/check')
-  const network: string[] = []
-  page.on('request', (r) => {
-    if (r.method() !== 'GET') network.push(r.url())
+  await page.getByRole('link', {name: 'Compare plans'}).click()
+  await expect(page.getByRole('row', {name: /Plus/})).toContainText('$5')
+  await expect(page.getByText(/Paid subscriptions are currently closed/)).toBeVisible()
+  await page.route('**/api/auth/sign-in/social', route => {
+    expect(route.request().postDataJSON()).toEqual({provider:'github', callbackURL:new URL('/workspace',page.url()).href})
+    return route.fulfill({json:{url:'https://github.com/login/oauth/authorize'}})
   })
-  await page.getByRole('button', { name: 'Run local check' }).click()
-  await expect(page.getByRole('heading', { name: '1 finding' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Verified replacement' })).toBeVisible()
-  await page
-    .getByLabel('Markdown document')
-    .fill('# Reference\n\nDeclared signature: `createClient(endpoint: string, token: string): Client`.')
-  await expect(page.getByRole('heading', { name: '1 finding' })).toHaveCount(0)
-  await page.getByRole('button', { name: 'Run local check' }).click()
-  await expect(page.getByRole('heading', { name: 'No verified drift in the selected text' })).toBeVisible()
-  await page.getByLabel('Current source').fill('export default () => 1;')
-  await page.getByRole('button', { name: 'Run local check' }).click()
-  await expect(page.getByRole('heading', { name: 'Incomplete assessment' })).toBeVisible()
-  expect(network).toEqual([])
+  await page.route('https://github.com/login/oauth/authorize', route => route.fulfill({body:'GitHub authorization'}))
+  await page.getByRole('main').getByRole('button',{name:'Sign up with GitHub'}).click()
+  await expect(page).toHaveURL('https://github.com/login/oauth/authorize')
 })
-test('local examples use the selected language and an applied Markdown edit can be undone', async ({page}) => {
-  await page.goto('/check')
-  const remoteWrites: string[] = []
-  page.on('request', request => { if (request.method() !== 'GET') remoteWrites.push(request.method()) })
-  const language = page.getByLabel('Source language')
-  const markdown = page.getByLabel('Markdown document')
-  for (const [value, revisedSignature] of [
-    ['js', 'openStore(path, mode)'],
-    ['py', 'read_page(path: str, encoding: str) -> str'],
-  ]) {
-    await language.selectOption(value)
-    const original = await markdown.inputValue()
-    await page.getByRole('button', {name: 'Run local check'}).click()
-    await page.getByRole('button', {name: 'Apply and recheck'}).click()
-    await expect(page.getByRole('heading', {name: 'No verified drift in the selected text'})).toBeFocused()
-    const revised = await markdown.inputValue()
-    expect(revised).toContain(revisedSignature)
-    const waitingForDownload = page.waitForEvent('download')
-    await page.getByRole('button', { name: 'Download revised Markdown' }).click()
-    const download = await waitingForDownload
-    expect(download.suggestedFilename()).toBe('api-reference.md')
-    const bytes: Buffer[] = []
-    for await (const chunk of await download.createReadStream()) bytes.push(Buffer.from(chunk))
-    expect(Buffer.concat(bytes).toString('utf8')).toBe(revised)
-    await page.getByRole('button', {name: 'Undo Markdown edit'}).click()
-    await expect(page.getByRole('heading', {name: '1 finding'})).toBeFocused()
-    await expect(markdown).toHaveValue(original)
-  }
-  await markdown.fill('# My guide')
-  await language.selectOption('js')
-  await expect(markdown).toHaveValue('# My guide')
-  await page.getByRole('button', {name: 'Restore example'}).click()
-  await expect(markdown).toHaveValue(/openStore/)
-  expect(remoteWrites).toEqual([])
+test('public workflow and integrations lead to the applicable first-party guidance', async ({page}) => {
+  await page.goto('/')
+  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'How it works'}).click()
+  await expect(page.getByRole('link',{name:'Work through findings'})).toHaveAttribute('href','/docs/findings')
+  await page.getByRole('navigation',{name:'Main navigation'}).getByRole('link',{name:'Integrations'}).click()
+  await expect(page.getByRole('heading',{name:'VitePress & Zola'})).toBeVisible()
+  await expect(page.getByRole('link',{name:'Maintain an in-repository publication'})).toHaveAttribute('href','/docs/publications')
 })
+test('handbook deep links search locally and return to the same deployment', async ({ page }) => {
+  await page.goto('/docs/policy')
+  await expect(page).toHaveTitle('Configure repository policy | Knowledge Doc')
+  await page.getByRole('button', { name: 'Search' }).click()
+  await page.getByRole('searchbox').fill('device code')
+  await page.getByRole('option', { name: 'Use your ChatGPT plan for local reviews > Connect Codex' }).click()
+  await expect(page).toHaveURL(/\/docs\/codex#connect-codex$/)
+  await expect(page.getByRole('heading', { name: /Connect Codex/, level: 2 })).toBeVisible()
+  await page.getByRole('navigation', { name: 'Knowledge Doc' }).getByRole('link', { name: 'Workspace' }).click()
+  await expect(page).toHaveURL('/workspace')
+})
+for (const path of ['/demo', '/check', '/sample']) {
+  test('retired page ' + path + ' opens the homepage', async ({page}) => {
+    await page.goto(path)
+    await expect(page).toHaveURL(/\/$/)
+    await expect(page.getByRole('heading',{level:1})).toContainText('Keep your guides')
+  })
+}
 test('billing-only subscriber sees closed checkout and never requests source', async ({ page }) => {
   const requests = await account(page, 'billing')
   await page.goto('/workspace?workspace=' + workspace + '&billing=return')
@@ -171,7 +142,7 @@ test('workspace report exposes incomplete scope and keyboard closes the dialog',
   await account(page)
   await page.goto('/workspace')
   await page.getByRole('link', { name: /example\/library/ }).click()
-  await page.getByRole('link', { name: 'Runs', exact: true }).click()
+  await page.getByRole('link', { name: 'View history', exact: true }).click()
   await page.getByRole('button', { name: 'Report', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('Dynamic exports require owner review.')
   await page.keyboard.press('Escape')
@@ -192,8 +163,9 @@ test('invalid installation callback cannot claim a repository', async ({ page })
 })
 for (const [route, theme] of [
   ['/', 'light'],
-  ['/sample', 'dark'],
-  ['/check', 'light'],
+  ['/pricing', 'dark'],
+  ['/product', 'dark'],
+  ['/integrations', 'light'],
   ['/workspace', 'dark'],
 ] as const) {
   test('accessible ' + theme + ' mobile ' + route, async ({ page }) => {
@@ -241,7 +213,7 @@ test('bootstrap asks for reader tasks and sends an unpublished, revision-bound p
     audience: 'Library contributors',
     tasks: ['Connect a client', 'Inspect an error'],
     site_visibility: 'unpublished',
-    generator: 'zola',
+    generator: 'vitepress',
     expected_head_sha: sha,
     max_cost_micro_usd: 0,
   })
@@ -348,33 +320,76 @@ test('billing refuses an unexpected redirect destination', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Free plan' })).toBeVisible()
 })
 
-test('landing revision tabs support keyboard comparison and the proposed edit clears its finding', async ({
-  page,
-}) => {
-  await guest(page)
+test('documentation sources show detected formats, authorized creation and paginated repository status', async ({ page }) => {
+  await account(page)
+  const revision = 'b'.repeat(40)
+  const sources = '/api/v1/workspaces/' + workspace + '/documentation-sources'
+  await page.route('**' + sources + '**', route => {
+    const next = new URL(route.request().url()).searchParams.has('cursor')
+    return route.fulfill({ json: next ? {
+      data: [{ repository_id:'elsewhere', full_name:'example/unavailable', branch:'main', revision:null, assessment:null,
+        sources:[], limited:false, can_prepare_site:false }],
+      next_cursor:null,
+    } : {
+      data: [
+        { repository_id:repo, full_name:'example/library', branch:'main', revision, assessment:'succeeded', limited:false,
+          can_prepare_site:false, sources:[{ format:'vitepress', path:'guide/.vitepress/config.mts', page_count:6, first_page:'guide/index.md' }] },
+        { repository_id:'zola', full_name:'example/zola', branch:'main', revision, assessment:null, limited:false, can_prepare_site:false,
+          sources:[{ format:'zola', path:'site/zola.toml', page_count:0, first_page:null }] },
+        { repository_id:'new', full_name:'example/new-site', branch:'main', revision, assessment:null, limited:false,
+          sources:[], can_prepare_site:true },
+      ],
+      next_cursor:'3',
+    } })
+  })
   await page.setViewportSize({ width: 320, height: 800 })
-  await page.goto('/')
-  const current = page.getByRole('tab', { name: 'Current' })
-  await current.focus()
-  await page.keyboard.press('ArrowLeft')
-  await expect(page.getByRole('tab', { name: 'Previous' })).toBeFocused()
-  await expect(page.getByRole('tabpanel')).toContainText('Original signature')
-  await page.keyboard.press('ArrowRight')
-  await expect(page.getByRole('tabpanel')).toContainText('Required token added')
-  await page.getByRole('button', { name: 'Test proposed edit' }).click()
-  await expect(page.getByRole('status')).toHaveText('No remaining finding')
-  await page.getByRole('button', { name: 'Restore example' }).click()
-  await expect(page.getByRole('button', { name: 'Test proposed edit' })).toBeVisible()
+  await page.goto('/workspace?workspace=' + workspace + '&view=sites')
+  await expect(page.getByRole('heading', { level: 1, name: 'Documentation sources' })).toBeVisible()
+  await expect(page.getByText('guide/.vitepress/config.mts')).toBeVisible()
+  await expect(page.getByText('site/zola.toml')).toBeVisible()
+  await expect(page.getByText('No in-scope Markdown pages')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Browse pages' })).toHaveAttribute('href', /tab=map&page=guide%2Findex.md&revision=b{40}$/)
+  await expect(page.getByRole('link', { name: 'Prepare a site proposal' })).toHaveAttribute('href', /repo=new&tab=authoring$/)
+  await page.getByRole('link', { name: 'Next page' }).click()
+  await expect(page.getByText('Documentation could not be checked.', { exact: false })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Prepare a site proposal' })).toHaveCount(0)
+  await page.getByRole('link', { name: 'First page' }).click()
+  await expect(page.getByRole('heading', { name: 'example/library' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
 })
 
-test('phone repository section selector opens runs and the incomplete report', async ({ page }) => {
+test('the findings inbox expands only the selected item and links to cited evidence', async ({ page }) => {
+  await account(page)
+  await page.route('**/workspaces/' + workspace + '/findings', route => route.fulfill({ json: {
+    repositories: [{ id: repo, full_name: 'example/library', assessment: 'warn', incomplete: false }],
+    data: [{
+      id: 'finding-1', repository_id: repo, repository_name: 'example/library', run_id: 'run-1',
+      created_at: '2026-12-03T12:00:00Z', origin: 'deterministic', status: 'verified_drift', severity: 'medium',
+      summary: 'Install guide links to a removed file', detail: 'The old configuration guide moved.', rule: 'docs.links',
+      evidence: [{ path: 'docs/install.md', commit_sha: 'b'.repeat(40), locator: 'L12' }],
+    }],
+    next_cursor: null,
+  } }))
+  await page.setViewportSize({ width: 320, height: 800 })
+  await page.goto('/workspace?workspace=' + workspace + '&view=findings')
+  const finding = page.locator('summary').filter({ hasText: 'Install guide links to a removed file' })
+  const evidence = page.getByRole('link', { name: 'docs/install.md · L12' })
+  await expect(finding).toBeVisible()
+  await expect(evidence).not.toBeVisible()
+  await finding.press('Enter')
+  await expect(evidence).toHaveAttribute('href', /github\.com\/example\/library\/blob\/b{40}\/docs\/install\.md#L12$/)
+  await expect(page.getByRole('link', { name: 'Review finding' })).toHaveAttribute('href', /tab=findings&finding=finding-1&run=run-1$/)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+})
+
+test('phone repository navigation opens runs and the incomplete report', async ({ page }) => {
   await account(page)
   await page.setViewportSize({ width: 320, height: 800 })
   await page.goto('/workspace?workspace=' + workspace + '&view=repos&repo=' + repo)
-  const sections = page.getByRole('combobox', { name: 'Repository section' })
-  await expect(sections).toBeVisible()
-  await sections.selectOption('runs')
+  const sections = page.getByRole('navigation', { name: 'Repository sections' })
+  await sections.getByRole('link', { name: 'Review' }).click()
+  await page.getByRole('navigation', { name: 'Review pages' }).getByRole('link', { name: 'Runs' }).click()
+  await expect(page.getByRole('navigation', { name: 'Review pages' }).getByRole('link', { name: 'Runs' })).toHaveAttribute('aria-current', 'page')
   await page.getByRole('button', { name: 'Report', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('Dynamic exports require owner review.')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)

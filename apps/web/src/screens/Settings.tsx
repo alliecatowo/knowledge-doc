@@ -20,7 +20,7 @@ import { Button } from '../components/ui/button'
 import { planTitle } from './Landing'
 import { ProviderKeys } from './Provider'
 import { Team } from './Team'
-import { navigate } from '../lib/nav'
+import { Link, navigate, useRoute } from '../lib/nav'
 
 export function Billing({
   workspace,
@@ -364,23 +364,34 @@ function Privacy({ workspace }: { workspace: Model<'Workspace'> }) {
   )
 }
 export function Settings({ workspace }: { workspace: Model<'Workspace'> }) {
-  const admin = ['owner', 'admin'].includes(workspace.role),
-    [tab, setTab] = useState('Privacy and data')
+  const admin = ['owner', 'admin'].includes(workspace.role)
+  const route = useRoute()
+  const sections = [
+    { id: 'privacy', label: 'Privacy and data' },
+    ...(admin ? [{ id: 'members', label: 'Members' }, { id: 'providers', label: 'Providers' }] : []),
+  ]
+  const section = sections.find(item => item.id === route.searchParams.get('section')) ?? sections[0]
   return (
     <>
-      <nav className="tabs" aria-label="Settings sections">
-        {['Privacy and data', ...(admin ? ['Members', 'Providers'] : [])].map((t) => (
-          <button key={t} onClick={() => setTab(t)} aria-current={t === tab ? 'page' : undefined}>
-            {t}
-          </button>
+      <nav className="repository-tabs" aria-label="Settings sections">
+        {sections.map(item => (
+          <Link key={item.id} href={'/workspace?' + new URLSearchParams({ workspace: workspace.id, view: 'settings', section: item.id })}
+            aria-current={item.id === section.id ? 'page' : undefined}>{item.label}</Link>
         ))}
       </nav>
-      {tab === 'Privacy and data' ? (
+      {section.id === 'privacy' ? (
         <Privacy workspace={workspace} />
-      ) : tab === 'Members' ? (
+      ) : section.id === 'members' ? (
         <Team workspace={workspace} />
       ) : (
-        <ProviderKeys workspace={workspace}/>
+        <>
+          <ProviderKeys workspace={workspace}/>
+          <section className="settings-local-provider">
+            <h2>Local Codex</h2>
+            <p>Use your eligible ChatGPT plan from the Knowledge Doc CLI.</p>
+            <a className="text-link" href="/docs/codex">Set up device sign-in <ArrowUpRight size={14} /></a>
+          </section>
+        </>
       )}
     </>
   )

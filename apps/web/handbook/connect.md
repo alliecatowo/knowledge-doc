@@ -1,0 +1,21 @@
+# Connect your documentation
+
+Sign in with GitHub and create a workspace. When you already belong to a workspace, open it from the workspace switcher instead.
+
+## Connect Markdown in GitHub
+
+1. Open **Connect GitHub**. On GitHub, choose an account or organization and select the repository containing your guides.
+2. Return to Knowledge Doc. Choose the installed repository and select it for the workspace.
+3. Open the repository and start its first assessment. It reads a particular revision. You can inspect the documents and findings before authorizing a pull request.
+
+If the guide lives in a separate docs repository, select that repository. An organization that restricts installations may ask its administrator to approve your request.
+
+## Open a documentation site
+
+Open **Documentation sites** and choose **Browse pages** beside a connected repository. The outline is built from committed Markdown. Select a page to see its headings and the local links that lead to other guides.
+
+If the repository has no site yet, an administrator on an eligible plan can choose **Start a site** to prepare a scaffold. Review the proposed files and their destination before publishing.
+
+## Stop access
+
+Removing a repository from the GitHub App's installation revokes its access there. An owner can export or delete the workspace in **Settings**.

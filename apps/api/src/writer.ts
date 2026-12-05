@@ -126,13 +126,29 @@ export async function publish(env: Bindings, id: string) {
     return;
   }
   await target();
-  const { files, policy, outputDir } = await proposedChanges(env, repo, p);
+  const { files, policy, outputDir, generator, citations } = await proposedChanges(env, repo, p);
   if (
     policy.pull_requests?.maintenance === false ||
     files.length !== p.file_count ||
-    !allowedProposal(p.mode, files, policy, outputDir)
+    !allowedProposal(p.mode, files, policy, outputDir, generator)
   )
     throw stale();
+  const titles = {
+    maintenance: "docs: align the guide with the verified contract",
+    configuration: "docs: update repository maintenance policy",
+    bootstrap: "docs: prepare the documentation site",
+    source_docstrings: "docs: document a supported failure condition",
+  };
+  // Keep untrusted Markdown and mention syntax out of GitHub titles.
+  const filename = files[0]?.path.split("/").pop()?.replace(/[^a-zA-Z0-9_. -]/g, "").slice(0, 100);
+  const title = p.hosted_review_id
+    ? "docs: update " + (filename || "the guide")
+    : titles[p.mode as keyof typeof titles] ?? "docs: update repository documentation";
+  const evidence = citations?.map(({path, line}, index) => {
+    const url = "https://github.com/" + repo.full_name + "/blob/" + p.expected_head_sha + "/" +
+      path.split("/").map(encodeURIComponent).join("/").replaceAll("(", "%28").replaceAll(")", "%29") + "#L" + line;
+    return "[" + (index === 0 ? "Guide passage" : "Supporting passage") + "](" + url + ")";
+  }).join(" · ");
   // Verify each preimage against the immutable base tree, preserving file modes and refusing to replace existing files.
   if (!p.commit_sha) {
     const base = await git<{ tree: { sha: string } }>(
@@ -177,7 +193,7 @@ export async function publish(env: Bindings, id: string) {
       tree: treeChanges,
     });
     const commit = await git<{ sha: string }>(root + "/git/commits", "POST", {
-      message: "docs: align the guide with the verified contract",
+      message: title,
       tree: tree.sha,
       parents: [p.expected_head_sha],
     });
@@ -216,25 +232,16 @@ export async function publish(env: Bindings, id: string) {
   let created: PullRequest;
   try {
     created = await git<PullRequest>(root + "/pulls", "POST", {
-      title:
-        p.mode === "maintenance"
-          ? "docs: align the guide with the verified contract"
-          : p.mode === "configuration"
-            ? "docs: update repository maintenance policy"
-            : p.mode === "bootstrap"
-              ? "docs: prepare a Zola documentation site"
-              : "docs: document a supported failure condition",
+      title,
       head: branch,
       base: repo.default_branch,
       draft:
-        (policy as { pull_requests?: { draft?: boolean } }).pull_requests
+        !!p.hosted_review_id || (policy as { pull_requests?: { draft?: boolean } }).pull_requests
           ?.draft === true,
       body:
-        "This proposal updates " +
-        p.file_count +
-        " reviewed file(s) using evidence pinned to commit `" +
-        p.expected_head_sha +
-        "`. Review the wording and the diff before merging.\n\n" +
+        "This proposal updates " + p.file_count + (p.file_count === 1 ? " file" : " files") +
+        " using evidence pinned to commit `" + p.expected_head_sha + "`. Review the diff before merging.\n\n" +
+        (evidence ? evidence + "\n\n" : "") +
         marker,
     });
   } catch (e) {

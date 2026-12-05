@@ -9,17 +9,21 @@
     "build": "tsc --noEmit"
   },
   "dependencies": {
+    "@ai-sdk/provider": "4.0.40",
     "@better-auth/drizzle-adapter": "1.7.29",
     "@doc-maintain/engine": "workspace:*",
-    "better-auth": "1.7.29",
-    "drizzle-orm": "0.45.4",
-    "hono": "4.13.23",
     "@octokit/auth-app": "8.3.1",
-    "cron-parser": "5.10.7"
+    "agents": "0.35.0",
+    "ai": "7.1.1",
+    "better-auth": "1.7.29",
+    "cron-parser": "5.10.7",
+    "diff": "9.0.0",
+    "drizzle-orm": "0.45.4",
+    "hono": "4.13.23"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "5.20261203.1",
-    "tsx": "4.23.15",
-    "esbuild": "0.28.2"
+    "esbuild": "0.28.2",
+    "tsx": "4.23.15"
   }
 }

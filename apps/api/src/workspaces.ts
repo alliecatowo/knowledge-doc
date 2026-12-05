@@ -20,8 +20,8 @@ import {
   type Ctx,
   type Repository,
 } from "./types";
-const root = "/api/v1/workspaces",
-  ws = root + "/:workspaceId";
+const root = "/api/v1/workspaces";
+export const ws = root + "/:workspaceId";
 export const rr = ws + "/repos/:repoId";
 function projection(id: string, name: string, role: string, revision = 0) {
   return { id, slug: id, display_name: name, role, status: "active", revision };

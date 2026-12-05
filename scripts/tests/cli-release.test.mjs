@@ -98,6 +98,8 @@ test(
     assert.equal(mismatched.status, 2)
     assert.match(mismatched.stderr, /must match the Git checkout/)
     const entry = join(directory, 'doc-maintain.mjs')
+    assert.match(readFileSync(join(directory, 'reference/apps/web/handbook/codex.md'), 'utf8'), /doc-maintain codex login/)
+    assert.match(run(process.execPath, [entry, '--help']), /codex login\|status\|logout\|review/)
     assert.ok(
       readFileSync(join(directory, 'THIRD-PARTY-NOTICES.txt'), 'utf8').includes(
         '@modelcontextprotocol/server',

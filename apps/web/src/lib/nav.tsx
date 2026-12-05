@@ -1,4 +1,45 @@
-import { useSyncExternalStore, type ComponentProps } from 'react'
+import { useLayoutEffect, useSyncExternalStore, type ComponentProps } from 'react'
+import { brand } from './brand'
+
+const pageKey = () => location.pathname + location.search
+let previousPage = pageKey()
+let navigationCount = 0
+let pendingFocus: string | null = null
+let renderedPage: string | null = null
+
+function focusDestination() {
+  if (!pendingFocus || pendingFocus !== renderedPage || location.hash || document.querySelector('[role="dialog"]')) return
+  const main = document.getElementById('main')
+  const target = main?.querySelector<HTMLElement>('h1') ?? main?.querySelector<HTMLElement>('h2, h3') ?? main
+  if (!target) return
+  target.tabIndex = -1
+  target.focus({ preventScroll: true })
+  pendingFocus = null
+}
+
+// A dismissed dialog returns to its trigger. A link inside it transfers focus to the new page.
+export function closeAfterNavigation(event: Event, openedAt: number | null) {
+  if (openedAt === null || openedAt === navigationCount) return false
+  event.preventDefault()
+  requestAnimationFrame(focusDestination)
+  return true
+}
+export function noteDialogOpen() {
+  pendingFocus = null
+  return navigationCount
+}
+
+export function usePageTitle(title: string | null) {
+  const route = useRoute()
+  const page = route.pathname + route.search
+  useLayoutEffect(() => {
+    if (!title) return
+    document.title = title + ' · ' + brand.name
+    renderedPage = page
+    // Browser history and dialog teardown can restore their old focus after popstate.
+    if (pendingFocus) requestAnimationFrame(focusDestination)
+  }, [page, title])
+}
 
 export function navigate(href: string, replace = false) {
   const next = new URL(href, location.origin)
@@ -10,8 +51,17 @@ export function navigate(href: string, replace = false) {
   else requestAnimationFrame(() => document.getElementById(next.hash.slice(1))?.scrollIntoView())
 }
 const subscribe = (fn: () => void) => {
-  window.addEventListener('popstate', fn)
-  return () => window.removeEventListener('popstate', fn)
+  const onPop = () => {
+    const page = pageKey()
+    if (page !== previousPage) {
+      navigationCount++
+      pendingFocus = location.hash ? null : page
+      previousPage = page
+    } else if (location.hash) pendingFocus = null
+    fn()
+  }
+  window.addEventListener('popstate', onPop)
+  return () => window.removeEventListener('popstate', onPop)
 }
 export function useRoute() {
   const href = useSyncExternalStore(subscribe, () => location.href)
