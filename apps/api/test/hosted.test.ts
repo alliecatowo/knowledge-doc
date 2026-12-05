@@ -520,6 +520,94 @@ test("a policy-only merge receives a protected comparison and a separate read-on
     await sql(env.DB,"UPDATE repository SET policy_digest=?,source_sha=? WHERE id=?",r.policy_digest,r.source_sha,r.id).run();
   }
 });
+test("only an owner can authorize a public Pages branch and independently verify the deployed index", async () => {
+  const {registerPages}=await import('../src/pages-publication')
+  const app=new Hono<Service>()
+  app.use('*',async(c,next)=>{c.set('actor',{id:owner,name:'Fixture'});await next()})
+  app.onError((e,c)=>c.json({code:e instanceof Fault?e.code:'internal'},e instanceof Fault?e.status:500))
+  registerPages(app)
+  const run=crypto.randomUUID(), proposal=crypto.randomUUID(), hash='e'.repeat(64), root='/api/v1/workspaces/'+workspace+'/repos/'+repoId+'/publishing'
+  const html='<html><title>Approved documentation</title></html>', file=blob('index.html',html), marker=blob('.nojekyll','')
+  const source='8'.repeat(40), oldFetch=globalThis.fetch, oldWrites=env.WRITES_ENABLED
+  let sha=source, enabled=false, count=0, granted=true, siteBody=html
+  const decision={proposal_id:proposal,proposal_digest:hash,destination:'github_pages',visibility:'public',explicit_visibility_consent:true}
+  const send=(path:string,body:unknown)=>app.request(root+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)},env)
+  const repo=(await repository())!
+  await env.DB.batch([
+    sql(env.DB,"INSERT INTO run(id,workspace_id,repository_id,actor_id,request_key,request_hash,generation,mode,created_at) VALUES(?,?,?,?,?,?,?,'check',?)",run,workspace,repoId,owner,run,run,repo.generation,new Date().toISOString()),
+    sql(env.DB,"INSERT INTO proposal(id,workspace_id,repository_id,run_id,engine_id,proposal_digest,expected_head_sha,policy_digest,summary,finding_ids,mode,status) VALUES(?,?,?,?,?,?,?,?,?,'[]','bootstrap','merged')",proposal,workspace,repoId,run,'test',hash,main,hash,'Scaffold'),
+  ])
+  env.PAGES_PUBLISHER_APP_ID='918274'
+  env.PAGES_PUBLISHER_PRIVATE_KEY=env.GITHUB_APP_PRIVATE_KEY
+  env.WRITES_ENABLED='true'
+  globalThis.fetch=async(input,init)=>{
+    const req=new Request(input,init), u=new URL(req.url), path=u.pathname
+    if(u.origin==='https://fixture.github.io'){assert.equal(u.href,'https://fixture.github.io/guide/');assert.equal(req.headers.get('authorization'),null);return new Response(siteBody)}
+    assert.equal(u.origin,'https://api.github.com')
+    if(path.endsWith('/installation')){
+      const token=req.headers.get('authorization')?.split(' ')[1]
+      const payload=token?.split('.')[1]
+      if(payload && String(JSON.parse(Buffer.from(payload,'base64url').toString()).iss)===env.PAGES_PUBLISHER_APP_ID)
+        return Response.json({app_id:918274,id:78,suspended_at:null,permissions:{pages:granted?'write':'read',administration:'write',contents:'read'}})
+    }
+    if(path==='/app/installations/78/access_tokens'){
+      const input=await req.json()
+      assert.deepEqual(input.repository_ids,[gitRepo])
+      assert.ok(!input.permissions.workflows && input.permissions.contents==='read')
+      return Response.json({token:'publisher-token',expires_at:new Date(Date.now()+3600000).toISOString(),permissions:input.permissions})
+    }
+    if(path==='/repositories/'+gitRepo)return Response.json({...gitRepository,has_pages:enabled})
+    if(path.endsWith('/git/ref/heads/gh-pages'))return Response.json({object:{sha}})
+    if(path.endsWith('/git/commits/'+sha))return Response.json({sha,tree:{sha:treeA}})
+    if(path.endsWith('/git/trees/'+treeA))return Response.json({truncated:false,tree:[file,marker]})
+    if(path.endsWith('/pages') && req.method==='POST'){
+      assert.match(req.headers.get('authorization')??'',/publisher-token/)
+      assert.deepEqual(await req.json(),{build_type:'legacy',source:{branch:'gh-pages',path:'/'}})
+      count++;enabled=true;return Response.json({}, {status:201})
+    }
+    if(path.endsWith('/pages'))return Response.json({public:true,cname:null,source:{branch:'gh-pages',path:'/'},html_url:'https://fixture.github.io/guide/'})
+    if(path.endsWith('/pages/builds/latest'))return Response.json({status:'built',commit:sha})
+    return oldFetch(input,init)
+  }
+  try {
+    const privateResult=await (await send('/readiness',decision)).json() as {ready:boolean}
+    assert.equal(privateResult.ready,false)
+    gitRepository.visibility='public'
+    const preview=await send('/readiness',decision)
+    assert.equal(preview.status,200,await preview.clone().text())
+    const report=await preview.json() as {plan:{digest:string;files:string[]}}
+    assert.deepEqual(report.plan.files,['.nojekyll','index.html'])
+    const approve={...decision,confirm_repository:gitName,accept_public_branch_and_cost:true,plan_digest:report.plan.digest}
+    assert.equal((await send('/pages',{...approve,confirm_repository:'other/repo'})).status,409)
+    assert.equal((await send('/pages',{...approve,accept_public_branch_and_cost:false})).status,422)
+    granted=false
+    assert.equal((await send('/pages',approve)).status,404)
+    granted=true
+    sha='7'.repeat(40)
+    assert.equal((await send('/pages',approve)).status,409)
+    sha=source
+    await sql(env.DB,"UPDATE membership SET role='admin' WHERE workspace_id=? AND user_id=?",workspace,owner).run()
+    assert.equal((await send('/pages',approve)).status,409)
+    await sql(env.DB,"UPDATE membership SET role='owner' WHERE workspace_id=? AND user_id=?",workspace,owner).run()
+    assert.equal(count,0)
+    const published=await send('/pages',approve)
+    assert.equal(published.status,202,await published.clone().text())
+    assert.equal(count,1)
+    siteBody='wrong content'
+    assert.equal(((await (await send('/readiness',decision)).json()) as {public_url:string|null}).public_url,null)
+    siteBody=html
+    assert.equal(((await (await send('/readiness',decision)).json()) as {public_url:string|null}).public_url,'https://fixture.github.io/guide/')
+    assert.equal((await send('/pages',approve)).status,409)
+    assert.equal(count,1)
+  } finally {
+    gitRepository.visibility='private';globalThis.fetch=oldFetch;env.WRITES_ENABLED=oldWrites
+    delete env.PAGES_PUBLISHER_APP_ID;delete env.PAGES_PUBLISHER_PRIVATE_KEY
+    await sql(env.DB,"UPDATE membership SET role='owner' WHERE workspace_id=? AND user_id=?",workspace,owner).run()
+    await sql(env.DB,'DELETE FROM pages_publication WHERE proposal_id=?',proposal).run()
+    await sql(env.DB,'DELETE FROM run WHERE id=?',run).run()
+  }
+})
+
 test("the workspace inbox serves retained findings, checks live grants, and links committed guide pages", async () => {
   const { registerReviews } = await import("../src/reviews");
   const routed = new Hono<Service>();

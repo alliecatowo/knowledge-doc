@@ -146,6 +146,23 @@ export async function repositoryClient(
   });
   return client(creds.token);
 }
+// A distinct App signs this token. The core installation can never supply Pages permissions.
+export async function pagesPublisher(env: Bindings, repo: string, name: string, write = false) {
+  if (!env.PAGES_PUBLISHER_APP_ID || !env.PAGES_PUBLISHER_PRIVATE_KEY ||
+      env.PAGES_PUBLISHER_APP_ID === env.GITHUB_APP_ID) throw denied()
+  const companion = {...env, GITHUB_APP_ID: env.PAGES_PUBLISHER_APP_ID, GITHUB_APP_PRIVATE_KEY: env.PAGES_PUBLISHER_PRIVATE_KEY}
+  const app = await appClient(companion)
+  const installation = await app<Installation>(ghRepoPath(name) + "/installation")
+  if (installation.suspended_at || String(installation.app_id) !== companion.GITHUB_APP_ID ||
+      installation.permissions?.pages !== "write" || installation.permissions?.administration !== "write" ||
+      !installation.permissions?.contents) throw denied()
+  const token = await appAuth(companion)({
+    type: "installation", installationId: installation.id, repositoryIds: [Number(repo)],
+    permissions: write ? {pages:"write",administration:"write",contents:"read"} : {pages:"read",contents:"read"},
+  }).catch(() => { throw denied() })
+  return {git:client(token.token), installation:String(installation.id)}
+}
+
 export async function verifyInstallation(
   env: Bindings,
   userId: string,

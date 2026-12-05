@@ -12,6 +12,8 @@ export interface Bindings extends BillingBindings, InferenceBindings {
   HOSTED_AI_ENABLED?: string;
   APP_ORIGIN?: string;
   RELEASE_SHA?: string;
+  PAGES_PUBLISHER_APP_ID?: string;
+  PAGES_PUBLISHER_PRIVATE_KEY?: string;
   GITHUB_APP_SLUG?: string;
   GITHUB_APP_ID?: string;
   GITHUB_APP_PRIVATE_KEY?: string;

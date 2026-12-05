@@ -23,7 +23,7 @@ const knownTables = new Set((
   'run proposal webhook_receipt job audit data_job deletion_tombstone billing_customer billing_projection ' +
   'checkout_attempt stripe_receipt invitation finding_decision spend_limit usage_reservation creation_request ' +
   'github_feedback inference_credential inference_grant inference_consent inference_effect ' +
-  'hosted_review reader_credential scheduled_review_grant ' +
+  'hosted_review reader_credential scheduled_review_grant pages_publication ' +
   'd1_migrations _cf_KV _cf_METADATA sqlite_sequence sqlite_stat1 sqlite_stat4'
 ).split(' '))
 
