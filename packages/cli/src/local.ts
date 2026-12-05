@@ -77,8 +77,10 @@ interface Entry {
   id: string;
   mode: string;
 }
-function inventory(root: string, sha: string, origin: Snapshot["origin"]): Entry[] {
-  const output = git(root, origin === "commit" ? ["ls-tree", "-rz", sha] : ["ls-files", "--stage", "-z"]);
+function inventory(root: string, revision: string, paths: readonly string[] = []): Entry[] {
+  const origin = revision === "index" || revision === "worktree" ? revision : "commit";
+  const command = origin === "commit" ? ["ls-tree", "-rz", revision] : ["ls-files", "--stage", "-z"];
+  const output = git(root, [...command, "--", ...paths]);
   const entries = utf8
     .decode(output)
     .split("\0")
@@ -93,7 +95,7 @@ function inventory(root: string, sha: string, origin: Snapshot["origin"]): Entry
     });
   if (origin === "worktree") {
     const newPaths = utf8
-      .decode(git(root, ["ls-files", "--others", "--exclude-standard", "-z"]))
+      .decode(git(root, ["ls-files", "--others", "--exclude-standard", "-z", "--", ...paths]))
       .split("\0")
       .filter((p) => /\.mdx?$/.test(p) && safePath(p));
     for (const path of newPaths) entries.push({ path, id: "", mode: "100644" });
@@ -114,12 +116,11 @@ function readLocal(root: string, data: Record<string, unknown>) {
 }
 function readEntries(
   root: string,
-  sha: string,
   origin: Snapshot["origin"],
   entries: Entry[],
   select: (p: string) => boolean,
   policy?: Policy,
-): Snapshot {
+): Omit<Snapshot, "sha"> {
   const files: SourceFile[] = [],
     paths = new Set(entries.map((e) => e.path)),
     limitations: NonNullable<Snapshot["limitations"]> = [];
@@ -197,11 +198,11 @@ function readEntries(
       offset += Number(n) + 1;
     }
   }
-  return { sha, origin, files, paths: [...paths], limitations };
+  return { origin, files, paths: [...paths], limitations };
 }
-function trustedPolicy(root:string,sha:string,entries:Entry[]){
-  const config=readEntries(root,sha,"commit",entries,p=>policyName.test(p));
-  if(config.limitations?.length)throw new Error("trusted_policy_unreadable");
+function trustedPolicy(root: string, entries: Entry[]) {
+  const config = readEntries(root, "commit", entries, (p) => policyName.test(p));
+  if (config.limitations?.length) throw new Error("trusted_policy_unreadable");
   return readPolicy(config.files);
 }
 export function localPolicy(rootArg: string, reference = "worktree") {
@@ -212,9 +213,10 @@ export function localPolicy(rootArg: string, reference = "worktree") {
     if (result.skipped.length) throw new Error("policy_unreadable");
     files = result.files;
   } else {
-    const commit = resolveCommit(root, reference === "index" ? "HEAD" : reference);
     const origin = reference === "index" ? "index" : "commit";
-    const config = readEntries(root, commit, origin, inventory(root,commit,origin), p => POLICY_PATHS.includes(p));
+    const revision = origin === "index" ? "index" : resolveCommit(root, reference);
+    const entries = inventory(root, revision, POLICY_PATHS);
+    const config = readEntries(root, origin, entries, (p) => POLICY_PATHS.includes(p));
     if (config.limitations?.length) throw new Error("policy_unreadable");
     files = config.files;
   }
@@ -222,7 +224,7 @@ export function localPolicy(rootArg: string, reference = "worktree") {
 }
 export function inspectLocal(rootArg:string){
   const root=repositoryRoot(rootArg),sha=resolveCommit(root,"HEAD");
-  return policyDigest(trustedPolicy(root,sha,inventory(root,sha,"commit")));
+  return policyDigest(trustedPolicy(root, inventory(root, sha, POLICY_PATHS)));
 }
 export function capture(rootArg: string, baseRef?: string, headRef = "HEAD") {
   const root = repositoryRoot(rootArg);
@@ -240,12 +242,15 @@ export function capture(rootArg: string, baseRef?: string, headRef = "HEAD") {
     try { git(root, ["cat-file", "-e", baseSha + "^{commit}"]); }
     catch { throw new Error("missing_trusted_base_fetch_and_retry"); }
   } else baseSha = headSha;
-  const baseEntries=inventory(root,baseSha,"commit");
-  const policy=trustedPolicy(root,baseSha,baseEntries);
-  const select=(p:string)=>policyName.test(p)||inScope(p,policy.docs)||inScope(p,policy.source);
-  const base=readEntries(root,baseSha,"commit",baseEntries,select,policy);
-  const head=origin==="commit"&&baseSha===headSha?base:readEntries(root,headSha,origin,inventory(root,headSha,origin),select,policy);
-  return {policy,base,head};
+  const baseEntries = inventory(root, baseSha);
+  const policy = trustedPolicy(root, baseEntries);
+  const select = (p: string) => policyName.test(p) || inScope(p, policy.docs) || inScope(p, policy.source);
+  const base = { sha: baseSha, ...readEntries(root, "commit", baseEntries, select, policy) };
+  const head = origin === "commit" && baseSha === headSha ? base : {
+    sha: headSha,
+    ...readEntries(root, origin, inventory(root, origin === "commit" ? headSha : origin), select, policy),
+  };
+  return {policy, base, head};
 }
 export async function checkLocal(root: string, base?: string, head?: string) {
   return evaluate(capture(root, base, head));

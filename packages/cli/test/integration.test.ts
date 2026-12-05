@@ -256,3 +256,37 @@ test("a repository policy can be initialized, reviewed by revision and validated
   writeFileSync(join(root,".github","docs-maintenance.yml"),"secret_key: example\n")
   assert.equal(cli(root,"config","validate").status,2)
 })
+
+test("index policy is available before the first commit and reads the staged blob", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "doc-first-policy-"));
+  t.after(() => rmSync(root, {recursive: true, force: true}));
+  git(root, "init", "-q", "--template=");
+  assert.equal(cli(root, "init", "--write").status, 0);
+  const current = cli(root, "config", "validate", "--format", "json");
+  assert.equal(current.status, 0, current.stderr);
+  const starter = JSON.parse(current.stdout);
+  git(root, "add", "docs-maintenance.yaml");
+  const staged = cli(root, "config", "show", "--head", "index", "--format", "json");
+  assert.equal(staged.status, 0, staged.stderr);
+  assert.deepEqual(JSON.parse(staged.stdout), starter);
+
+  writeFileSync(join(root, "docs-maintenance.yaml"), JSON.stringify({ ...starter.config, enabled: false }));
+  const tracked = cli(root, "config", "show", "--head", "index", "--format", "json");
+  assert.equal(tracked.status, 0, tracked.stderr);
+  assert.deepEqual(JSON.parse(tracked.stdout), starter);
+  assert.equal(JSON.parse(cli(root, "config", "show", "--format", "json").stdout).config.enabled, false);
+  assert.equal(cli(root, "config", "show", "--head", "HEAD").status, 2);
+
+  // A conflict outside the policy paths does not change the staged policy. A conflict inside does.
+  const blob = git(root, "rev-parse", ":docs-maintenance.yaml");
+  function conflicts(path: string) {
+    const rows = [`0 ${"0".repeat(blob.length)}`, `100644 ${blob} 1`, `100644 ${blob} 2`];
+    execFileSync("git", ["-C", root, "update-index", "--index-info"], {
+      input: rows.map((row) => row + "\t" + path + "\n").join(""),
+    });
+  }
+  conflicts("unrelated.md");
+  assert.deepEqual(JSON.parse(cli(root, "config", "show", "--head", "index", "--format", "json").stdout), starter);
+  conflicts("docs-maintenance.yaml");
+  assert.match(cli(root, "config", "validate", "--head", "index").stderr, /unresolved_index_conflict/);
+});
