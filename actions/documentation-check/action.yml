@@ -1,16 +1,32 @@
 name: Repository documentation check
-description: Evaluate immutable Git snapshots with the trusted deterministic CLI.
+description: Evaluate immutable Git objects under the repository's trusted policy.
 inputs:
   base:
-    description: Full SHA of the trusted base commit, present in the checkout
-    required: true
+    description: Optional full SHA of the trusted base, overriding the event base
+    required: false
   head:
-    description: Full SHA to evaluate, present in the checkout
-    required: true
+    description: Optional full SHA to evaluate, overriding the event head
+    required: false
+  path:
+    description: Repository checkout directory relative to GITHUB_WORKSPACE
+    default: .
+    required: false
 outputs:
   report:
-    description: Path to the JSON evaluation report on the runner
+    description: Runner-local path to the canonical evaluation report
     value: ${{ steps.check.outputs.report }}
+  status:
+    description: pass, warn, fail, incomplete, or error
+    value: ${{ steps.check.outputs.status }}
+  exit-code:
+    description: Original deterministic gate exit code
+    value: ${{ steps.check.outputs.exit-code }}
+  finding-count:
+    description: Number of findings at the evaluated revision
+    value: ${{ steps.check.outputs.finding-count }}
+  policy-digest:
+    description: SHA-256 of the verified effective policy, empty when evaluation fails before resolution
+    value: ${{ steps.check.outputs.policy-digest }}
 runs:
   using: composite
   steps:
@@ -18,26 +34,22 @@ runs:
       with:
         node-version: '24.22.2'
         package-manager-cache: false
-    - name: Install trusted analysis dependencies
+    - name: Install the isolated checker
       shell: bash
       working-directory: ${{ github.action_path }}
+      env:
+        CHECK_REPOSITORY_PATH: ${{ inputs.path }}
       run: |
         set -eu
+        node run.mjs --verify-layout
         cd ../..
         npm exec --yes --package=pnpm@12.18.0 -- pnpm --filter @doc-maintain/cli... install --frozen-lockfile --ignore-scripts
-    - name: Evaluate changed contracts and documentation
+    - name: Evaluate repository documentation
       id: check
       shell: bash
       working-directory: ${{ github.action_path }}
       env:
-        BASE_OID: ${{ inputs.base }}
-        HEAD_OID: ${{ inputs.head }}
-      run: |
-        set -eu
-        [[ "$BASE_OID" =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ ]]
-        [[ "$HEAD_OID" =~ ^([a-f0-9]{40}|[a-f0-9]{64})$ ]]
-        report=$(mktemp "$RUNNER_TEMP/doc-evaluation.XXXXXXXX")
-        echo "report=$report" >> "$GITHUB_OUTPUT"
-        node ../../packages/cli/src/main.ts check --root "$GITHUB_WORKSPACE" --base "$BASE_OID" --head "$HEAD_OID" --format json > "$report" || status=$?
-        node -e 'const r=JSON.parse(require("node:fs").readFileSync(process.argv[1])); console.log(r.status+" · "+r.finding_ids.length+" findings")' "$report"
-        exit "${status:-0}"
+        CHECK_BASE: ${{ inputs.base }}
+        CHECK_HEAD: ${{ inputs.head }}
+        CHECK_REPOSITORY_PATH: ${{ inputs.path }}
+      run: node run.mjs

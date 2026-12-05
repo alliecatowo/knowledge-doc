@@ -226,14 +226,19 @@ export function inspectLocal(rootArg:string){
   const root=repositoryRoot(rootArg),sha=resolveCommit(root,"HEAD");
   return policyDigest(trustedPolicy(root, inventory(root, sha, POLICY_PATHS)));
 }
-export function capture(rootArg: string, baseRef?: string, headRef = "HEAD") {
+export function capture(rootArg: string, baseRef?: string, headRef = "HEAD",
+  comparison?: { policyRef: string; exactBase: boolean }) {
   const root = repositoryRoot(rootArg);
   const origin = headRef === "index" || headRef === "worktree" ? headRef : "commit";
   const headSha = resolveCommit(root, origin === "commit" ? headRef : "HEAD");
   let baseSha: string;
   if (baseRef) {
     const requested = resolveCommit(root, baseRef);
-    baseSha = git(root, ["merge-base", requested, headSha]).toString().trim();
+    if (comparison?.exactBase) baseSha = requested;
+    else {
+      baseSha = git(root, ["merge-base", ...(comparison ? ["--all"] : []), requested, headSha]).toString().trim();
+      if (!oid.test(baseSha)) throw new Error("unavailable_or_ambiguous_merge_base");
+    }
   } else if (origin === "commit") {
     // Walk the immutable commit header. Revision walking hides a real parent at
     // shallow-clone boundaries and could otherwise compare a commit with itself.
@@ -243,14 +248,17 @@ export function capture(rootArg: string, baseRef?: string, headRef = "HEAD") {
     catch { throw new Error("missing_trusted_base_fetch_and_retry"); }
   } else baseSha = headSha;
   const baseEntries = inventory(root, baseSha);
-  const policy = trustedPolicy(root, baseEntries);
+  const policySha = comparison ? resolveCommit(root, comparison.policyRef) : baseSha;
+  const policyEntries = policySha === baseSha ? baseEntries : inventory(root, policySha, POLICY_PATHS);
+  const policy = trustedPolicy(root, policyEntries);
+  const policyPath = policyEntries.find(entry => POLICY_PATHS.includes(entry.path))?.path ?? null;
   const select = (p: string) => policyName.test(p) || inScope(p, policy.docs) || inScope(p, policy.source);
   const base = { sha: baseSha, ...readEntries(root, "commit", baseEntries, select, policy) };
   const head = origin === "commit" && baseSha === headSha ? base : {
     sha: headSha,
     ...readEntries(root, origin, inventory(root, origin === "commit" ? headSha : origin), select, policy),
   };
-  return {policy, base, head};
+  return {policy, policyPath, base, head};
 }
 export async function checkLocal(root: string, base?: string, head?: string) {
   return evaluate(capture(root, base, head));
