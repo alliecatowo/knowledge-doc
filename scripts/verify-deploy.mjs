@@ -8,7 +8,7 @@ for(const path of ['/','/pricing','/workspace']){
   const page=await fetch(origin+path)
   assert.equal(page.status,200,path);assert.match(page.headers.get('content-type'),/text\/html/)
   assert.match(page.headers.get('content-security-policy')||'',/frame-ancestors 'none'/)
-  const markup=await page.text(), entry=markup.match(/<script[^>]*type="module"[^>]*src="([^"]+)"/)?.[1]
+  const markup=await page.text(), entry=markup.match(/<script\b[^>]*type="module"[^>]*\bsrc="([^"]+)"/i)?.[1]
   assert.ok(entry,path+' module entry');assert.equal((await fetch(new URL(entry,origin))).status,200)
 }
 const handbook=await fetch(origin+'/docs/policy')
@@ -17,10 +17,10 @@ assert.match(handbook.headers.get('content-security-policy')||'',/script-src 'se
 const handbookMarkup=await handbook.text()
 assert.match(handbookMarkup,/<title>Configure repository policy \| Knowledge Doc<\/title>/)
 assert.match(handbookMarkup,/href="\/workspace" target="_self"/)
-const scripts=[...handbookMarkup.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)]
+const scripts=[...handbookMarkup.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)]
 assert.ok(scripts.length)
 for(const [,attributes,body] of scripts){
-  const script=attributes.match(/src="([^"]+)"/)?.[1]
+  const script=attributes.match(/\bsrc\s*=\s*"([^"]+)"/i)?.[1]
   assert.ok(script?.startsWith('/docs/assets/') && !body.trim())
   const asset=await fetch(origin+script)
   assert.equal(asset.status,200,script)

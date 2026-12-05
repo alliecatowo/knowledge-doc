@@ -36,7 +36,12 @@ test('authorized indexing uses exact cosine retrieval, caches vectors only, and 
   const binding = {
     run: async (_: string, { text }: { text: string[] }) => {
       dispatched++
-      return { data: text.map((_, i) => Array.from({ length: 768 }, (_, j) => (j === i ? 1 : 0))) }
+      return {
+        data: text.map((value) => {
+          const axis = /install|register an account/i.test(value) ? 1 : /getUser/.test(value) ? 2 : 3
+          return Array.from({ length: 768 }, (_, j) => (j === axis ? 1 : 0))
+        }),
+      }
     },
   } as unknown as Ai
   const bucket = {
@@ -60,6 +65,8 @@ test('authorized indexing uses exact cosine retrieval, caches vectors only, and 
   assert.equal((await first.semantic('other-tenant')).length, 0)
   assert.ok((await first.semantic(ref)).every((p) => p.id !== ref && context.excerpts.includes(p)))
   assert.ok(!('write' in first))
+  const setup = await indexEvidence(binding, context.excerpts, context.graph!, 'setup', check, cache)
+  assert.equal(setup.initial[0].path, 'docs/setup.md')
   const calls = dispatched
   await indexEvidence(binding, context.excerpts, context.graph!, 'usage', check, cache)
   assert.equal(dispatched, calls)

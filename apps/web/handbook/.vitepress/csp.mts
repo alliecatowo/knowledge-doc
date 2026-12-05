@@ -10,8 +10,8 @@ export async function externalizeBootScripts(directory: string) {
     const file = join(directory, name)
     const html = await readFile(file, 'utf8')
     const scripts = new Map<string,string>()
-    const updated = html.replace(/<script([^>]*)>([\s\S]*?)<\/script>/g, (tag, attrs: string, body: string) => {
-      if (!body.trim() || /\bsrc=|type="application\//.test(attrs)) return tag
+    const updated = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi, (tag, attrs: string, body: string) => {
+      if (!body.trim() || /\bsrc\s*=|\btype\s*=\s*"application\//i.test(attrs)) return tag
       const asset = 'boot-' + createHash('sha256').update(body).digest('hex').slice(0,20) + '.js'
       scripts.set(asset,body)
       return '<script' + attrs + ' src="/docs/assets/' + asset + '"></script>'

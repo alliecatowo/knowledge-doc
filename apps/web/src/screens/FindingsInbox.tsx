@@ -1,5 +1,5 @@
 import { useEffect, useReducer, useState } from 'react'
-import { ArrowUpRight, BookOpen, CircleDot, Search, Sparkles } from 'lucide-react'
+import { ArrowUpRight, BookOpen, Search } from 'lucide-react'
 import { api, date, human, wsPath, type Model } from '../lib/api'
 import { Link } from '../lib/nav'
 import { Badge, Empty, Fault, Loading } from '../components/common'
@@ -55,23 +55,44 @@ export function FindingsInbox({workspace, repoLink}: {workspace:string; repoLink
     (f.summary+' '+f.repository_name+' '+f.evidence.map(e=>e.path).join(' ')).toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a,b)=>b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id))
   const waiting = page.repositories.filter(r=>r.incomplete || !['pass','warn','fail'].includes(r.assessment))
-  return <section className="panel section-body findings-inbox" aria-label="Workspace findings">
-    <div className="inbox-title"><div><h2>Documentation inbox</h2><p>Review findings from the latest assessment and AI reviews for each repository.</p></div>
-      <button className="text-link" onClick={refresh}>Refresh inbox</button></div>
-    <div className="inbox-filters"><label>Finding source<select value={origin} onChange={e=>setOrigin(e.target.value)}>
-      <option value="all">All sources</option><option value="deterministic">Repository checks</option><option value="ai">AI reviews</option></select></label>
-      <label><span><Search size={14}/> Search findings</span><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Finding, repository or file"/></label></div>
-    <p className="help" role="status">{items.length} {items.length===1?'finding':'findings'} · {page.repositories.length} accessible {page.repositories.length===1?'repository':'repositories'}{!page.done && ' · Loading more repositories…'}</p>
-    {items.map(f => <article className="inbox-item" key={f.repository_id+'/'+f.run_id+'/'+f.origin+'/'+f.id}>
-      <div className="inbox-meta">{f.origin!=='deterministic' ? <span><Sparkles size={14}/>{f.origin==='hosted_ai'?'Included AI':'Your provider'} · {human(f.status)}</span> : <span><CircleDot size={14}/>Repository check</span>}
-        {f.severity && <Badge value={f.severity}/>}<Link href={repoLink(f.repository_id,'overview')}>{f.repository_name}</Link><time dateTime={f.created_at}>{date(f.created_at)}</time></div>
-      <h3>{f.summary}</h3><p>{f.detail}</p>
-      <ul className="inbox-evidence" aria-label="Evidence at revision">{f.evidence.map((e,i)=><li key={i}><a href={evidenceLink(f.repository_name,e.commit_sha,e.path,e.locator)} target="_blank" rel="noreferrer">
-        <BookOpen size={14}/>{e.path} · {e.locator}<ArrowUpRight size={13}/></a></li>)}</ul>
-      <Link className="text-link" href={repoLink(f.repository_id,f.origin!=='deterministic'?'ai':'findings') +
-        (f.origin==='deterministic'?'&finding='+encodeURIComponent(f.id)+'&run='+encodeURIComponent(f.run_id):'')}>
-        {f.origin!=='deterministic'?'Open AI review':'Review finding and actions'}</Link>
-    </article>)}
+  return <section className="findings-inbox" aria-label="Documentation findings">
+    <div className="inbox-filters">
+      <label>Source<select value={origin} onChange={event => setOrigin(event.target.value)}>
+        <option value="all">All sources</option><option value="deterministic">Repository checks</option><option value="ai">AI reviews</option>
+      </select></label>
+      <label><span><Search size={14} aria-hidden /> Search findings</span>
+        <input value={query} onChange={event => setQuery(event.target.value)} placeholder="Finding, repository or file"/>
+      </label>
+      <button className="text-link" onClick={refresh}>Refresh findings</button>
+    </div>
+    <p className="help" role="status">{items.length} {items.length === 1 ? 'finding' : 'findings'} across {page.repositories.length} {page.repositories.length === 1 ? 'repository' : 'repositories'}{!page.done && ' · Loading more repositories…'}</p>
+    {items.length > 0 && <ul className="findings-list">{items.map(f => {
+      const deterministic = f.origin === 'deterministic'
+      const details = repoLink(f.repository_id, deterministic ? 'findings' : 'ai') +
+        (deterministic ? '&finding=' + encodeURIComponent(f.id) + '&run=' + encodeURIComponent(f.run_id) : '')
+      return <li key={f.repository_id+'/'+f.run_id+'/'+f.origin+'/'+f.id}>
+        <details className="finding-disclosure">
+          <summary>
+            <div>
+              <strong>{f.summary}</strong>
+              <small>{f.repository_name} · {deterministic ? 'Repository check' : f.origin === 'hosted_ai' ? 'Included AI' : 'Your provider'}</small>
+            </div>
+            <div className="inbox-meta">
+              {f.severity && <Badge value={f.severity} />}
+              <time dateTime={f.created_at}>{date(f.created_at)}</time>
+            </div>
+          </summary>
+          <div className="finding-disclosure-detail">
+            <p>{f.detail}</p>
+            {f.evidence.length > 0 && <ul className="inbox-evidence" aria-label="Evidence at revision">{f.evidence.map((e,i) =>
+              <li key={i}><a href={evidenceLink(f.repository_name,e.commit_sha,e.path,e.locator)} target="_blank" rel="noreferrer">
+                <BookOpen size={14} aria-hidden />{e.path} · {e.locator}<ArrowUpRight size={13} aria-hidden />
+              </a></li>)}</ul>}
+            <Link className="text-link" href={details}>{deterministic ? 'Review finding' : 'Open AI review'}</Link>
+          </div>
+        </details>
+      </li>
+    })}</ul>}
     {!items.length && page.done && <Empty title={page.data.length ? 'No findings match your filter' : 'No current findings'}>
       {page.data.length ? 'Change the source or search terms to see more findings.' : 'A completed assessment or an AI review adds findings here when it identifies documentation to review.'}
     </Empty>}

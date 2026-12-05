@@ -2180,6 +2180,8 @@ export interface components {
                 /** @constant */
                 fallback?: false;
                 max_cost_usd_per_run?: number;
+                /** @description Set false to prohibit interactive hosted embedding of repository passages. Enabling the option still requires administrator approval of the exact corpus for each review. */
+                repository_index?: boolean;
                 /** @default 1 */
                 max_units_per_run: number;
             };

@@ -320,6 +320,30 @@ test('billing refuses an unexpected redirect destination', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Free plan' })).toBeVisible()
 })
 
+test('the findings inbox expands only the selected item and links to cited evidence', async ({ page }) => {
+  await account(page)
+  await page.route('**/workspaces/' + workspace + '/findings', route => route.fulfill({ json: {
+    repositories: [{ id: repo, full_name: 'example/library', assessment: 'warn', incomplete: false }],
+    data: [{
+      id: 'finding-1', repository_id: repo, repository_name: 'example/library', run_id: 'run-1',
+      created_at: '2026-12-03T12:00:00Z', origin: 'deterministic', status: 'verified_drift', severity: 'medium',
+      summary: 'Install guide links to a removed file', detail: 'The old configuration guide moved.', rule: 'docs.links',
+      evidence: [{ path: 'docs/install.md', commit_sha: 'b'.repeat(40), locator: 'L12' }],
+    }],
+    next_cursor: null,
+  } }))
+  await page.setViewportSize({ width: 320, height: 800 })
+  await page.goto('/workspace?workspace=' + workspace + '&view=findings')
+  const finding = page.locator('summary').filter({ hasText: 'Install guide links to a removed file' })
+  const evidence = page.getByRole('link', { name: 'docs/install.md · L12' })
+  await expect(finding).toBeVisible()
+  await expect(evidence).not.toBeVisible()
+  await finding.press('Enter')
+  await expect(evidence).toHaveAttribute('href', /github\.com\/example\/library\/blob\/b{40}\/docs\/install\.md#L12$/)
+  await expect(page.getByRole('link', { name: 'Review finding' })).toHaveAttribute('href', /tab=findings&finding=finding-1&run=run-1$/)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+})
+
 test('phone repository navigation opens runs and the incomplete report', async ({ page }) => {
   await account(page)
   await page.setViewportSize({ width: 320, height: 800 })

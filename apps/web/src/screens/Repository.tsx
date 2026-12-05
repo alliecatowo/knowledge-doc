@@ -390,7 +390,7 @@ export function Repository({
   const areas = [
     { label: 'Overview', tabs: ['overview'] },
     { label: 'Review', tabs: ['findings', 'ai', 'proposals', 'runs'] },
-    { label: 'Content', tabs: admin ? ['map', 'authoring'] : ['map'] },
+    { label: 'Documentation', tabs: admin ? ['map', 'authoring'] : ['map'] },
     { label: 'Settings', tabs: admin ? ['policy', 'access'] : ['policy'] },
   ]
   const currentArea = areas.find(area => area.tabs.includes(tab)) ?? areas[0]

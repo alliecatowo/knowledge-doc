@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowUpRight, BookOpen, Folder } from 'lucide-react'
+import { ArrowUpRight, BookOpen, ChevronRight, Folder } from 'lucide-react'
 import { Fault, Loading, Empty } from '../components/common'
 import { useResource, type Model } from '../lib/api'
 import { Link, useRoute } from '../lib/nav'
@@ -21,9 +21,9 @@ function directories(paths:string[]) {
 function DirectoryTree({tree,selected,href,prefix=''}:{tree:Directory;selected?:string;href:(path:string)=>string;prefix?:string}) {
   return <ul className="directory-tree">
     {tree.pages.map(path=><li key={path}><Link aria-current={path===selected?'page':undefined} href={href(path)}>
-      <BookOpen size={13}/>{path.split('/').at(-1)}</Link></li>)}
+      <BookOpen size={16} aria-hidden /><span>{path.split('/').at(-1)}</span></Link></li>)}
     {[...tree.folders].map(([label,folder])=><li key={label}><details open={selected?.startsWith(prefix+label+'/')||undefined}>
-      <summary><Folder size={14}/> {label}</summary><DirectoryTree tree={folder} selected={selected} href={href} prefix={prefix+label+'/'}/></details></li>)}
+      <summary><ChevronRight className="directory-disclosure" size={15} aria-hidden /><Folder size={16} aria-hidden /><span>{label}</span></summary><DirectoryTree tree={folder} selected={selected} href={href} prefix={prefix+label+'/'}/></details></li>)}
   </ul>
 }
 export function DocumentationMap({base,repository,tabLink}:{base:string;repository:string;tabLink:string}) {

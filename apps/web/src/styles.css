@@ -2451,3 +2451,9 @@ html[data-theme='dark'] .logo .brand-dark {
 .settings-local-provider { margin-top: 22px; border-top: 1px solid var(--line); padding-top: 18px; }
 .settings-local-provider h2 { font-size: 1.08rem; }
 .settings-local-provider p { margin: 5px 0 9px; color: var(--muted); }
+
+.sidebar { overflow-y: auto; }
+@media (max-width: 390px) {
+  .workspace-top > svg,
+  .workspace-top > span:nth-of-type(2) { display: none; }
+}

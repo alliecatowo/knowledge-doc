@@ -472,12 +472,16 @@ async function performReview(
         dispatched = true
       }, graph, cache, async () => { await recheck() })
     }
-    await settleUsage(env, r.workspace_id, reviewId, cost)
+    // Native providers may already have incurred an actual charge. Included units pay
+    // for a retained result, so their settlement belongs in the same transaction.
+    if (native) await settleUsage(env, r.workspace_id, reviewId, cost)
     const results = await env.DB.batch([
       sql(
         env.DB,
         `UPDATE hosted_review SET state='completed',cost_micro_usd=?,findings_json=? WHERE id=? AND state='dispatched'
-        AND expires_at>? AND EXISTS(SELECT 1 FROM repository WHERE id=? AND workspace_id=? AND generation=? AND source_sha=? AND policy_digest=? AND state IN ('active','preview'))`,
+        AND expires_at>? AND EXISTS(SELECT 1 FROM repository WHERE id=? AND workspace_id=? AND generation=? AND source_sha=? AND policy_digest=? AND state IN ('active','preview'))
+        AND EXISTS(SELECT 1 FROM usage_reservation u WHERE u.workspace_id=hosted_review.workspace_id
+          AND u.effect_id=hosted_review.id AND u.status=? AND u.billing_kind=?)`,
         cost,
         JSON.stringify(findings),
         reviewId,
@@ -487,8 +491,16 @@ async function performReview(
         r.generation,
         data.head_sha,
         r.policy_digest,
+        native ? 'settled' : 'reserved',
+        native ? 'byok' : 'hosted',
       ),
-      audit(env.DB, r.workspace_id, actor, 'hosted_review.completed', reviewId),
+      sql(env.DB, `UPDATE usage_reservation SET status='settled',actual_cost=0
+        WHERE workspace_id=? AND effect_id=? AND billing_kind='hosted' AND status='reserved'
+        AND EXISTS(SELECT 1 FROM hosted_review h WHERE h.id=usage_reservation.effect_id
+          AND h.workspace_id=usage_reservation.workspace_id AND h.state='completed')`, r.workspace_id, reviewId),
+      sql(env.DB, `INSERT INTO audit(id,workspace_id,actor_id,action,resource_id,at)
+        SELECT ?,workspace_id,?,'hosted_review.completed',id,? FROM hosted_review
+        WHERE workspace_id=? AND id=? AND state='completed'`, id(), actor, now(), r.workspace_id, reviewId),
     ])
     if (!results[0].meta.changes) throw stale()
     await authorizeRepo(env, r.workspace_id, r.id, actor, 'read')
@@ -521,9 +533,9 @@ async function performReview(
     await env.DB.batch([
       sql(env.DB, "UPDATE hosted_review SET state=? WHERE id=? AND state='dispatched'", endState, reviewId),
       sql(env.DB, `UPDATE usage_reservation SET status='released',actual_cost=NULL
-        WHERE workspace_id=? AND effect_id=? AND billing_kind='hosted' AND EXISTS
+        WHERE workspace_id=? AND effect_id=? AND billing_kind='hosted' AND status='reserved' AND NOT EXISTS
         (SELECT 1 FROM hosted_review h WHERE h.id=usage_reservation.effect_id AND h.workspace_id=usage_reservation.workspace_id
-         AND h.provider='cloudflare' AND h.state IN ('failed','uncertain'))`, r.workspace_id, reviewId),
+         AND h.state='completed')`, r.workspace_id, reviewId),
     ])
     if (error instanceof Fault && [403, 404, 409].includes(error.status)) throw error
     throw unavailable(
