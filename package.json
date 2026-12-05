@@ -24,6 +24,7 @@
     "eslint": "9.39.1",
     "globals": "16.5.0",
     "miniflare": "5.20261104.0-beta",
+    "parse5": "8.1.1",
     "tsx": "4.23.14",
     "typescript": "5.9.3",
     "typescript-eslint": "8.74.0",

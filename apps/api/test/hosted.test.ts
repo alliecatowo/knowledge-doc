@@ -500,7 +500,8 @@ test("the workspace inbox serves retained findings, checks live grants, and link
     assert.equal((await (await callEdit()).json() as {id:string}).id,proposed.id);
     const draftRoute=root+"/repos/"+repo.id+"/proposals/"+proposed.id;
     const diff=await (await routed.request(draftRoute+"/patch",{},env)).text();
-    assert.ok(diff.includes("+"+replacement));
+    assert.deepEqual(diff.split("\n").filter(line => /^[+-](?![+-]{2} )/.test(line)), ["-"+original,"+"+replacement]);
+    assert.ok(diff.includes(" # Client reference"));
     assert.equal((await routed.request(draftRoute+"/publish",{method:"POST",headers:{"If-Match":'"0"',"Content-Type":"application/json","Idempotency-Key":"no-automatic-write"},
       body:JSON.stringify({expected_head_sha:main,policy_digest:current.policy_digest,proposal_digest:"0".repeat(64)})},env)).status>=400,true);
     const approvedInbox=await (await routed.request(root+"/findings",{},env)).json() as {data:{origin:string;id:string}[]};
