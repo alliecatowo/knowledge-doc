@@ -8172,6 +8172,10 @@
           "config": {
             "$ref": "./docs-maintenance.schema.json"
           },
+          "policy_comparison_only": {
+            "type": "boolean",
+            "description": "This change was compared with its parent policy. The merged revision receives a separate read-only assessment."
+          },
           "policy_file": {
             "type": [
               "string",

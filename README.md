@@ -8,6 +8,11 @@ Knowledge Doc helps maintainers find the documentation that needs to change with
 
 Paste an old function signature, its replacement, and a Markdown guide into the browser checker. The shared engine runs on your device. Try adding a required parameter, then apply the suggested guide revision and check again. Unsupported inputs produce an explicit coverage limitation.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/workspace-dark.png">
+  <img src="docs/images/workspace-light.png" alt="The workspace lists a synthetic repository in preview and its recent GitHub activity." width="960">
+</picture>
+
 ## Use the CLI
 
 Install [mise](https://mise.jdx.dev/), then run these commands in a trusted clone.

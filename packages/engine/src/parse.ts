@@ -4,7 +4,7 @@ import { parser as markdown } from "@lezer/markdown";
 import type { SyntaxNode } from "@lezer/common";
 import { packageScripts } from "./manifest.ts";
 import { graphqlFields, openApiOperations } from "./schemas.ts";
-import type { SourceFile } from "./types.ts";
+import type { Policy, SourceFile } from "./types.ts";
 export interface Declaration {
   rule?: "openapi.operation" | "graphql.field" | "manifest.script";
   name: string;
@@ -22,6 +22,17 @@ export function children(node: SyntaxNode): SyntaxNode[] {
   for (let n = node.firstChild; n; n = n.nextSibling) result.push(n);
   return result;
 }
+export function selectedSourceLanguage(path: string, policy: Policy): boolean {
+  const selected = policy.source.languages;
+  if (!selected) return true;
+  if (path.endsWith(".py")) return selected.includes("python");
+  if (/\.[cm]?ts$/.test(path)) return selected.includes("typescript");
+  if (/\.[cm]?js$/.test(path)) return selected.includes("javascript");
+  if (/\.(?:graphql|gql)$/i.test(path)) return selected.includes("graphql");
+  if (/(?:^|\/)(?:openapi|swagger)(?:[.-][^/]*)?\.(?:json|ya?ml)$/i.test(path)) return selected.includes("openapi");
+  return true;
+}
+
 export function declarations(file: SourceFile): { symbols: Declaration[]; limitation?: string } {
   if (/(?:^|\/)package\.json$/.test(file.path)) return packageScripts(file);
   if (/\.(?:graphql|gql)$/i.test(file.path)) return graphqlFields(file);

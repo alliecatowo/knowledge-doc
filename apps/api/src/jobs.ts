@@ -64,7 +64,7 @@ export async function consume(env: Bindings, jobId: string) {
       updates.push(
         sql(
           env.DB,
-          "UPDATE run SET status=?,error_code=?,completed_at=?,revision=revision+1 WHERE id=? AND status IN ('queued','running')" +
+          "UPDATE run SET status=?,error_code=?,completed_at=?,revision=revision+1,options_json=CASE WHEN mode='configuration' THEN NULL ELSE options_json END WHERE id=? AND status IN ('queued','running')" +
             owned,
           code === "ANALYSIS_INCOMPLETE" ? "incomplete" : "failed",
           code,

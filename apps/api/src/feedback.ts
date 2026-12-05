@@ -1,6 +1,7 @@
 import { authorizeRepo } from "./access";
 import { ghRepoPath, repositoryClient, type Git } from "./github";
 import { getArtifact } from "./runs";
+import type { EvaluationReport, Policy } from "@doc-maintain/engine";
 import {
   denied,
   Fault,
@@ -58,6 +59,13 @@ interface Effect {
   kind: "check" | "dashboard";
   state: string;
   attempts: number;
+}
+export function checkConclusion(report: Pick<EvaluationReport,"completed"|"status">, policy: Policy) {
+  if (report.status === "fail") return "failure";
+  if (!report.completed)
+    return policy.quality_gates?.mode === "required" || policy.quality_gates?.on_incomplete === "fail"
+      ? "action_required" : "neutral";
+  return report.status === "pass" ? "success" : "neutral";
 }
 export async function sendFeedback(env: Bindings, row: Effect) {
   if (env.WRITES_ENABLED !== "true") return;
@@ -137,13 +145,7 @@ export async function sendFeedback(env: Bindings, row: Effect) {
       )
       ?.id.toString();
     if (!external && (await claim(env, row))) {
-      const conclusion = !artifact.report.completed
-        ? "action_required"
-        : artifact.report.status === "fail"
-          ? "failure"
-          : artifact.report.status === "pass"
-            ? "success"
-            : "neutral";
+      const conclusion = checkConclusion(artifact.report, artifact.policy);
       const check = await git<{ id: number }>(root + "/check-runs", "POST", {
         name,
         head_sha: head,
@@ -155,7 +157,9 @@ export async function sendFeedback(env: Bindings, row: Effect) {
           title:
             conclusion === "success"
               ? "Documentation checks passed"
-              : conclusion === "action_required"
+              : conclusion === "failure"
+                ? "Repository policy violation"
+              : !artifact.report.completed
                 ? "Documentation coverage is incomplete"
                 : "Documentation review is available",
           summary:

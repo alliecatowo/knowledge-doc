@@ -65,10 +65,13 @@ async function setup() {
     if (
       mode === 'live' &&
       (!account.charges_enabled ||
+        !account.payouts_enabled ||
+        account.requirements?.disabled_reason ||
+        account.requirements?.past_due?.length ||
         !opt['approved-release'] ||
         !/^[0-9a-f]{40}$/.test(opt['approved-release']))
     )
-      throw new Error('Live checkout requires merchant activation and an approved release commit.')
+      throw new Error('Live checkout requires charges and payouts enabled, no overdue verification or account restriction, and an approved release commit.')
     if (mode === 'live') {
       const health = await fetch(origin + '/api/health')
       if (!health.ok || (await health.json()).release !== opt['approved-release'])

@@ -95,7 +95,7 @@ export function registerReviews(app: Hono<Service>) {
     revision(c, run.revision);
     const result = await sql(
       c.env.DB,
-      "UPDATE run SET status='canceled',revision=revision+1,completed_at=? WHERE id=? AND revision=? AND status IN ('running','queued') RETURNING *",
+      "UPDATE run SET status='canceled',revision=revision+1,completed_at=?,options_json=CASE WHEN mode='configuration' THEN NULL ELSE options_json END WHERE id=? AND revision=? AND status IN ('running','queued') RETURNING *",
       now(),
       run.id,
       run.revision,
@@ -415,6 +415,7 @@ export function registerReviews(app: Hono<Service>) {
       source_sha: a.report.head_sha,
       capabilities: ["static_assessment", "maintenance_proposal"],
       config: a.policy,
+      policy_comparison_only: !!a.policyComparisonOnly,
       policy_file: source.path,
       policy_revision: source.revision,
       policy_file_url: policyUrl,

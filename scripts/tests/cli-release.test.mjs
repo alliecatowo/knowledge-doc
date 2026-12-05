@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -20,7 +20,9 @@ test(
     const build = (suffix) => {
       const out = join(scratch, suffix)
       run('python3', [join(root, 'scripts/build-cli-release.py'), '--out', out])
-      const archive = readdirSync(out).find((f) => f.endsWith('.tar.gz'))
+      const { version } = JSON.parse(readFileSync(join(root, 'packages/cli/package.json'), 'utf8'))
+      assert.match(version, /^\d+\.\d+\.\d+$/)
+      const archive = 'doc-maintain-' + version + '-node24.tar.gz'
       const bytes = readFileSync(join(out, archive))
       const hash = createHash('sha256').update(bytes).digest('hex')
       assert.equal(readFileSync(join(out, archive + '.sha256'), 'utf8'), hash + '  ' + archive + '\n')
@@ -37,11 +39,11 @@ test(
       ),
     )
     const project = join(scratch, 'fixture')
-    run('sh', [join(root, 'fixtures/drift/create-repository.sh'), project])
+    execFileSync(join(root, 'fixtures/drift/create-repository.sh'), [project], { cwd: scratch })
     const expected = JSON.parse(readFileSync(join(root, 'fixtures/drift/report.json'), 'utf8')).report
     const gitOnly = join(scratch, 'git-only')
     mkdirSync(gitOnly)
-    symlinkSync(run('sh', ['-c', 'command -v git']).trim(), join(gitOnly, 'git'))
+    symlinkSync(execFileSync('which', ['git'], { encoding: 'utf8' }).trim(), join(gitOnly, 'git'))
     const check = (head, env) =>
       JSON.parse(
         run(

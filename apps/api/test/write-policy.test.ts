@@ -1,0 +1,88 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { defaultPolicy, type Policy } from '@doc-maintain/engine'
+import { allowedChange, allowedProposal, author } from '../src/authoring'
+import { fixture } from '../../../packages/engine/test/fixture'
+import type { Run } from '../src/types'
+
+test('writer checks classification, reserved files, configured formats and aggregate proposal limits', () => {
+  const change = { path:'docs/reference.md', before:'# Reference\nOld.\n', after:'# Reference\nNew.\n' }
+  assert.equal(allowedChange('maintenance',change,defaultPolicy),true)
+  for(const policy of [
+    {...defaultPolicy,enabled:false},
+    {...defaultPolicy,docs:{...defaultPolicy.docs,protected:['docs/reference.md']}},
+    {...defaultPolicy,docs:{...defaultPolicy.docs,generated:['docs/**']}},
+    {...defaultPolicy,docs:{...defaultPolicy.docs,formats:['mdx']}},
+    {...defaultPolicy,docs:{include:['README.md']}},
+  ]) assert.equal(allowedChange('maintenance',change,policy),false)
+  assert.equal(allowedChange('maintenance',{...change,before:'<!-- @generated -->'},defaultPolicy),false)
+  assert.equal(allowedProposal('maintenance',[change],{...defaultPolicy,pull_requests:{max_changed_lines:1}}),false)
+  assert.equal(allowedChange('configuration',{...change,path:'docs-maintenance.yaml'},{...defaultPolicy,docs:{...defaultPolicy.docs,protected:['docs-maintenance.yaml']}}),false)
+})
+
+test('bootstrap obeys repository output and generator, including when an older artifact supplies another directory', async () => {
+  const head=fixture('head')
+  const policy:Policy={...defaultPolicy,bootstrap:{generator:'zola',output_dir:'handbook'}}
+  const change={path:'outside/content/reference.md',before:null,after:'reference'}
+  assert.equal(allowedChange('bootstrap',change,policy,'outside'),false)
+  assert.equal(allowedChange('bootstrap',{...change,path:'handbook/content/reference.md'},policy,'outside'),true)
+  assert.equal(allowedChange('bootstrap',change,defaultPolicy,'outside'),true)
+  const report={policy_digest:'p'} as Parameters<typeof author>[3]
+  await assert.rejects(author({mode:'bootstrap',options_json:'{"output_dir":"outside"}'} as Run,head,policy,report), /repository policy/)
+})
+
+test('hosted capture refuses oversized blobs before fetching them', async () => {
+  const { snapshots } = await import('../src/snapshot')
+  const head = 'a'.repeat(40), tree = 'b'.repeat(40), config = 'c'.repeat(40), large = 'd'.repeat(40)
+  const text = JSON.stringify({...defaultPolicy, limits:{max_file_bytes:1024}})
+  const entries = [
+    { path:'docs-maintenance.yaml', type:'blob', mode:'100644', sha:config, size:Buffer.byteLength(text) },
+    { path:'docs/reference.md', type:'blob', mode:'100644', sha:large, size:2048 },
+  ]
+  const calls:string[] = []
+  const git = async <T>(path:string):Promise<T> => {
+    calls.push(path)
+    if (path.endsWith('/commits/' + head)) return {sha:head,tree:{sha:tree},parents:[]} as T
+    if (path.endsWith('/trees/' + tree + '?recursive=1')) return {truncated:false,tree:entries} as T
+    if (path.endsWith('/blobs/' + config)) return {sha:config,encoding:'base64',size:Buffer.byteLength(text),content:Buffer.from(text).toString('base64')} as T
+    throw Error('Unrequested blob or API endpoint')
+  }
+  const result = await snapshots(git,'fixture/sample',head)
+  assert.ok(result.head.limitations?.some(l=>l.reason.includes('byte limit')))
+  assert.equal(calls.some(path=>path.endsWith('/blobs/' + large)),false)
+  assert.equal(result.head.files.some(file=>file.path==='docs/reference.md'),false)
+})
+
+test('an incomplete GitHub check retains verified violations and follows repository enforcement mode', async () => {
+  const { checkConclusion } = await import('../src/feedback')
+  const incomplete = { completed:false, status:'incomplete' as const }
+  const gates = {mode:'advisory',scope:'new_drift',baseline:{strategy:'merge_base'},fail_on_severity:['high'],checks:{}}
+  assert.equal(checkConclusion(incomplete,{...defaultPolicy,quality_gates:{...gates,on_incomplete:'warn'}}),'neutral')
+  assert.equal(checkConclusion(incomplete,{...defaultPolicy,quality_gates:{...gates,on_incomplete:'fail'}}),'action_required')
+  assert.equal(checkConclusion(incomplete,{...defaultPolicy,quality_gates:{...gates,mode:'required',on_incomplete:'warn'}}),'action_required')
+  assert.equal(checkConclusion({...incomplete,status:'fail'},defaultPolicy),'failure')
+})
+
+test('hosted byte cap covers unique blob requests across both revisions', async () => {
+  const { snapshots } = await import('../src/snapshot')
+  const head='a'.repeat(40), base='b'.repeat(40), policySha='c'.repeat(40)
+  const previousBlob='d'.repeat(40), currentBlob='e'.repeat(40)
+  const config=JSON.stringify({...defaultPolicy,limits:{max_fetched_bytes:1024}})
+  const sizes=new Map([[policySha,config],[previousBlob,'p'.repeat(650)],[currentBlob,'c'.repeat(650)]])
+  const blobEntry=(path:string, sha:string)=>({path,sha,type:'blob',mode:'100644',size:sizes.get(sha)!.length})
+  const fetched:string[]=[]
+  const git=async <T>(path:string):Promise<T>=>{
+    if(path.endsWith('/commits/'+head)) return {sha:head,tree:{sha:head},parents:[{sha:base}]} as T
+    if(path.endsWith('/commits/'+base)) return {sha:base,tree:{sha:base},parents:[]} as T
+    if(path.includes('/trees/')) return {truncated:false,tree:[
+      blobEntry('docs-maintenance.yaml',policySha),blobEntry('src/client.ts',path.includes(head)?currentBlob:previousBlob),
+    ]} as T
+    const sha=path.split('/').at(-1)!, text=sizes.get(sha)
+    if(text===undefined) throw Error('Unexpected Git request')
+    fetched.push(sha)
+    return {sha,size:text.length,encoding:'base64',content:Buffer.from(text).toString('base64')} as T
+  }
+  const result=await snapshots(git,'fiction/sample',head)
+  assert.deepEqual(fetched,[policySha,currentBlob])
+  assert.ok(result.base.limitations?.some(l=>l.reason.includes('byte limit')))
+})

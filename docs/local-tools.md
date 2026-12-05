@@ -65,6 +65,20 @@ The CLI reads Git objects directly without running repository code. Opaque or ov
 
 ## Optional local provider review
 
+Commit the following block alongside your repository's `docs` and `source` settings before assessing a change. The local adapter reads the policy from the comparison's trusted merge base. An uncommitted policy or a new policy in the proposed change cannot authorize a request.
+
+```yaml
+inference:
+  enabled: true
+  profile_ref: openai-reference-review-v1
+  credential_ref: local-default
+  fallback: false
+  max_cost_usd_per_run: 0.01
+  max_units_per_run: 1
+```
+
+For the local process, choose `local-default` or omit `credential_ref`. The operator grant pins the actual local key. To designate a hosted workspace credential, use `workspace-default` or the approved hosted credential ID and complete the hosted repository-consent flow. Switching execution environments requires the corresponding policy and consent. An enabled policy alone grants no permission to send source.
+
 A maintainer can send the three declarations from a supported reference finding to the pinned OpenAI profile. Preview the exact submitted strings and current financial disclosure before creating an authorization. Supply the OpenAI credential through the environment variable `DOC_MAINTAIN_OPENAI_KEY` in the local process. The state store sits outside the repository. The grant expires after 24 hours and binds one evaluation, finding, credential and budget.
 
 ```sh
@@ -75,7 +89,7 @@ run_cli consent --grant-status "$grant_id"
 run_cli consent --revoke "$grant_id"
 ```
 
-Use the disclosure digest and grant ID printed by the first two commands. The adapter caps one request at 3,648 microUSD and reserves the quoted ceiling before transmission. An uncertain provider outcome keeps its reservation. The stdio server accepts the same operator-supplied grant through `--egress-grant` when started with the key in its environment. The browser checker performs its evaluation locally.
+Use the disclosure digest and grant ID printed by the first two commands. The adapter caps one request at 3,648 microUSD and reserves the quoted ceiling before transmission. The project and evaluation share one cumulative dollar and unit limit across findings, grants and credential versions. An uncompleted dispatch holds the full ceiling and one unit. A settled request retains its actual charge and one unit, including after revocation. A rejected preflight releases its reservation. The stdio server accepts the same operator-supplied grant through `--egress-grant` when started with the key in its environment. The browser checker performs its evaluation locally.
 
 ## Stdio MCP
 
