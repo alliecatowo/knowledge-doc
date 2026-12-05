@@ -1,9 +1,10 @@
 import type { Context } from "hono";
 import type { BillingBindings } from "./billing";
 
+import type { MarketplaceBindings } from "./marketplace";
 import type { InferenceBindings } from "./inference-profile";
 
-export interface Bindings extends BillingBindings, InferenceBindings {
+export interface Bindings extends BillingBindings, InferenceBindings, MarketplaceBindings {
   DB: D1Database;
   ARTIFACTS: R2Bucket;
   JOBS: Queue<{ id: string }>;

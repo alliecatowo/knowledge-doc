@@ -25,7 +25,7 @@ export type Git = <T>(
   method?: "GET" | "POST",
   body?: unknown,
 ) => Promise<T>;
-export function client(token: string): Git {
+export function client(token: string, options?: { exposeTrueNotFound: boolean }): Git {
   return async <T>(
     path: string,
     method: "GET" | "POST" = "GET",
@@ -56,6 +56,8 @@ export function client(token: string): Git {
         "GitHub rate limited this request. Retry after the rate limit resets.",
       );
     }
+    if (options?.exposeTrueNotFound && [401, 403].includes(response.status))
+      throw unavailable("GitHub rejected application authentication.");
     if ([401, 403, 404].includes(response.status)) throw denied();
     if (response.status === 409 || response.status === 422)
       throw new Fault(
@@ -105,7 +107,7 @@ function appAuth(env: Bindings) {
     );
   }
 }
-export async function appClient(env: Bindings) {
+export async function appClient(env: Bindings, options?: { exposeTrueNotFound: boolean }) {
   let creds;
   try {
     creds = await appAuth(env)({ type: "app" });
@@ -115,7 +117,7 @@ export async function appClient(env: Bindings) {
       "GitHub App JWT creation failed. Verify the App ID and RSA private key.",
     );
   }
-  return client(creds.token);
+  return client(creds.token, options);
 }
 export async function repositoryClient(
   env: Bindings,

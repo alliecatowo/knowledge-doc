@@ -12,6 +12,7 @@ import { registerReviews } from "./reviews";
 import { registerWorkspaces } from "./workspaces";
 import { registerTeam } from "./team";
 import { githubHook } from "./webhooks";
+import { marketplaceHook, marketplaceTick } from "./marketplace";
 import { denied, Fault, id, type Bindings, type Service } from "./types";
 
 export const app = new Hono<Service>();
@@ -122,6 +123,7 @@ app.post("/webhooks/github", async (c) => {
   c.executionCtx.waitUntil(dispatch(c.env));
   return response;
 });
+app.post("/webhooks/github-marketplace", marketplaceHook);
 app.all("/api/*", () => {
   throw denied();
 });
@@ -171,6 +173,7 @@ export default {
     ctx.waitUntil(schedules(env).finally(() => dispatch(env)));
     for (const task of [
       billingTick,
+      marketplaceTick,
       retention,
       feedbackTick,
       reconcilePullRequests,
