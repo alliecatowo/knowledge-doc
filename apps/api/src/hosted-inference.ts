@@ -557,11 +557,12 @@ type ScheduleGrant = {
   reader_task: ReaderTask
   max_credits: number
   used_credits: number
+  attempts_used: number
   expires_at: number
   active: number
 }
 const scheduleDisclosure =
-  'On each completed scheduled default-branch assessment, Cloudflare Workers AI may read selected committed guide and source excerpts for the selected task. Each review uses one included credit. The grant stops at its credit limit or expiry. Repeated unchanged revisions, pull requests and repository writes are excluded.'
+  'After a scheduled assessment of the default branch, Cloudflare Workers AI may read selected committed guide and source excerpts for this task. Each delivered review uses one included credit. An unsuccessful attempt counts toward the attempt limit and costs zero included credits. The schedule stops at the attempt limit or expiry and skips unchanged revisions. Publishing an edit requires separate approval.'
 const scheduleDigest = (r: Repository) =>
   digest(
     JSON.stringify([
@@ -574,11 +575,16 @@ const scheduleDigest = (r: Repository) =>
       hostedModels.map((m) => m.model),
     ]),
   )
+const scheduleWithUsage = `SELECT g.*,
+  (SELECT COUNT(*) FROM hosted_review h WHERE h.scheduled_ai_grant=g.id) AS attempts_used,
+  (SELECT coalesce(SUM(u.units),0) FROM hosted_review h JOIN usage_reservation u
+    ON u.workspace_id=h.workspace_id AND u.effect_id=h.id
+    WHERE h.scheduled_ai_grant=g.id AND u.billing_kind='hosted' AND u.status='settled') AS used_credits
+  FROM scheduled_review_grant g`
 const loadScheduleGrant = (env: Bindings, r: Repository) =>
   sql(
     env.DB,
-    `SELECT g.*,(SELECT COUNT(*) FROM hosted_review h WHERE h.scheduled_ai_grant=g.id) used_credits
-  FROM scheduled_review_grant g WHERE g.workspace_id=? AND g.repository_id=?`,
+    scheduleWithUsage + ' WHERE g.workspace_id=? AND g.repository_id=?',
     r.workspace_id,
     r.id,
   ).first<ScheduleGrant>()
@@ -594,7 +600,7 @@ function validGrant(g: ScheduleGrant, r: Repository) {
     g.expires_at > Date.now()
   )
 }
-function grantFields(g: ScheduleGrant, r: Repository) {
+function grantFields(g: ScheduleGrant, r: Repository, disclosure: string) {
   return {
     id: g.id,
     revision: g.revision,
@@ -602,21 +608,23 @@ function grantFields(g: ScheduleGrant, r: Repository) {
     reader_task: g.reader_task,
     max_credits: g.max_credits,
     used_credits: g.used_credits,
+    attempts_used: g.attempts_used,
     expires_at: new Date(g.expires_at).toISOString(),
     policy_digest: g.policy_digest,
     default_branch: g.default_branch,
-    active: validGrant(g, r) && g.used_credits < g.max_credits,
+    active: validGrant(g, r) && g.disclosure_digest === disclosure && g.attempts_used < g.max_credits,
   }
 }
 function registerSchedule(app: Hono<Service>) {
   const path = route + '/schedule'
   app.get(path, async (c) => {
     const r = await requireRepo(c, 'admin'),
-      g = await loadScheduleGrant(c.env, r)
+      g = await loadScheduleGrant(c.env, r),
+      disclosure = await scheduleDigest(r)
     return c.json({
       disclosure: scheduleDisclosure,
-      disclosure_digest: await scheduleDigest(r),
-      grant: g ? grantFields(g, r) : null,
+      disclosure_digest: disclosure,
+      grant: g ? grantFields(g, r, disclosure) : null,
     })
   })
   app.put(path, async (c) => {
@@ -644,7 +652,7 @@ function registerSchedule(app: Hono<Service>) {
       expires > Date.now() + 90 * 86400000
     )
       throw invalid(
-        'Approve the current disclosure and choose a task, model, one to twenty credits, and an expiry within 90 days.',
+        'Approve the disclosure and choose a task, model, one to twenty review attempts, and an expiry within 90 days.',
       )
     if (
       r.state !== 'active' ||
@@ -708,7 +716,7 @@ function registerSchedule(app: Hono<Service>) {
     await audit(c.env.DB, r.workspace_id, approvedBy, 'scheduled_review.approved', grantId).run()
     const g = await loadScheduleGrant(c.env, r)
     if (g?.id !== grantId) throw stale()
-    return c.json(grantFields(g, r), old ? 200 : 201)
+    return c.json(grantFields(g, r, disclosure), old ? 200 : 201)
   })
   app.delete(path, async (c) => {
     const r = await requireRepo(c, 'admin'),
@@ -739,14 +747,13 @@ export async function scheduledHostedReview(env: Bindings, runId: string) {
   if (!run) return
   const grant = await sql(
     env.DB,
-    `SELECT g.*,(SELECT COUNT(*) FROM hosted_review WHERE scheduled_ai_grant=g.id) used_credits FROM scheduled_review_grant g
-    WHERE id=? AND workspace_id=? AND repository_id=? AND active=1 AND expires_at>?`,
+    scheduleWithUsage + ' WHERE g.id=? AND g.workspace_id=? AND g.repository_id=? AND g.active=1 AND g.expires_at>?',
     run.scheduled_ai_grant,
     run.workspace_id,
     run.repository_id,
     Date.now(),
   ).first<ScheduleGrant>()
-  if (!grant || grant.used_credits >= grant.max_credits) return
+  if (!grant || grant.attempts_used >= grant.max_credits) return
   const r = await authorizeRepo(env, run.workspace_id, run.repository_id, grant.approved_by, 'admin')
   if (
     r.workspace_role !== 'owner' ||

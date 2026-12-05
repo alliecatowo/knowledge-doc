@@ -12781,6 +12781,12 @@
             "minimum": 0
           },
           "used_credits": {
+            "description": "Settled included credits for reviews delivered under this grant.",
+            "type": "integer",
+            "minimum": 0
+          },
+          "attempts_used": {
+            "description": "Review attempts under this grant, including failed or uncertain attempts. The grant permits at most max_credits attempts.",
             "type": "integer",
             "minimum": 0
           },
@@ -12824,6 +12830,7 @@
           "id",
           "revision",
           "used_credits",
+          "attempts_used",
           "active",
           "default_branch",
           "policy_digest",

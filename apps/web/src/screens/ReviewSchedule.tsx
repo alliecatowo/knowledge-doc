@@ -15,7 +15,7 @@ export function ReviewSchedule({base,owner,models,policyLink}: {base:string;owne
   return <details className="review-excerpt"><summary>Recurring AI reviews</summary>
     {state.error?<Fault error={state.error} retry={state.refresh}/>:!state.data?<Loading>Reading scheduled consent…</Loading>:<>
       <p>{state.data.disclosure}</p>
-      {grant ? <><p><strong>{grant.active?'Active':'Inactive'}</strong> · {human(grant.reader_task)} · {grant.model_id} · {grant.used_credits}/{grant.max_credits} credits used · expires {date(grant.expires_at)}</p>
+      {grant ? <><p><strong>{grant.active?'Active':'Inactive'}</strong> · {human(grant.reader_task)} · {grant.model_id} · {grant.attempts_used} of {grant.max_credits} {grant.max_credits===1?'attempt':'attempts'} · {grant.used_credits} {grant.used_credits===1?'credit':'credits'} used · expires {date(grant.expires_at)}</p>
         <Button variant="outline" disabled={action.pending} onClick={()=>void action.execute(async()=>{await api(base+'/inference/hosted/schedule',{method:'DELETE',revision:grant.revision});state.refresh();setConsent('');return 'Recurring AI consent revoked.'})}>Revoke recurring AI consent</Button></> : <p>Recurring AI is off.</p>}
       {owner && <><p>Activate repository maintenance and commit <code>inference.enabled: true</code> before granting a schedule. <Link href={policyLink}>View effective policy</Link></p>
         <Button variant="outline" onClick={()=>setEdit(!edit)}>{edit?'Close schedule settings':grant?'Update AI schedule':'Set up recurring AI'}</Button>
@@ -26,9 +26,9 @@ export function ReviewSchedule({base,owner,models,policyLink}: {base:string;owne
         })}}>
           <label className="field">Scheduled model<select value={model} onChange={e=>setModel(e.target.value as typeof model)}>{models.map(m=><option key={m.id} value={m.id} disabled={!m.available}>{m.label}</option>)}</select></label>
           <label className="field">Scheduled reader task<select value={task} onChange={e=>setTask(e.target.value)}>{['guide','setup','usage','troubleshooting','navigation'].map(t=><option key={t}>{t}</option>)}</select></label>
-          <label className="field">Maximum included credits<input type="number" min="1" max="20" required value={maximum} onChange={e=>setMaximum(e.target.value)}/></label>
+          <label className="field">Maximum review attempts<input type="number" min="1" max="20" required value={maximum} onChange={e=>setMaximum(e.target.value)}/></label>
           <label className="field">Expiry date (UTC)<input type="date" required value={expiry} onChange={e=>setExpiry(e.target.value)}/></label>
-          <label className="check-field"><input type="checkbox" checked={consent===approved} onChange={e=>setConsent(e.target.checked?approved:'')}/>Authorize scheduled guide reviews under this credit limit and expiry.</label>
+          <label className="check-field"><input type="checkbox" checked={consent===approved} onChange={e=>setConsent(e.target.checked?approved:'')}/>Authorize this attempt limit and expiry. Each delivered review uses one included credit.</label>
           <Button disabled={consent!==approved||!valid||action.pending}>Authorize scheduled AI</Button>
         </form>}</>}{action.feedback}</>}
   </details>

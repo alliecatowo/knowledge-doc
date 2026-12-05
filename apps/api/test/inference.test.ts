@@ -557,7 +557,9 @@ test('scheduled grants restrict owner consent by policy, default branch, credit 
   assert.equal(calls,1)
   await scheduledHostedReview(env,due)
   await scheduledHostedReview(env,await syntheticRun(true))
-  const current=await (await send(rr)).json() as {grant:{used_credits:number;active:boolean}}
+  type GrantState = {grant:{used_credits:number;attempts_used:number;active:boolean}}
+  const current=await (await send(rr)).json() as GrantState
+  assert.equal(current.grant.attempts_used,1)
   assert.equal(current.grant.used_credits,1)
   assert.equal(current.grant.active,false)
   assert.equal(calls,1)
@@ -571,6 +573,25 @@ test('scheduled grants restrict owner consent by policy, default branch, credit 
   assert.equal((await send(rr,'DELETE',undefined,2)).status,204)
   await scheduledHostedReview(env,pending)
   assert.equal(calls,1)
+  // An undelivered result uses the last permitted attempt and zero credits.
+  const capped = await send(rr,'PUT',request,3)
+  assert.equal(capped.status,200,await capped.clone().text())
+  const before = (await readBudget(env,workspace)).units_used
+  env.AI={run:async()=>{calls++;throw new Error('Synthetic provider interruption')}} as unknown as Ai
+  await assert.rejects(scheduledHostedReview(env,await syntheticRun(true)),/no included credit/)
+  const after = await (await send(rr)).json() as GrantState
+  assert.equal(after.grant.attempts_used,1)
+  assert.equal(after.grant.used_credits,0)
+  assert.equal(after.grant.active,false)
+  assert.equal((await readBudget(env,workspace)).units_used,before)
+  await scheduledHostedReview(env,await syntheticRun(true))
+  assert.equal(calls,2)
+  const fresh = await send(rr,'PUT',request,4)
+  assert.equal(fresh.status,200,await fresh.clone().text())
+  await sql(env.DB,"UPDATE scheduled_review_grant SET disclosure_digest='superseded' WHERE repository_id=?",repo).run()
+  assert.equal(((await (await send(rr)).json()) as GrantState).grant.active,false)
+  await scheduledHostedReview(env,await syntheticRun(true))
+  assert.equal(calls,2)
 })
 
 test('indexed repository route previews the full approved corpus before dispatch and reuses private R2 vectors',async()=>{

@@ -1946,7 +1946,10 @@ export interface components {
             /** Format: uuid */
             id: string;
             revision: number;
+            /** @description Settled included credits for reviews delivered under this grant. */
             used_credits: number;
+            /** @description Review attempts under this grant, including failed or uncertain attempts. The grant permits at most max_credits attempts. */
+            attempts_used: number;
             active: boolean;
             default_branch: string;
             policy_digest: string;
