@@ -121,6 +121,41 @@ test('local engine checks edited inputs without submitting their contents', asyn
   await expect(page.getByRole('heading', { name: 'Incomplete assessment' })).toBeVisible()
   expect(network).toEqual([])
 })
+test('local examples use the selected language and an applied Markdown edit can be undone', async ({page}) => {
+  await page.goto('/check')
+  const remoteWrites: string[] = []
+  page.on('request', request => { if (request.method() !== 'GET') remoteWrites.push(request.method()) })
+  const language = page.getByLabel('Source language')
+  const markdown = page.getByLabel('Markdown document')
+  for (const [value, revisedSignature] of [
+    ['js', 'openStore(path, mode)'],
+    ['py', 'read_page(path: str, encoding: str) -> str'],
+  ]) {
+    await language.selectOption(value)
+    const original = await markdown.inputValue()
+    await page.getByRole('button', {name: 'Run local check'}).click()
+    await page.getByRole('button', {name: 'Apply and recheck'}).click()
+    await expect(page.getByRole('heading', {name: 'No verified drift in the selected text'})).toBeFocused()
+    const revised = await markdown.inputValue()
+    expect(revised).toContain(revisedSignature)
+    const waitingForDownload = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Download revised Markdown' }).click()
+    const download = await waitingForDownload
+    expect(download.suggestedFilename()).toBe('api-reference.md')
+    const bytes: Buffer[] = []
+    for await (const chunk of await download.createReadStream()) bytes.push(Buffer.from(chunk))
+    expect(Buffer.concat(bytes).toString('utf8')).toBe(revised)
+    await page.getByRole('button', {name: 'Undo Markdown edit'}).click()
+    await expect(page.getByRole('heading', {name: '1 finding'})).toBeFocused()
+    await expect(markdown).toHaveValue(original)
+  }
+  await markdown.fill('# My guide')
+  await language.selectOption('js')
+  await expect(markdown).toHaveValue('# My guide')
+  await page.getByRole('button', {name: 'Restore example'}).click()
+  await expect(markdown).toHaveValue(/openStore/)
+  expect(remoteWrites).toEqual([])
+})
 test('billing-only subscriber sees closed checkout and never requests source', async ({ page }) => {
   const requests = await account(page, 'billing')
   await page.goto('/workspace?workspace=' + workspace + '&billing=return')
