@@ -12,6 +12,7 @@ from statistics import median
 CORE = ("sign_in", "select_repository", "explain_permissions_cost", "assess", "interpret_evidence")
 FOLLOW_UP = ("find_policy", "dismiss_finding", "change_schedule", "set_cap", "bootstrap_private",
              "diagnose_incomplete", "run_cli", "cancel", "export", "access_navigation", "access_error")
+HOSTED_AI = ("ai_preview", "ai_run", "ai_evidence", "ai_proposal")
 TASKS = CORE + FOLLOW_UP
 RESULTS = {"unaided", "assisted", "failed", "unreached"}
 TIMES = ("wall_s", "admin_wait_s", "provider_wait_s", "assessment_wait_s")
@@ -29,10 +30,12 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def init(directory, revision, kind, deployment):
+def init(directory, revision, kind, deployment, hosted_ai=False):
     require(re.fullmatch(SHA, revision), "Supply the full release commit.")
     directory.mkdir(mode=0o700, parents=False, exist_ok=False)
     metadata = {"protocol": PROTOCOL, "evidence": kind, "release_commit": revision, "deployment": deployment}
+    if hosted_ai:
+        metadata["hosted_ai_follow_up"] = True
     (directory / "study.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
     for name, columns in TABLES.items():
         with (directory / (name + ".csv")).open("x", newline="", encoding="utf-8") as stream:
@@ -70,13 +73,16 @@ def summarize(directory):
     require(meta.get("protocol") == PROTOCOL and meta.get("evidence") in {"human", "synthetic"}
             and meta.get("deployment") in {"staging", "production-preview"}
             and re.fullmatch(SHA, meta.get("release_commit", "")), "Invalid study metadata.")
+    hosted_ai = meta.get("hosted_ai_follow_up", False)
+    require(isinstance(hosted_ai, bool), "Invalid hosted AI follow-up setting.")
+    task_ids = TASKS + HOSTED_AI if hosted_ai else TASKS
     kind = meta["evidence"]
     prefix = "P" if kind == "human" else "S"
     issues = {}
     for row in rows(directory, "issues"):
         issue = row["issue_id"]
         require(re.fullmatch(r"I[0-9]{3}", issue) and issue not in issues, "Invalid or duplicate issue ID.")
-        require(row["task"] in TASKS and row["severity"] in {"critical", "major", "minor"}, "Invalid issue classification.")
+        require(row["task"] in task_ids and row["severity"] in {"critical", "major", "minor"}, "Invalid issue classification.")
         require(row["status"] in {"open", "awaiting_retest", "retested"}, "Invalid issue status.")
         if row["status"] != "open":
             require(re.fullmatch(SHA, row["fix_commit"]), "A fix requires a full commit.")
@@ -110,11 +116,11 @@ def summarize(directory):
 
     tasks = {}
     helped = set()
-    times = {name: [] for name in TASKS}
-    outcomes = {name: Counter() for name in TASKS}
+    times = {name: [] for name in task_ids}
+    outcomes = {name: Counter() for name in task_ids}
     for row in rows(directory, "tasks"):
         seat, task, result = row["id"], row["task"], row["result"]
-        require(seat in sessions and task in TASKS and (seat, task) not in tasks, "Unknown participant/task or duplicate task observation.")
+        require(seat in sessions and task in task_ids and (seat, task) not in tasks, "Unknown participant/task or duplicate task observation.")
         require(result in RESULTS, "Invalid task outcome.")
         require(row["help_given"] in {"yes", "no"}, "Record whether help was given.")
         if result != "failed":
@@ -142,7 +148,10 @@ def summarize(directory):
     covered = {mode: sum(r["access_mode"] == mode and all(tasks.get((s, key)) in {"assisted", "unaided", "failed"}
                            for key in ("access_navigation", "access_error")) for s, r in sessions.items())
                for mode in ("keyboard", "screen_reader")}
-    critical = sum(r["severity"] == "critical" and r["status"] != "retested" for r in issues.values())
+    def unresolved_critical(row):
+        return row["severity"] == "critical" and row["status"] != "retested"
+
+    critical = sum(unresolved_critical(row) and row["task"] in TASKS for row in issues.values())
     blockers = []
     if not full:
         blockers.append("ten_closed_sessions_with_scored_core_tasks")
@@ -155,7 +164,7 @@ def summarize(directory):
     if len(timing["wall_s"]) < closed:
         blockers.append("missing_closed_session_timing")
     decision = "pending" if blockers else ("met" if unaided >= 8 else "missed")
-    return {"protocol": PROTOCOL, "evidence": kind, "deployment": meta["deployment"], "release_commit": meta["release_commit"],
+    report = {"protocol": PROTOCOL, "evidence": kind, "deployment": meta["deployment"], "release_commit": meta["release_commit"],
             "readiness": "synthetic_only" if kind == "synthetic" else decision, "outstanding": blockers,
             "started": len(sessions), "closed": closed, "states": dict(states), "unaided_first_assessments": unaided,
             "assisted_core_attempts": len(helped), "observed_unaided_fraction": unaided/10 if full else None,
@@ -164,6 +173,17 @@ def summarize(directory):
             "time_to_unaided_assessment": {key: measures([session_times[s][index] for s in unaided_ids if s in session_times])
                                            for index, key in enumerate(("wall_s", "interaction_s"))},
             "tasks": {k: {"results": dict(outcomes[k]), **measures(times[k])} for k in TASKS}}
+    if hosted_ai:
+        recorded = [seat for seat in sessions if all((seat, task) in tasks for task in HOSTED_AI)]
+        report["hosted_ai_follow_up"] = {
+            "participants_with_all_outcomes": len(recorded),
+            "participants_with_all_tasks_unaided": sum(
+                all(tasks[seat, task] == "unaided" for task in HOSTED_AI) for seat in recorded
+            ),
+            "unresolved_critical": sum(unresolved_critical(row) and row["task"] in HOSTED_AI for row in issues.values()),
+            "tasks": {task: {"results": dict(outcomes[task]), **measures(times[task])} for task in HOSTED_AI},
+        }
+    return report
 
 
 if __name__ == "__main__":
@@ -174,12 +194,13 @@ if __name__ == "__main__":
     new.add_argument("--revision", required=True)
     new.add_argument("--deployment", choices=["staging", "production-preview"], required=True)
     new.add_argument("--evidence", choices=["human", "synthetic"], required=True)
+    new.add_argument("--hosted-ai", action="store_true", help="Include separate hosted editor follow-up observations.")
     report = commands.add_parser("summarize", help="Print aggregate observations only.")
     report.add_argument("directory", type=Path)
     args = parser.parse_args()
     try:
         if args.command == "init":
-            init(args.directory, args.revision, args.evidence, args.deployment)
+            init(args.directory, args.revision, args.evidence, args.deployment, args.hosted_ai)
         else:
             print(json.dumps(summarize(args.directory), indent=2))
     except (ValueError, OSError, KeyError) as error:

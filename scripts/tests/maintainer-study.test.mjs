@@ -12,11 +12,11 @@ const revision = 'a'.repeat(40)
 function run(...args) {
   return spawnSync('python3', [tool, ...args], { encoding: 'utf8' })
 }
-function create(t, kind) {
+function create(t, kind, ...options) {
   const root = mkdtempSync(join(tmpdir(), 'maintainer-study-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const directory = join(root, 'scorecard')
-  const init = run('init', directory, '--revision', revision, '--deployment', 'staging', '--evidence', kind)
+  const init = run('init', directory, '--revision', revision, '--deployment', 'staging', '--evidence', kind, ...options)
   assert.equal(init.status, 0, init.stderr)
   const add = (table, cells) => appendFileSync(join(directory, table + '.csv'), cells.join(',') + '\n')
   const summary = () => {
@@ -82,4 +82,29 @@ test('synthetic operator records keep assistance, abandonment, accessibility and
   const mixed = run('summarize', directory)
   assert.equal(mixed.status, 2)
   assert.match(mixed.stderr, /mixed-evidence/)
+})
+
+
+test('hosted AI follow-up does not change the original first-assessment denominator or blockers', t => {
+  const { add, summary } = create(t, 'synthetic', '--hosted-ai')
+  add('sessions', ['S01', 'completed', 'yes', 'yes', 'screen_reader', '', 600, 0, 0, 80])
+  for (const task of core) add('tasks', ['S01', task, 'unaided', 'no', 15, ''])
+  const baseline = summary()
+  assert.equal(baseline.hosted_ai_follow_up.participants_with_all_outcomes, 0)
+  assert.equal(baseline.unaided_first_assessments, 1)
+
+  add('issues', ['I001', 'ai_evidence', 'critical', 'open', '', ''])
+  add('tasks', ['S01', 'ai_preview', 'unaided', 'no', 25, ''])
+  add('tasks', ['S01', 'ai_run', 'assisted', 'yes', 30, ''])
+  add('tasks', ['S01', 'ai_evidence', 'failed', 'no', 20, 'I001'])
+  add('tasks', ['S01', 'ai_proposal', 'unreached', 'no', '', ''])
+  const report = summary()
+  const { hosted_ai_follow_up: followUp, ...primary } = report
+  const { hosted_ai_follow_up: initial, ...initialPrimary } = baseline
+  assert.equal(initial.unresolved_critical, 0)
+  assert.deepEqual(primary, initialPrimary)
+  assert.equal(followUp.participants_with_all_outcomes, 1)
+  assert.equal(followUp.participants_with_all_tasks_unaided, 0)
+  assert.equal(followUp.unresolved_critical, 1)
+  assert.deepEqual(followUp.tasks.ai_run, { results: { assisted: 1 }, n: 1, median_s: 30 })
 })
