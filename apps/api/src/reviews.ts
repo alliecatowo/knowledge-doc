@@ -529,7 +529,7 @@ export function registerReviews(app: Hono<Service>) {
       throw stale();
     const change = await proposedChanges(c.env, r, p);
     if (change.policy.pull_requests?.maintenance === false ||
-        !allowedProposal(p.mode, change.files, change.policy, change.outputDir))
+        !allowedProposal(p.mode, change.files, change.policy, change.outputDir, change.generator))
       throw new Fault(403, "PUBLISHING_NOT_AUTHORIZED", "The proposal exceeds the repository’s current write policy.");
     const out = await c.env.DB.batch([
       sql(

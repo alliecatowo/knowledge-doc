@@ -38,7 +38,7 @@ export async function retainedGuideEdit(env:Bindings,repo:Repository,run:Run,art
   if(!after)throw ineligible();
   const change={path:doc.path,before,after};
   if(!allowedProposal("maintenance",[change],policy))throw ineligible();
-  return {change, proposal_digest:await digest(JSON.stringify(["reader-edit",repo.id,run.id,reviewId,finding.id,repo.policy_digest,head,doc.path,doc.blob_id,await digest(after)]))};
+  return {change, citations: [doc, ref].map(({path, line}) => ({path, line})), proposal_digest:await digest(JSON.stringify(["reader-edit",repo.id,run.id,reviewId,finding.id,repo.policy_digest,head,doc.path,doc.blob_id,await digest(after)]))};
 }
 export function registerReviewEdits(app:Hono<Service>) {
   app.post(rr+"/inference/reviews/:reviewId/findings/:findingId/proposal",async c=>{
@@ -56,7 +56,7 @@ export function registerReviewEdits(app:Hono<Service>) {
       SELECT ?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM hosted_review h JOIN repository r ON r.id=h.repository_id AND r.workspace_id=h.workspace_id
       WHERE h.id=? AND h.workspace_id=? AND h.repository_id=? AND h.run_id=? AND h.generation=r.generation AND h.head_sha=r.source_sha AND h.policy_digest=r.policy_digest AND h.state='completed' AND h.expires_at>?)
       ON CONFLICT(workspace_id,repository_id,proposal_digest) DO NOTHING RETURNING *`,
-      id(),repo.workspace_id,repo.id,run.id,finding,reviewId,patch.proposal_digest,repo.source_sha,repo.policy_digest,"Review the suggested guide edit.",JSON.stringify([finding]),
+      id(),repo.workspace_id,repo.id,run.id,finding,reviewId,patch.proposal_digest,repo.source_sha,repo.policy_digest,"Update " + patch.change.path + ".",JSON.stringify([finding]),
       reviewId,repo.workspace_id,repo.id,run.id,Date.now()).first<Proposal>();
     if(result){await audit(c.env.DB,repo.workspace_id,c.get("actor").id,"reader_proposal.prepared",result.id).run();return c.json(proposalFields(result),201)}
     const existing=await sql(c.env.DB,"SELECT * FROM proposal WHERE workspace_id=? AND repository_id=? AND proposal_digest=?",repo.workspace_id,repo.id,patch.proposal_digest).first<Proposal>();

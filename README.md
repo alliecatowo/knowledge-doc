@@ -2,14 +2,18 @@
 
 [![CI](https://github.com/alliecatowo/knowledge-doc/actions/workflows/ci.yml/badge.svg)](https://github.com/alliecatowo/knowledge-doc/actions/workflows/ci.yml)
 
-Knowledge Doc helps teams maintain the guides in their GitHub repositories. Review an onboarding task with AI, inspect the cited passages, and evaluate a suggested edit. Repository policy controls where recurring maintenance can open a documentation pull request.
+Knowledge Doc maintains documentation on GitHub. Its AI editor reads guides alongside related pages and source code, finds instructions that disagree, and proposes a correction with the evidence attached. A versioned repository policy sets the schedule and which pages the app can edit. Maintainers review changes in pull requests.
 
 **[Sign up with GitHub](https://knowledge-doc.alliecatowo.workers.dev/)** · [Read the docs](https://knowledge-doc.alliecatowo.workers.dev/docs/) · [Compare plans](https://knowledge-doc.alliecatowo.workers.dev/pricing) · [Download the CLI](https://github.com/alliecatowo/knowledge-doc/releases)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/workspace-dark.png">
-  <img src="docs/images/workspace-light.png" alt="The workspace lists a synthetic repository in preview and its recent GitHub activity." width="960">
+  <img src="docs/images/workspace-light.png" alt="The documentation map shows the pages, headings and related guides in an example repository." width="960">
 </picture>
+
+## Start with a repository
+
+Sign in with GitHub, select a repository and open its first assessment. Free workspaces include one repository and 20 hosted AI reviews each month. Pick a reader task and review the passages before sending them to the model. Each supported edit links back to the commit it used. You can also connect a provider key or run a review locally with your Codex subscription. [First repository](https://knowledge-doc.alliecatowo.workers.dev/docs/connect) · [AI review and credits](https://knowledge-doc.alliecatowo.workers.dev/docs/inference)
 
 ## Download the CLI
 

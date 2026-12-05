@@ -463,7 +463,7 @@ export async function proposedChanges(
   if (p.hosted_review_id) {
     const edit = await retainedGuideEdit(env, repo, run, a, p.hosted_review_id, p.engine_id);
     if (edit.proposal_digest !== p.proposal_digest) throw denied();
-    return {files:[edit.change],policy:a.policy};
+    return {files:[edit.change],policy:a.policy,citations:edit.citations};
   }
   if (p.mode !== "maintenance") {
     const group = a.authored?.find(

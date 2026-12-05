@@ -202,6 +202,7 @@ function transport(path: string, method: string, body: any) {
   if (suffix === "/pulls" && method === "POST") {
     prCount++;
     pr = {
+      title: body.title,
       body: body.body,
       state: "open",
       html_url: "https://github.com/" + gitName + "/pull/1",
@@ -576,6 +577,9 @@ test("the workspace inbox serves retained findings, checks live grants, and link
     try {
       await consume(env,job);
       assert.equal(prCount,previousCount+1);
+      assert.equal(pr?.title, "docs: update api-reference.md");
+      assert.ok(String(pr?.body).includes("/blob/" + main + "/docs/api-reference.md#L3"));
+      assert.ok(String(pr?.body).includes("/blob/" + main + "/src/client.ts#L1"));
       assert.equal((await sql(env.DB,"SELECT status FROM proposal WHERE id=?",proposed.id).first<string>("status")),"open");
       assert.match(String(pr?.body),/evidence pinned/);
     } finally {pr=previousPr;prCount=previousCount;branch=previousBranch}
