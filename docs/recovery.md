@@ -63,4 +63,17 @@ A completed directory contains `candidate.sqlite`, an empty `artifacts/`, and `q
 - Reconcile retained customer bindings, current subscriptions, open Checkout sessions, entitlements and event history directly with Stripe. Complete pending upstream cancellation/deletion obligations using the authoritative operational records. A restored database cannot determine what an external provider did after the backup. Keep paid Checkout closed until reconciliation and the owner's independent launch decision.
 - Exercise a read-only retained account and a revoked identity against the isolated hosted candidate, including the actual R2 and queue bindings. Confirm that artifact endpoints deny the old IDs and that queue redelivery causes no writes. Only the deployment owner can release traffic and consumers after those provider and infrastructure checks.
 
-The disposable drill provides executable AC-048 evidence at the SQLite, route and consumer boundaries. A hosted Cloudflare disaster-recovery rehearsal, independently operated registry and provider reconciliation remain external release work.
+## Hosted rehearsal evidence
+
+On 2026-12-05 UTC, a disposable Cloudflare Worker switched from an unbound baseline to a newly created remote D1 database restored from synthetic records. The same Worker endpoint reported each state. The source backup and independent authority database came from the checked-in rehearsal fixture at commit `339edad`, with all 17 migrations applied. The recovery tool produced the candidate and its quarantine receipt. The completed remote candidate contained 35 application tables.
+
+| Check after the binding switch | Observed |
+| --- | --- |
+| Tenant and repository access | One surviving workspace, one paused repository with a newer generation and cleared write approval, one retained owner grant, and one deletion tombstone. The erased workspace and the three removed repository IDs were absent. |
+| Credentials and retained work | Zero sessions, saved GitHub access tokens, repository provider keys, scheduled AI grants, runs, proposals, review receipts, or exports. |
+| Job replay | The deployed probe invoked the application consumer with two retired job IDs, then ran dispatch and scheduling. The queue test binding recorded zero messages and remote D1 contained zero jobs afterward. |
+| Database integrity | Remote `PRAGMA foreign_key_check` returned zero violations. |
+
+The first SQL import failed foreign-key validation when SQLite emitted child rows before parents. The successful import created the schema and indexes first, then inserted rows in foreign-key dependency order. Use that ordering when converting a checked SQLite candidate to a D1 import file.
+
+The operator deleted the test Worker and database and confirmed both resources were absent. The rehearsal used synthetic data, a temporary Worker endpoint, and a counting queue test binding. The local drill above covers the application access routes. Production traffic, live provider reconciliation, a remote queue and R2 artifact recovery were outside this rehearsal.
