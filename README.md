@@ -4,7 +4,7 @@
 
 Knowledge Doc helps maintainers find the documentation that needs to change with a public interface. A report points to the source and the affected passage, explains the discrepancy, and proposes a small correction when the evidence supports one.
 
-**[Check your own example in the browser](https://knowledge-doc.alliecatowo.workers.dev/check)** · [Open a hosted workspace](https://knowledge-doc.alliecatowo.workers.dev/workspace) · [Explore a sample assessment](https://knowledge-doc.alliecatowo.workers.dev/sample)
+**[Download the CLI](https://github.com/alliecatowo/knowledge-doc/releases)** · **[Check your own example in the browser](https://knowledge-doc.alliecatowo.workers.dev/check)** · [Open a hosted workspace](https://knowledge-doc.alliecatowo.workers.dev/workspace) · [Explore a sample assessment](https://knowledge-doc.alliecatowo.workers.dev/sample)
 
 Paste an old function signature, its replacement, and a Markdown guide into the browser checker. The shared engine runs on your device. Try adding a required parameter, then apply the suggested guide revision and check again. Unsupported inputs produce an explicit coverage limitation.
 
@@ -13,22 +13,37 @@ Paste an old function signature, its replacement, and a Markdown guide into the 
   <img src="docs/images/workspace-light.png" alt="The workspace lists a synthetic repository in preview and its recent GitHub activity." width="960">
 </picture>
 
-## Use the CLI
+## Download the CLI
 
-Install [mise](https://mise.jdx.dev/), then run these commands in a trusted clone.
+Download the CLI archive and its matching `.sha256` file from the same [GitHub prerelease](https://github.com/alliecatowo/knowledge-doc/releases). Commit and staged-file checks need Node.js 24.12 or later and Git. Working-tree checks and guarded local fixes also need Python 3.11 or later on macOS or Linux.
+
+From the download directory, use the archive name shown on the release.
 
 ```sh
-mise install
-mise run setup
-fixtures/drift/create-repository.sh /tmp/doc-maintain-example
-mise exec -- node packages/cli/src/main.ts check --root /tmp/doc-maintain-example --base HEAD^ --head HEAD
+archive=doc-maintain-0.1.0-node24.tar.gz
+shasum -a 256 -c "$archive.sha256" && tar -xzf "$archive"
+CLI="$PWD/${archive%.tar.gz}/doc-maintain.mjs"
 ```
 
-The fixture contains two real commits. The second changes a TypeScript function's public arguments while the reference still shows the original call. The CLI also supports staged and worktree changes, JSON reports, SARIF, guarded local fixes, opt-in hooks, and stdio MCP. See [CLI and agent setup](docs/local-tools.md).
+### Check your first change
 
-## Configure it in Git
+In the same shell, go to the Git repository you want to check. Create its policy and edit the source and documentation paths to match your project. If a policy already exists, stage that file at its existing path.
 
-Commit `docs-maintenance.yaml` to the repository you want to check. It defines source and documentation paths, protected files, scheduling and pull request rules. Run `doc-maintain init --write` to create it and `doc-maintain config validate` before submitting a change. Use the **Policy** tab to inspect the assessed version. [Configuration guide](docs/repository-configuration.md) · [This repository's policy](docs-maintenance.yaml)
+```sh
+cd /path/to/your/repository
+node "$CLI" init --write
+# Edit docs-maintenance.yaml to match your repository.
+git add docs-maintenance.yaml
+node "$CLI" config validate --head index
+```
+
+The staged policy can be validated even before the repository’s first commit. Commit it to establish the baseline. After staging your next code or documentation change, compare the index with the last commit.
+
+```sh
+node "$CLI" check --base HEAD --head index
+```
+
+The report identifies the affected passage, shows the supporting code, and records any limits on coverage. JSON, SARIF, guarded local fixes, Git hooks and stdio MCP are also available. The same policy controls protected files, scheduling and pull request rules in the hosted workspace. Its **Policy** tab shows the assessed version. [Configuration guide](docs/repository-configuration.md) · [Example policy](docs-maintenance.yaml) · [CLI and stdio MCP guide](docs/local-tools.md)
 
 ## Hosted workflow
 
@@ -40,6 +55,15 @@ Commit `docs-maintenance.yaml` to the repository you want to check. It defines s
 Production sales are closed. The initial deployment is available for evaluation. See the [release record](docs/release.md) for evidence, available categories, and outstanding release gates.
 
 ## Develop
+
+Install [mise](https://mise.jdx.dev/) in a trusted source checkout. The sample creates two commits in a disposable repository. The second adds a required argument to a TypeScript function while the reference still shows its old signature.
+
+```sh
+mise install
+mise run setup
+fixtures/drift/create-repository.sh /tmp/doc-maintain-example
+mise exec -- node packages/cli/src/main.ts check --root /tmp/doc-maintain-example --base HEAD^ --head HEAD
+```
 
 ```sh
 mise run dev     # Vite on 127.0.0.1:5173; local Worker on 127.0.0.1:8787
