@@ -83,6 +83,8 @@ const files = (version: string) =>
       ),
     ),
   );
+let documentationTreeOverride: ReturnType<typeof blob>[] | undefined;
+let metadataBlobReads = 0;
 const baseFiles = files("base"),
   headFiles = files("head");
 const changedConfig = blob(
@@ -148,9 +150,10 @@ function transport(path: string, method: string, body: any) {
         ? baseFiles
         : candidatePolicy
           ? [...headFiles, changedConfig]
-          : headFiles,
+          : documentationTreeOverride ?? headFiles,
     };
   if (suffix.startsWith("/git/blobs/") || suffix.startsWith("/contents/")) {
+    if (documentationTreeOverride) metadataBlobReads++;
     const sha = suffix.startsWith("/contents/")
         ? headFiles[0].sha
         : suffix.split("/").pop()!,
@@ -419,6 +422,59 @@ test("repository content needs current GitHub access, membership AND a matching 
   userHasAccess = false;
   await assert.rejects(authorizeRepo(env, workspace, repoId, owner));
   userHasAccess = true;
+});
+test("documentation sources use current repository authority, tree metadata and bootstrap entitlement", async () => {
+  const context = await auth(env).$context;
+  const session = await context.internalAdapter.createSession(owner);
+  const signature = createHmac("sha256", env.AUTH_SECRET!).update(session.token).digest("base64");
+  const cookie = context.authCookies.sessionToken.name + "=" + encodeURIComponent(session.token + "." + signature);
+  const path = env.APP_ORIGIN + "/api/v1/workspaces/" + workspace + "/documentation-sources";
+  const request = (suffix = "") => workerApp.request(path + suffix, {headers:{cookie}}, env);
+  const item = async () => {
+    const response = await request();
+    assert.equal(response.status, 200, await response.clone().text());
+    const {data, next_cursor} = await response.json() as {
+      data: {sources: unknown[]; revision: string; can_prepare_site: boolean}[]; next_cursor: string | null
+    };
+    assert.equal(data.length, 1);
+    assert.equal(next_cursor, null);
+    return data[0]!;
+  };
+  assert.equal((await workerApp.request(path, {}, env)).status, 401);
+  assert.equal((await request("?cursor=invalid")).status, 422);
+  try {
+    documentationTreeOverride = [...headFiles, blob("docs/.vitepress/config.mts", "export default {}")];
+    metadataBlobReads = 0;
+    const detected = await item();
+    assert.equal(detected.revision, main);
+    assert.deepEqual(detected.sources, [{format:"vitepress", path:"docs/.vitepress/config.mts", page_count:1, first_page:"docs/api-reference.md"}]);
+    assert.equal(detected.can_prepare_site, false);
+    assert.equal(metadataBlobReads, 0);
+
+    await env.DB.batch([
+      sql(env.DB,"INSERT INTO billing_customer(workspace_id,stripe_customer) VALUES(?,'cus_documentation')",workspace),
+      sql(env.DB,"INSERT INTO billing_projection(workspace_id,plan_id,status,capacity) VALUES(?,'plus','active',3)",workspace),
+    ]);
+    assert.equal((await item()).can_prepare_site, false);
+    documentationTreeOverride = [...headFiles];
+    assert.equal((await item()).can_prepare_site, true);
+
+    await sql(env.DB,"UPDATE repo_grant SET role='read' WHERE repository_id=? AND user_id=?",repoId,owner).run();
+    assert.equal((await item()).can_prepare_site, false);
+
+    userHasAccess = false;
+    const response = await request();
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), {data:[],next_cursor:null});
+  } finally {
+    documentationTreeOverride = undefined;
+    userHasAccess = true;
+    await env.DB.batch([
+      sql(env.DB,"UPDATE repo_grant SET role='admin' WHERE repository_id=? AND user_id=?",repoId,owner),
+      sql(env.DB,"DELETE FROM billing_customer WHERE workspace_id=?",workspace),
+      sql(env.DB,"DELETE FROM session WHERE id=?",session.id),
+    ]);
+  }
 });
 test("a candidate policy cannot remove its own finding scope", async () => {
   candidatePolicy = true;

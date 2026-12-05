@@ -1,10 +1,11 @@
 import type { Hono } from "hono";
-import { documentPage, inScope, POLICY_PATHS, readPolicy, safePath, secretOrVendor } from "@doc-maintain/engine";
-import { requireRepo } from "./access";
+import { documentPage, documentationSources, inScope, POLICY_PATHS, readPolicy, safePath, secretOrVendor, siteConfiguration } from "@doc-maintain/engine";
+import { authorizeRepo, requireMember, requireRepo } from "./access";
 import { ghRepoPath, repositoryClient, type Git } from "./github";
 import { headSha } from "./snapshot";
-import { Fault, denied, invalid, stale, type Service } from "./types";
-import { rr } from "./workspaces";
+import { Fault, denied, invalid, sql, stale, type Bindings, type Repository, type Service } from "./types";
+import { hasAuthoring } from "./authoring";
+import { rr, ws } from "./workspaces";
 
 type Entry = {path:string;mode:string;type:string;sha:string;size:number};
 const oid=/^[0-9a-f]{40}$/;
@@ -22,21 +23,75 @@ export async function boundedBlob(git:Git, root:string, entry:Entry, limit:numbe
   try{const text=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes);if(!text.includes("\0"))return text}catch{/* binary */}
   throw new Fault(422,"UNSUPPORTED_SCOPE","This page is not UTF-8 Markdown.");
 }
+async function documentationTree(env: Bindings, repo: Repository, expected?: string) {
+  const git = await repositoryClient(env, repo.installation_id, repo.github_repo_id);
+  const root = ghRepoPath(repo.full_name) + "/git";
+  const sha = await headSha(git, repo.full_name, repo.default_branch);
+  if (expected && expected !== sha) throw stale();
+  const commit = await git<{sha:string;tree:{sha:string}}>(root+"/commits/"+sha);
+  if (commit.sha !== sha || !oid.test(commit.tree.sha)) throw stale();
+  const tree = await git<{tree:Entry[];truncated:boolean}>(root+"/trees/"+commit.tree.sha+"?recursive=1");
+  if (tree.truncated) throw new Fault(422,"ANALYSIS_INCOMPLETE","GitHub returned a partial repository tree, so its page and policy boundaries could not be confirmed.");
+  const config = tree.tree.filter(e => POLICY_PATHS.includes(e.path));
+  if (config.length > 1) throw invalid("Keep exactly one repository policy file to browse documentation.");
+  const policy = readPolicy(await Promise.all(config.map(async e => ({path:e.path,text:await boundedBlob(git,root,e,65536)}))));
+  const files = tree.tree.filter(e => e.type === "blob" && ["100644","100755"].includes(e.mode) && safePath(e.path) && !secretOrVendor(e.path));
+  const allPages = files.filter(e => /\.mdx?$/i.test(e.path) && inScope(e.path,policy.docs) &&
+    (!policy.docs.formats || policy.docs.formats.includes(/\.mdx$/i.test(e.path) ? "mdx" : "markdown")));
+  return {git, root, sha, policy, files, allPages};
+}
+
 export function registerDocumentation(app:Hono<Service>) {
+  app.get(ws + "/documentation-sources", async c => {
+    const member = await requireMember(c);
+    if (member.role === "billing") throw denied();
+    const cursor = c.req.query("cursor") ?? "0";
+    if (!/^\d{1,7}$/.test(cursor)) throw invalid("Use a valid documentation sources cursor.");
+    const offset = Number(cursor), pageSize = 3;
+    const grants = await sql(c.env.DB,
+      "SELECT repository_id FROM repo_grant WHERE workspace_id=? AND user_id=? ORDER BY repository_id LIMIT ? OFFSET ?",
+      member.workspace_id, member.user_id, pageSize + 1, offset).all<{repository_id:string}>();
+    let authoringAllowed = false;
+    if (["owner","admin"].includes(member.role)) {
+      try {
+        await hasAuthoring(c.env, member.workspace_id);
+        authoringAllowed = true;
+      } catch (error) {
+        if (!(error instanceof Fault && error.status === 403)) throw error;
+      }
+    }
+    const data = [];
+    for (const grant of grants.results.slice(0, pageSize)) {
+      let repo;
+      try { repo = await authorizeRepo(c.env, member.workspace_id, grant.repository_id, member.user_id); }
+      catch(error) {
+        if (error instanceof Fault && [403,404].includes(error.status)) continue;
+        throw error;
+      }
+      const repoInfo = {repository_id:repo.id, full_name:repo.full_name, branch:repo.default_branch};
+      const assessment = await sql(c.env.DB,
+        "SELECT status FROM run WHERE workspace_id=? AND repository_id=? AND generation=? AND mode='check' ORDER BY created_at DESC,id DESC LIMIT 1",
+        repo.workspace_id, repo.id, repo.generation).first<string>("status");
+      try {
+        const {sha, policy, files, allPages} = await documentationTree(c.env,repo);
+        const {sources, limited, has_site} = documentationSources(files.map(file => file.path),allPages.map(page => page.path));
+        const outputDir = policy.bootstrap?.output_dir;
+        const occupied = outputDir && files.some(file => file.path === outputDir || file.path.startsWith(outputDir+"/"));
+        data.push({...repoInfo, revision:sha, assessment, sources, limited,
+          can_prepare_site:authoringAllowed && repo.can_administer && policy.enabled !== false && !has_site && !occupied});
+      } catch {
+        data.push({...repoInfo, revision:null, assessment, sources:[], limited:false, can_prepare_site:false});
+      }
+    }
+    return c.json({data,next_cursor:grants.results.length>pageSize ? String(offset+pageSize) : null});
+  });
   app.get(rr+"/documentation",async c=>{
-    const r=await requireRepo(c), git=await repositoryClient(c.env,r.installation_id,r.github_repo_id), root=ghRepoPath(r.full_name)+"/git";
-    const sha=await headSha(git,r.full_name,r.default_branch);
-    if(c.req.query("revision") && c.req.query("revision")!==sha)throw stale();
-    const commit=await git<{sha:string;tree:{sha:string}}>(root+"/commits/"+sha);
-    if(commit.sha!==sha || !oid.test(commit.tree.sha))throw stale();
-    const tree=await git<{tree:Entry[];truncated:boolean}>(root+"/trees/"+commit.tree.sha+"?recursive=1");
-    if(tree.truncated)throw new Fault(422,"ANALYSIS_INCOMPLETE","GitHub returned a partial repository tree, so its page and policy boundaries could not be confirmed.");
-    const config=tree.tree.filter(e=>POLICY_PATHS.includes(e.path));
-    if(config.length>1)throw invalid("Keep exactly one repository policy file to open the documentation map.");
-    const policy=readPolicy(await Promise.all(config.map(async e=>({path:e.path,text:await boundedBlob(git,root,e,65536)}))));
-    const files=tree.tree.filter(e=>e.type==="blob"&&["100644","100755"].includes(e.mode)&&safePath(e.path)&&!secretOrVendor(e.path));
-    const allPages=files.filter(e=>/\.mdx?$/i.test(e.path)&&inScope(e.path,policy.docs)&&(!policy.docs.formats || policy.docs.formats.includes(e.path.endsWith(".mdx")?"mdx":"markdown")));
-    const roots=files.flatMap(e=>/^(?:.*\/)?\.vitepress\/config\.(?:[cm]?[jt]s|mts)$/.test(e.path)?[e.path.split(".vitepress/")[0]!.replace(/\/$/,"")]:[]);
+    const r = await requireRepo(c);
+    const {git,root,sha,policy,files,allPages} = await documentationTree(c.env,r,c.req.query("revision"));
+    const roots = files.flatMap(file => {
+      const site = siteConfiguration(file.path);
+      return site?.format === "vitepress" ? [site.root] : [];
+    });
     const pages=allPages.map(e=>e.path).sort();
     const pageSet=new Set(pages);
     const start=pages.find(p=>/^home\.md$/i.test(p))??pages.find(p=>/^(?:docs\/)?index\.md$/i.test(p))??pages.find(p=>/^readme\.md$/i.test(p))??pages[0]??null;

@@ -320,6 +320,44 @@ test('billing refuses an unexpected redirect destination', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Free plan' })).toBeVisible()
 })
 
+test('documentation sources show detected formats, authorized creation and paginated repository status', async ({ page }) => {
+  await account(page)
+  const revision = 'b'.repeat(40)
+  const sources = '/api/v1/workspaces/' + workspace + '/documentation-sources'
+  await page.route('**' + sources + '**', route => {
+    const next = new URL(route.request().url()).searchParams.has('cursor')
+    return route.fulfill({ json: next ? {
+      data: [{ repository_id:'elsewhere', full_name:'example/unavailable', branch:'main', revision:null, assessment:null,
+        sources:[], limited:false, can_prepare_site:false }],
+      next_cursor:null,
+    } : {
+      data: [
+        { repository_id:repo, full_name:'example/library', branch:'main', revision, assessment:'succeeded', limited:false,
+          can_prepare_site:false, sources:[{ format:'vitepress', path:'guide/.vitepress/config.mts', page_count:6, first_page:'guide/index.md' }] },
+        { repository_id:'zola', full_name:'example/zola', branch:'main', revision, assessment:null, limited:false, can_prepare_site:false,
+          sources:[{ format:'zola', path:'site/zola.toml', page_count:0, first_page:null }] },
+        { repository_id:'new', full_name:'example/new-site', branch:'main', revision, assessment:null, limited:false,
+          sources:[], can_prepare_site:true },
+      ],
+      next_cursor:'3',
+    } })
+  })
+  await page.setViewportSize({ width: 320, height: 800 })
+  await page.goto('/workspace?workspace=' + workspace + '&view=sites')
+  await expect(page.getByRole('heading', { level: 1, name: 'Documentation sources' })).toBeVisible()
+  await expect(page.getByText('guide/.vitepress/config.mts')).toBeVisible()
+  await expect(page.getByText('site/zola.toml')).toBeVisible()
+  await expect(page.getByText('No in-scope Markdown pages')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Browse pages' })).toHaveAttribute('href', /tab=map&page=guide%2Findex.md&revision=b{40}$/)
+  await expect(page.getByRole('link', { name: 'Prepare a site proposal' })).toHaveAttribute('href', /repo=new&tab=authoring$/)
+  await page.getByRole('link', { name: 'Next page' }).click()
+  await expect(page.getByText('Documentation could not be checked.', { exact: false })).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Prepare a site proposal' })).toHaveCount(0)
+  await page.getByRole('link', { name: 'First page' }).click()
+  await expect(page.getByRole('heading', { name: 'example/library' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+})
+
 test('the findings inbox expands only the selected item and links to cited evidence', async ({ page }) => {
   await account(page)
   await page.route('**/workspaces/' + workspace + '/findings', route => route.fulfill({ json: {

@@ -27,7 +27,7 @@ import { closeAfterNavigation, Link, navigate, noteDialogOpen, usePageTitle, use
 import { Connection, CreateWorkspace, SignIn } from './Connect'
 import { Activity, Billing, Settings, Usage } from './Settings'
 import { Invitations } from './Team'
-import { PublishedSites } from './PublishedSites'
+import { DocumentationSources } from './DocumentationSources'
 import { FindingsInbox } from './FindingsInbox'
 import { Repository } from './Repository'
 
@@ -39,7 +39,7 @@ const navigationGroups = [
   ] },
   { label: 'Content', sections: [
     { id: 'repos', label: 'Repositories', Icon: FolderGit2 },
-    { id: 'sites', label: 'Documentation sites', Icon: BookOpen },
+    { id: 'sites', label: 'Documentation sources', Icon: BookOpen },
   ] },
   { label: 'Workspace', sections: [
     { id: 'settings', label: 'Settings', Icon: Settings2 },
@@ -207,7 +207,7 @@ function WorkspaceShell({
           }
         >
           Select a repository to preview its documentation assessment. An owner can connect your workspace to
-          GitHub. For guides and wiki pages from connected repositories, <Link href={go('sites')} className="text-link">open Documentation sites</Link>.
+          GitHub. For guides and wiki pages from connected repositories, <Link href={go('sites')} className="text-link">open Documentation sources</Link>.
         </Empty>
       )
     const rows = list.data.data.filter(
@@ -426,7 +426,7 @@ function WorkspaceShell({
                 ) : view === 'billing' ? (
                   <Billing workspace={w} returnState={q.get('billing')} />
                 ) : view === 'sites' ? (
-                  <PublishedSites workspace={w} />
+                  <DocumentationSources workspace={w} />
                 ) : view === 'findings' ? (
                   <FindingsInbox workspace={w.id} repoLink={(id,t)=>go('repos',id,t)} />
                 ) : view === 'activity' ? (

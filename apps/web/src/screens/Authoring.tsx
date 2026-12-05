@@ -8,11 +8,14 @@ type Policy = Model<'EffectivePolicy'>
 export function Authoring({ base, onQueued }: { base: string; onQueued: () => void }) {
   const policy = useResource<Policy>(base + '/policy')
   const [mode, setMode] = useState('bootstrap'),
-    [generator,setGenerator] = useState<'zola'|'vitepress'|'sphinx'>('vitepress'),
+    [generatorChoice, setGenerator] = useState<'zola' | 'vitepress' | 'sphinx'>('vitepress'),
     [audience, setAudience] = useState('Developers integrating the public API'),
     [tasks, setTasks] = useState('Make a first request'),
-    [dir, setDir] = useState('site'),
+    [directoryChoice, setDir] = useState('site'),
     action = useAction()
+  const bootstrap = policy.data?.config.bootstrap
+  const generator = bootstrap?.generator ?? generatorChoice
+  const dir = bootstrap?.output_dir ?? directoryChoice
   return (
     <div className="panel section-body">
       <span className="eyebrow">
@@ -71,7 +74,7 @@ export function Authoring({ base, onQueued }: { base: string; onQueued: () => vo
         >
           {mode === 'bootstrap' ? (
             <>
-              <fieldset className="author-choice"><legend>Site generator</legend>
+              <fieldset className="author-choice" disabled={!!bootstrap}><legend>Site generator</legend>
                 {(['vitepress','zola','sphinx'] as const).map((value) =>
                   <label key={value}><input type="radio" name="site-generator" checked={generator===value} onChange={() => setGenerator(value)} />
                     {' ' + {vitepress:'VitePress',zola:'Zola',sphinx:'Sphinx'}[value]}</label>)}
@@ -97,8 +100,9 @@ export function Authoring({ base, onQueued }: { base: string; onQueued: () => vo
               </label>
               <label className="field">
                 New site directory
-                <input required maxLength={150} value={dir} onChange={(e) => setDir(e.target.value)} />
+                <input required maxLength={150} value={dir} readOnly={!!bootstrap} onChange={(e) => setDir(e.target.value)} />
               </label>
+              {bootstrap && <p className="help">The repository policy sets the generator and directory.</p>}
               <p className="help">
                 Visibility is unpublished. Existing documentation and site files are preserved.
               </p>

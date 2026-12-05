@@ -8164,6 +8164,85 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspaceId}/documentation-sources": {
+      "get": {
+        "operationId": "listWorkspaceDocumentationSources",
+        "summary": "List detected documentation sources from currently authorized repositories",
+        "description": "Reads committed metadata and in-scope page paths in batches of at most three repositories. A detected configuration does not establish deployment or URL.",
+        "x-required-capability": "repo.read",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,7}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authorized documentation sources.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceDocumentationSources"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not authorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid cursor.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Provider unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/repos/{repoId}/documentation": {
       "get": {
         "operationId": "getRepositoryDocumentationMap",
@@ -12551,6 +12630,120 @@
           "truncated",
           "dynamic",
           "limitation"
+        ]
+      },
+      "WorkspaceDocumentationSources": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+              "$ref": "#/components/schemas/RepositoryDocumentationSources"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ]
+      },
+      "RepositoryDocumentationSources": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repository_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "full_name": {
+            "type": "string"
+          },
+          "branch": {
+            "type": "string"
+          },
+          "revision": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "assessment": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "sources": {
+            "type": "array",
+            "maxItems": 24,
+            "items": {
+              "$ref": "#/components/schemas/DocumentationSource"
+            }
+          },
+          "limited": {
+            "type": "boolean"
+          },
+          "can_prepare_site": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "repository_id",
+          "full_name",
+          "branch",
+          "revision",
+          "assessment",
+          "sources",
+          "limited",
+          "can_prepare_site"
+        ]
+      },
+      "DocumentationSource": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "format": {
+            "type": "string",
+            "enum": [
+              "vitepress",
+              "zola",
+              "sphinx",
+              "mkdocs",
+              "docusaurus",
+              "wiki",
+              "markdown"
+            ]
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "page_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "first_page": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "format",
+          "path",
+          "page_count",
+          "first_page"
         ]
       },
       "DocumentationMap": {

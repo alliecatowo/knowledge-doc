@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import {defaultPolicy, documentPage, inScope, policyDiagnostics} from '../src/index.ts'
+import {defaultPolicy, documentPage, documentationSources, inScope, policyDiagnostics} from '../src/index.ts'
 
 test('standalone VitePress pages preserve line anchors and resolve clean URLs, root links and wiki references from committed paths', () => {
   const text=['---','title: Out of the outline','---','# Start here {#start}','## A setting','## A setting',
@@ -43,4 +43,29 @@ test('reviewed prose can change one literal at its cited line and preserves neig
   assert.equal(replaceGuideProse('~~~\nUse the client here.\n~~~',2,'Use the client here.','Use the client here.','Another line'),null)
   assert.equal(replaceGuideProse(before,6,excerpt,'Use the client here.','{{ doSomething() }}'),null)
   assert.equal(replaceGuideProse(before,6,excerpt,'Use the client here.','[Example](external-file)'),null)
+})
+
+
+test('site metadata detects committed configurations and places Markdown under their nearest roots', () => {
+  const pages = ['docs/tutorials/start.md', 'Home.md', 'docs/index.md', 'docs/blog/content/_index.md']
+  const detected = documentationSources([
+    'docs/.vitepress/config.mts',
+    'docs/blog/zola.toml',
+    'api-docs/conf.py',
+    'other/mkdocs.yml',
+    ...pages,
+  ], pages)
+  assert.equal(detected.has_site, true)
+  assert.equal(detected.limited, false)
+  assert.deepEqual(detected.sources, [
+    { format:'vitepress', path:'docs/.vitepress/config.mts', page_count:2, first_page:'docs/index.md' },
+    { format:'zola', path:'docs/blog/zola.toml', page_count:1, first_page:'docs/blog/content/_index.md' },
+    { format:'sphinx', path:'api-docs/conf.py', page_count:0, first_page:null },
+    { format:'mkdocs', path:'other/mkdocs.yml', page_count:0, first_page:null },
+    { format:'wiki', path:null, page_count:1, first_page:'Home.md' },
+  ])
+  const bounded = documentationSources(Array.from({ length: 30 }, (_, index) => index + '/zola.toml'), [])
+  assert.equal(bounded.sources.length, 24)
+  assert.equal(bounded.limited, true)
+  assert.equal(documentationSources(['README.md'], ['README.md']).has_site, false)
 })

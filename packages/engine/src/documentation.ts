@@ -67,3 +67,51 @@ export function documentPage(path:string, text:string, files:readonly string[], 
   return {title:headings.find(h=>h.level===1)?.title??path.split("/").at(-1)!.replace(/\.mdx?$/i,""),headings,links:links.sort((a,b)=>a.offset-b.offset).map(({offset:_offset,...link})=>link),truncated,
     dynamic:/\.mdx$/i.test(path)&&/(^\s*(?:import|export)\s|\{|<[A-Za-z])/m.test(body)};
 }
+
+const siteMarkers = [
+  ["vitepress", /(?:^|\/)\.vitepress\/config\.[cm]?[jt]s$/],
+  ["zola", /(?:^|\/)zola\.toml$/],
+  ["sphinx", /(?:^|\/)conf\.py$/],
+  ["mkdocs", /(?:^|\/)mkdocs\.ya?ml$/],
+  ["docusaurus", /(?:^|\/)docusaurus\.config\.[cm]?[jt]s$/],
+] as const;
+export function siteConfiguration(path: string) {
+  for (const [format, marker] of siteMarkers) {
+    const match = marker.exec(path);
+    if (match) return { format, root: path.slice(0, match.index) };
+  }
+}
+
+export function documentationSources(files: readonly string[], pages: readonly string[]) {
+  type Source = { format: NonNullable<ReturnType<typeof siteConfiguration>>["format"] | "wiki" | "markdown";
+    path: string | null; page_count: number; first_page: string | null };
+  const byRoot = new Map<string, Source[]>();
+  for (const file of files) {
+    const marker = siteConfiguration(file);
+    if (!marker) continue;
+    const sources = byRoot.get(marker.root) ?? [];
+    if (sources.some(source => source.format === marker.format)) continue;
+    sources.push({format:marker.format,path:file,page_count:0,first_page:null});
+    byRoot.set(marker.root, sources);
+  }
+  const other: Source = {format:"markdown", path:null, page_count:0, first_page:null};
+  for (const path of [...pages].sort()) {
+    const parts = path.split("/");
+    parts.pop();
+    let sources = byRoot.get(parts.join("/"));
+    while (!sources && parts.length) {
+      parts.pop();
+      sources = byRoot.get(parts.join("/"));
+    }
+    if (!sources && /^home\.md$/i.test(path)) other.format = "wiki";
+    for (const source of sources ?? [other]) {
+      source.page_count++;
+      const entryPage = /(?:^|\/)(?:index|_index|home)\.md$/i;
+      if (!source.first_page || (entryPage.test(path) && !entryPage.test(source.first_page))) source.first_page = path;
+    }
+  }
+  const detected = [...byRoot.values()].flat();
+  if (other.page_count) detected.push(other);
+  const limit = 24;
+  return { sources: detected.slice(0,limit), limited: detected.length > limit, has_site: byRoot.size > 0 };
+}

@@ -93,6 +93,8 @@ export async function authorizeRepo(
   return {
     ...repo,
     github_permissions: installed.permissions ?? {},
+    can_administer: repo.grant_role === "admin" && ["owner", "admin"].includes(repo.workspace_role) &&
+      !current.archived && current.permissions.push === true && current.permissions.admin === true,
     default_branch: current.default_branch,
     visibility: current.visibility,
   };

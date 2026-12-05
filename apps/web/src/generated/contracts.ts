@@ -1099,6 +1099,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/documentation-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List detected documentation sources from currently authorized repositories
+         * @description Reads committed metadata and in-scope page paths in batches of at most three repositories. A detected configuration does not establish deployment or URL.
+         */
+        get: operations["listWorkspaceDocumentationSources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/repos/{repoId}/documentation": {
         parameters: {
             query?: never;
@@ -1892,6 +1912,28 @@ export interface components {
             truncated: boolean;
             dynamic: boolean;
             limitation: string | null;
+        };
+        WorkspaceDocumentationSources: {
+            data: components["schemas"]["RepositoryDocumentationSources"][];
+            next_cursor: string | null;
+        };
+        RepositoryDocumentationSources: {
+            /** Format: uuid */
+            repository_id: string;
+            full_name: string;
+            branch: string;
+            revision: string | null;
+            assessment: string | null;
+            sources: components["schemas"]["DocumentationSource"][];
+            limited: boolean;
+            can_prepare_site: boolean;
+        };
+        DocumentationSource: {
+            /** @enum {string} */
+            format: "vitepress" | "zola" | "sphinx" | "mkdocs" | "docusaurus" | "wiki" | "markdown";
+            path: string | null;
+            page_count: number;
+            first_page: string | null;
         };
         DocumentationMap: {
             revision: string;
@@ -8067,6 +8109,66 @@ export interface operations {
             };
             /** @description Capacity reached. */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Provider unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listWorkspaceDocumentationSources: {
+        parameters: {
+            query?: {
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authorized documentation sources. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceDocumentationSources"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authorized. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Invalid cursor. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -28,7 +28,7 @@ import type {
 } from "./types.ts";
 export * from "./types.ts";
 export { replaceGuideProse } from "./guide-edit.ts";
-export { documentPage } from "./documentation.ts";
+export { documentPage, documentationSources, siteConfiguration } from "./documentation.ts";
 export { policyDiagnostics } from "./policy-diagnostics.ts";
 export {
   classify,

@@ -1,3 +1,4 @@
+import { siteConfiguration } from "./documentation.ts";
 import { declarations, markdownFacts, selectedSourceLanguage } from "./parse.ts";
 import { inScope, safePath } from "./policy.ts";
 import { reservedWritePath, withinProposalLimits } from "./write-policy.ts";
@@ -45,7 +46,7 @@ export function planBootstrap(snapshot: Snapshot, policy: Policy) {
   if (paths.some((p) => p === prefix || p.startsWith(prefix + "/")))
     throw new Error("existing_site_preserved");
   if (snapshot.limitations?.length) throw new Error("incomplete_snapshot");
-  if(paths.some(p=>/(?:^|\/)(?:zola\.toml|conf\.py|mkdocs\.ya?ml|docusaurus\.config\.[cm]?[jt]s|\.vitepress\/config\.[cm]?[jt]s)$/.test(p)))throw new Error("existing_site_preserved");
+  if(paths.some(siteConfiguration))throw new Error("existing_site_preserved");
   const guides = snapshot.files.filter(f=>inScope(f.path,policy.docs)&&(!policy.docs.formats || policy.docs.formats.includes("markdown"))&&/\.md$/.test(f.path)).map(f=>({path:f.path,headings:markdownFacts(f).headings})).filter(f=>f.headings.length);
   const symbols:{name:string;signature:string;path:string}[]=[];
   for(const f of snapshot.files.filter(f=>inScope(f.path,policy.source) && selectedSourceLanguage(f.path,policy))){
