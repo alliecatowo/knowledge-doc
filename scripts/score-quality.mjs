@@ -45,7 +45,7 @@ function readBounded(path) {
 function parse(bytes) {
   return JSON.parse(new TextDecoder('utf-8', {fatal: true}).decode(bytes))
 }
-function canonical(value) {
+export function canonical(value) {
   if (Array.isArray(value)) return '[' + value.map(canonical).join(',') + ']'
   if (isObject(value)) return '{' + Object.keys(value).sort()
     .map(key => JSON.stringify(key) + ':' + canonical(value[key])).join(',') + '}'
@@ -118,7 +118,7 @@ export function artifacts(lock, run) {
   return { frozen, evaluated }
 }
 
-function attest(record) {
+export function attest(record) {
   requireFact(isObject(record) && isId(record.reviewer_id) && record.human === true && record.independent === true &&
     typeof record.disputed === 'boolean', 'An independent human judgment is required.')
   if (!record.disputed) {

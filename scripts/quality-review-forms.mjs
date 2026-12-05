@@ -7,7 +7,7 @@ import { artifacts, validateTruth, verifySeal } from './score-quality.mjs'
 const repositoryName = /^[a-zA-Z0-9][a-zA-Z0-9-]*\/[a-zA-Z0-9_.-]+$/
 const maxArtifactBytes = 64 * 1024 * 1024
 
-function readPrivate(path) {
+export function readPrivate(path) {
   const descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const stat = fstatSync(descriptor)
@@ -57,8 +57,10 @@ export function reviewForm(lock, run, truthBytes) {
   return {
     schema_version: '1', kind: 'quality-review', manifest_digest: lock.manifest_digest, lock_digest: lock.lock_digest,
     run_digest: run.run_digest, truth_digest: run.truth_digest,
+    ...(run.hosted_plan && {hosted_release: {...attestation(), adequate_sample: null, families_held_out: null, capture_verified: null}}),
     cases: run.cases.map(row => ({
       case_id: row.case_id, judgment: attestation(),
+      ...(run.hosted_plan && {boundaries_checked: null, unexpected_boundary_failures: [], boundaries: row.hosted.boundaries.map(suite => ({suite, failure: null, evidence: null}))}),
       expected_change_ids: truths.get(row.case_id).expected_changes.map(change => change.id),
       findings: row.findings.map(finding => ({
         fingerprint: finding.fingerprint, correct: null, matched_change_id: null,
