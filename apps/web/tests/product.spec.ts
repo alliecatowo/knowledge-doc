@@ -423,3 +423,78 @@ test('repository policy shows its pinned GitHub file and requires fresh validati
   await prepare.click()
   await expect.poll(()=>submitted).toEqual({candidate_yaml:yaml+'enabled: false\n',expected_policy_digest:digest,expected_head_sha:head})
 })
+
+test('repository review provider choices separate included credits, project keys and local Codex sign-in', async ({page,context}) => {
+  const requests = await account(page)
+  await context.grantPermissions(['clipboard-read','clipboard-write'])
+  const state = {
+    assessment_run_id:'retained-check',enabled:true,provider:'cloudflare',plan_id:'free',monthly_units:20,remaining_units:17,
+    models:[{id:'llama',label:'Llama',units:1,available:true}],disclosure:'Approved guide excerpts go to Cloudflare.',disclosure_digest:'consent',reviews:[],
+  }
+  const providers = ['OpenAI','Anthropic','Google Gemini'].map((label,i)=>({
+    id:['openai','anthropic','gemini'][i],label,enabled:true,model:'fixture-model',disclosure:'Provider project charges apply.',
+    disclosure_digest:'agreement',max_cost_micro_usd:10000,credential:null,
+  }))
+  let writes=0, budgets=0
+  page.on('request',req=>{if(req.method()==='POST'||req.method()==='PUT'||req.method()==='DELETE')writes++})
+  await page.route('**/inference/hosted',r=>r.fulfill({json:state}))
+  await page.route('**/inference/providers',r=>r.fulfill({json:{providers}}))
+  await page.route('**/inference/hosted/schedule',r=>r.fulfill({json:{disclosure:'Scheduled reviews require owner consent.',disclosure_digest:'schedule',grant:null}}))
+  await page.route('**/inference/hosted/context?**',r=>r.fulfill({json:{head_sha:'a'.repeat(40),run_id:'retained-check',context_digest:'context',limitations:[],
+    excerpts:[{id:'d1',kind:'documentation',path:'docs/setup.md',line:1,excerpt:'Create a workspace.',blob_id:'b'.repeat(40)}]}}))
+  await page.route('**/budget',r=>{budgets++;return r.fulfill({json:{limit_micro_usd:100000,reserved_micro_usd:0,settled_micro_usd:0}})})
+  await page.setViewportSize({width:390,height:844})
+  await page.goto('/workspace?workspace='+workspace+'&view=repos&repo='+repo+'&tab=ai')
+  const included=page.getByRole('radio',{name:/Cloudflare Workers AI/})
+  const project=page.getByRole('radio',{name:/Your project API key/})
+  const local=page.getByRole('radio',{name:/Local Codex/})
+  await expect(included).toBeChecked()
+  await expect(project).toBeVisible()
+  await expect(local).toBeVisible()
+  await expect(page.getByText('17 of 20 credits available.')).toBeVisible()
+  await expect(page.getByRole('heading',{name:'Reference-signature advice'})).toHaveCount(0)
+  await page.getByRole('button',{name:'Preview review evidence'}).click()
+  await page.getByRole('checkbox',{name:/Send these excerpts to the selected model/}).check()
+  await expect(page.getByRole('button',{name:'Run AI review'})).toBeEnabled()
+  const initialBudgetReads=budgets
+  await local.check()
+  await expect(page.getByRole('button',{name:'Run AI review'})).toHaveCount(0)
+  await page.getByRole('button',{name:'Copy sign-in commands'}).click()
+  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe('node ./doc-maintain.mjs codex login\nnode ./doc-maintain.mjs codex status')
+  await expect(page.getByRole('link',{name:'Set up Codex and review a finding'})).toHaveAttribute('href','/docs/codex#connect-codex')
+  expect(budgets).toBe(initialBudgetReads)
+  await project.check()
+  for(const item of providers){
+    await page.getByLabel('Project API provider').selectOption(item.id)
+    await expect(page.getByLabel(item.label+' API key')).toBeVisible()
+    await expect(page.getByRole('button',{name:'Verify and save key'})).toBeDisabled()
+    await expect(page.getByRole('button',{name:'Preview review evidence'})).toBeDisabled()
+    await expect(page.getByText('17 of 20 credits available.')).toHaveCount(0)
+  }
+  await included.check()
+  await expect(page.getByRole('button',{name:'Preview review evidence'})).toBeEnabled()
+  await expect(page.getByRole('button',{name:'Run AI review'})).toHaveCount(0)
+  expect(writes).toBe(0)
+  expect(requests.some(path=>path.endsWith('/processing-consents'))).toBe(false)
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})
+
+test('disabled signature advice stays out of new accounts while existing credentials and consent remain revocable',async({page})=>{
+  await account(page)
+  let configured=false
+  const profile={enabled:false,profile_ref:'fixture',model:'fixture',disclosure:'Approved source.',max_cost_micro_usd:500}
+  await page.route('**/inference/profile',r=>r.fulfill({json:profile}))
+  await page.route('**/credentials',r=>r.fulfill({json:{data:configured?[{id:'key',status:'verified',label:'Existing project',permitted_repo_ids:[repo],revision:1}]:[]}}))
+  await page.route('**/processing-consents',r=>r.fulfill({json:{data:configured?[{id:'consent',status:'approved',revision:1}]:[]}}))
+  const settings='/workspace?workspace='+workspace+'&view=settings&section=providers'
+  await page.goto(settings)
+  await expect(page.getByRole('heading',{name:'Repository review providers'})).toBeVisible()
+  await expect(page.getByText('Loading provider settings…')).toHaveCount(0)
+  await expect(page.getByText('OpenAI signature advice')).toHaveCount(0)
+  configured=true
+  await page.reload()
+  await expect(page.getByRole('button',{name:'Revoke key'})).toBeVisible()
+  await expect(page.getByText('Existing project')).toBeVisible()
+  await page.goto('/workspace?workspace='+workspace+'&view=repos&repo='+repo+'&tab=access')
+  await expect(page.getByRole('button',{name:'Revoke repository consent'})).toBeVisible()
+})

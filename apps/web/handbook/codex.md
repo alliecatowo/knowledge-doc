@@ -4,11 +4,14 @@ The Knowledge Doc CLI starts a dedicated local Codex app server and connects it 
 
 ## Connect Codex
 
-Install the Knowledge Doc CLI and [OpenAI Codex CLI](https://learn.chatgpt.com/docs/cli). This integration currently supports Codex CLI `0.163.0` on macOS and Linux. In ChatGPT security settings, enable device code login. Managed ChatGPT workspaces may require an administrator to enable it. [OpenAI device code instructions](https://learn.chatgpt.com/docs/auth#login-on-headless-devices).
+Download the standalone Node CLI archive and its matching checksum from [Knowledge Doc preview.4](https://github.com/alliecatowo/knowledge-doc/releases/tag/v0.1.0-preview.4) or a later release. Verify the checksum, extract the archive, and open a terminal in the directory containing `doc-maintain.mjs`. Use Node 24.12 or later and [OpenAI Codex CLI](https://learn.chatgpt.com/docs/cli) version `0.163.0` on macOS or Linux.
+
+In ChatGPT security settings, enable device code login. Managed ChatGPT workspaces may require an administrator to enable it. [OpenAI device code instructions](https://learn.chatgpt.com/docs/auth#login-on-headless-devices).
 
 ```sh
-doc-maintain codex login
-doc-maintain codex status
+export KNOWLEDGE_DOC_CLI="$PWD/doc-maintain.mjs"
+node "$KNOWLEDGE_DOC_CLI" codex login
+node "$KNOWLEDGE_DOC_CLI" codex status
 ```
 
 Open the address shown by the CLI and enter the one-time code in your browser. After you finish, the CLI displays whether your dedicated local Codex connection is active.
@@ -24,17 +27,17 @@ inference:
   max_units_per_run: 1
 ```
 
-Run a deterministic check and copy the ID of a supported public signature finding. Preview the review using the same base and head.
+In the same terminal, change to your repository checkout. Run a deterministic check and copy the ID of a supported public signature finding. Preview the review using the same base and head.
 
 ```sh
-doc-maintain check --base main --head HEAD
-doc-maintain codex review --base main --head HEAD --finding FINDING_ID
+node "$KNOWLEDGE_DOC_CLI" check --base main --head HEAD
+node "$KNOWLEDGE_DOC_CLI" codex review --base main --head HEAD --finding FINDING_ID
 ```
 
 The preview shows up to three declarations, the reader task, the selected model, and the disclosure digest. Read the preview and copy its digest into the command to run the review.
 
 ```sh
-doc-maintain codex review --base main --head HEAD --finding FINDING_ID \
+node "$KNOWLEDGE_DOC_CLI" codex review --base main --head HEAD --finding FINDING_ID \
   --accept-disclosure DISCLOSURE_DIGEST
 ```
 
@@ -45,7 +48,7 @@ The selected account needs access to GPT-6 Luna. If the model is unavailable, as
 ## Disconnect
 
 ```sh
-doc-maintain codex logout
+node "$KNOWLEDGE_DOC_CLI" codex logout
 ```
 
 This clears the dedicated Codex sign-in on your computer. Control device sign-in permission in ChatGPT security settings or with your ChatGPT workspace administrator.

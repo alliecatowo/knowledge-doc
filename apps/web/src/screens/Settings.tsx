@@ -385,12 +385,17 @@ export function Settings({ workspace }: { workspace: Model<'Workspace'> }) {
         <Team workspace={workspace} />
       ) : (
         <>
-          <ProviderKeys workspace={workspace}/>
+          <section className="settings-local-provider">
+            <h2>Repository review providers</h2>
+            <p>Open a repository and choose <strong>Review → AI review</strong> to use included Cloudflare credits or connect an OpenAI, Anthropic or Gemini project key for that repository.</p>
+            <Link className="text-link" href={'/workspace?workspace='+workspace.id+'&view=overview'}>Open workspace repositories</Link>
+          </section>
           <section className="settings-local-provider">
             <h2>Local Codex</h2>
             <p>Use your eligible ChatGPT plan from the Knowledge Doc CLI.</p>
             <a className="text-link" href="/docs/codex">Set up device sign-in <ArrowUpRight size={14} /></a>
           </section>
+          <ProviderKeys workspace={workspace}/>
         </>
       )}
     </>

@@ -527,7 +527,7 @@ export function Repository({
       )}
       {tab === 'ai' && <HostedAIReview base={base} runId={runs.data?.data.find(run=>run.mode==='check' && ['succeeded','incomplete'].includes(run.status))?.id}
         admin={admin} owner={workspace.role==='owner'} policyLink={href('policy')} repository={repo.full_name} settings={'/workspace?workspace='+enc(workspace.id)+'&view=settings&section=providers'}
-        access={href('access')} proposalsLink={href('proposals')} pending={!!pending||act.pending} onAssess={()=>void act.execute(()=>check(true))} inbox={'/workspace?workspace='+enc(workspace.id)+'&view=findings'}/>}
+        proposalsLink={href('proposals')} pending={!!pending||act.pending} onAssess={()=>void act.execute(()=>check(true))} inbox={'/workspace?workspace='+enc(workspace.id)+'&view=findings'}/>}
       {tab === 'findings' && <div className="panel">{findingList}</div>}
       {tab === 'proposals' && <div className="panel">{proposalList}</div>}
       {tab === 'map' && <DocumentationMap base={base} repository={repo.full_name} tabLink={href('map')}/>}
