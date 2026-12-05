@@ -8,6 +8,8 @@ Two completed staging reviews used Cloudflare Workers AI with the real GitHub in
 
 The signed [preview 4](https://github.com/alliecatowo/knowledge-doc/releases/tag/v0.1.0-preview.4) shipped to both Cloudflare environments. A free production workspace reviewed the same synthetic onboarding guides with Llama 3.3 70B. The app returned two cited findings, and the available balance moved from 20 credits to 19. One proposed wording introduced an unnecessary billing detail. Both remained in the workspace for human review. The production repository was in preview with scheduled writes off; checkout was closed. GitHub verified the release tag signature and the downloaded CLI matched its published checksum.
 
+A separate synthetic check exercised the additional hosted Gemma 4 26B model against a live Workers AI binding. The model returned a validated edit citing both guide passages in 7.6 seconds. Its thinking output is disabled for this bounded editor. This checked the provider path independently of a paid workspace or Stripe charge. [Cloudflare model parameters](https://developers.cloudflare.com/workers-ai/models/gemma-4-26b-a4b-it/)
+
 ## Deployed evidence
 
 - [Production](https://knowledge-doc.alliecatowo.workers.dev) and [staging](https://knowledge-doc-staging.alliecatowo.workers.dev) run separate Workers, D1, queues, R2 buckets, authentication secrets and GitHub Apps. The public [GitHub App](https://github.com/apps/knowledge-doc) is available by direct installation.
