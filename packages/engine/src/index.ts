@@ -27,6 +27,9 @@ import type {
   Status,
 } from "./types.ts";
 export * from "./types.ts";
+export { replaceGuideProse } from "./guide-edit.ts";
+export { documentPage } from "./documentation.ts";
+export { policyDiagnostics } from "./policy-diagnostics.ts";
 export {
   classify,
   defaultPolicy,
@@ -42,7 +45,7 @@ export {
   validatePolicy,
 } from "./policy.ts";
 export const policyDigest=(policy:unknown)=>digest(canonical(policy));
-export { planBootstrap } from "./bootstrap.ts";
+export { planBootstrap, scaffoldNames, fixedScaffoldFiles } from "./bootstrap.ts";
 export { validateSourceDocEdit, suggestSourceDoc } from "./sourcedocs.ts";
 
 // Preserve quoted literal types and defaults while ignoring layout-only edits.

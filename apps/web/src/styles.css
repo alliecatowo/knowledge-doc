@@ -2400,3 +2400,29 @@ html[data-theme='dark'] .logo .brand-light {
 html[data-theme='dark'] .logo .brand-dark {
   display: block;
 }
+
+/* Keep native selection semantics, including type-ahead and form submission. */
+@supports (appearance: base-select) {
+  select, ::picker(select) { appearance: base-select; }
+  select { align-items: center; gap: .5rem; }
+  select::picker-icon { color: var(--muted); font-size: .74em; }
+  ::picker(select) {
+    margin-block: 4px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    color: var(--ink);
+    background: var(--surface);
+    box-shadow: 0 8px 24px #0002;
+    max-height: min(55vh, 24rem);
+  }
+  option { gap: .5rem; padding: .55rem .7rem; border-radius: 2px; }
+  option:checked { color: var(--accent); background: var(--tint); }
+  option:is(:hover, :focus-visible) { background: var(--subtle); }
+  option:disabled { color: var(--muted); }
+  option::checkmark { order: 1; margin-inline-start: auto; }
+}
+
+.author-choice { border: 0; margin: 1rem 0; padding: 0; display: flex; flex-wrap: wrap; gap: .45rem 1.25rem; }
+.author-choice legend { font-weight: 650; padding: 0 0 .45rem; }
+.author-choice input { accent-color: var(--brand-accent-light); }

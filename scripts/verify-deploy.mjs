@@ -4,11 +4,11 @@ import {deployment} from './lib/deploy.mjs'
 import {plans} from '../apps/api/src/plans.ts'
 const {values}=parseArgs({options:{env:{type:'string',default:'stage'},'expect-closed':{type:'boolean'},'require-github':{type:'boolean'}}})
 const {config}=deployment(values.env),origin=config.vars.APP_ORIGIN
-for(const path of ['/','/check','/workspace']){
+for(const path of ['/','/pricing','/workspace']){
   const page=await fetch(origin+path)
   assert.equal(page.status,200,path);assert.match(page.headers.get('content-type'),/text\/html/)
   assert.match(page.headers.get('content-security-policy')||'',/frame-ancestors 'none'/)
-  const markup=await page.text(), entry=markup.match(/<script[^>]*src="([^"]+)"/)?.[1]
+  const markup=await page.text(), entry=markup.match(/<script[^>]*type="module"[^>]*src="([^"]+)"/)?.[1]
   assert.ok(entry,path+' module entry');assert.equal((await fetch(new URL(entry,origin))).status,200)
 }
 const response=await fetch(origin+'/api/v1/catalog')

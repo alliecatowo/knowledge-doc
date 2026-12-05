@@ -16,7 +16,7 @@ Stripe Workbench associates an object with its inspector. In this application, t
 
 The GOV.UK Design System advises using plain, specific language for interface controls. Actions in the review use verbs that name their effect, including checking a replacement locally or connecting a repository. [Writing for user interfaces](https://design-system.service.gov.uk/styles/writing-for-user-interfaces/)
 
-Radix supplies keyboard navigation on revision tabs and focus management for modal dialogs. Use native selects for short, single-choice inputs. Check the final layout with keyboard input, dark mode, narrow screens and automated accessibility analysis. [Radix tabs](https://www.radix-ui.com/primitives/docs/components/tabs) · [Radix accessibility](https://www.radix-ui.com/primitives/docs/overview/accessibility)
+Radix supplies keyboard navigation on revision tabs and focus management for modal dialogs. The original implementation used native selects for short, single-choice inputs. The public site revision below supersedes that treatment. Check the final layout with keyboard input, dark mode, narrow screens and automated accessibility analysis. [Radix tabs](https://www.radix-ui.com/primitives/docs/components/tabs) · [Radix accessibility](https://www.radix-ui.com/primitives/docs/overview/accessibility)
 
 ## Implemented review
 
@@ -25,3 +25,13 @@ The workspace opens on the repository list. A name filter and maintenance-state 
 Both surfaces use one persisted System, Light and Dark preference. Public pages expose it in the footer and signed-in pages keep it in the header. The static data document uses the same pre-paint script. Diff additions and positive outcomes use cobalt and explicit symbols. Warnings use amber, and removals use crimson.
 
 Browser coverage includes actual signature comparison, patch verification, restoring the example, role-limited navigation, and desktop and phone layout checks. The authenticated theme checks exercise a 320-pixel width and a 1440-pixel width, reload the selected preference, change the operating-system preference, measure horizontal overflow and run axe on the overview, billing, settings and data-handling pages. The review used synthetic account responses. The before and after images are stored under `.local/design/before` and `.local/design/after` in the delivery workspace.
+
+## Public site revision
+
+The site opens with a reader’s task. Large editorial type makes the promise legible at a glance. Tighter labels, tabular plan figures and an explicit billing period support the next decision. The open field manual supplies the visual identity without implying it is a screenshot of a customer’s work. The mark uses two solid page silhouettes with an index cut into the right page so the outline survives at favicon size. Carbon distinguishes expressive marketing typography from productive interface typography for this reason. [Carbon typography](https://carbondesignsystem.com/elements/typography/overview/)
+
+Appearance is a short, mutually exclusive choice. Its popover names all three options, uses native radio keyboard behavior and exposes the current preference on the trigger. Device theme is a distinct setting. The same stored preference applies in the workspace. This applies the GOV.UK form guidance for a single choice from a list. [GOV.UK radios](https://design-system.service.gov.uk/components/radios/)
+
+The public review and paste-in checker have been retired. The homepage and pricing page send signup directly to GitHub authorization. The docs link opens the first-party guide, and pricing exposes repository and review allowances before signup. Closed paid checkout has an explicit state alongside the price table, following Primer’s practice of explaining what a user can do when an action is unavailable. [Primer empty states](https://primer.style/product/ui-patterns/empty-states/)
+
+Renovate introduces itself by naming the artifact maintainers receive, then explains scheduling and repository configuration. The Knowledge Doc homepage applies that sequence to documentation work. It names the guides a team maintains, illustrates the first-time contributor’s question, and explains where suggestions and eligible pull requests are reviewed. GitHub’s Dependabot documentation uses a similarly concrete sequence from repository settings to a reviewable change. [Renovate overview](https://docs.renovatebot.com/) · [Dependabot version updates](https://docs.github.com/en/code-security/concepts/supply-chain-security/dependabot-version-updates)

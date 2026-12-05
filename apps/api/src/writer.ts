@@ -126,11 +126,11 @@ export async function publish(env: Bindings, id: string) {
     return;
   }
   await target();
-  const { files, policy, outputDir } = await proposedChanges(env, repo, p);
+  const { files, policy, outputDir, generator } = await proposedChanges(env, repo, p);
   if (
     policy.pull_requests?.maintenance === false ||
     files.length !== p.file_count ||
-    !allowedProposal(p.mode, files, policy, outputDir)
+    !allowedProposal(p.mode, files, policy, outputDir, generator)
   )
     throw stale();
   // Verify each preimage against the immutable base tree, preserving file modes and refusing to replace existing files.

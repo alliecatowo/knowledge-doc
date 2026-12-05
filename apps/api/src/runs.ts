@@ -1,3 +1,5 @@
+import { retainedGuideEdit } from "./review-edits";
+import { hostedContext, type ReviewContext } from "./hosted-model";
 import { evaluate, type Assessment, type Policy } from "@doc-maintain/engine";
 import {
   author,
@@ -24,6 +26,7 @@ import {
 
 export type Artifact = Assessment & {
   policy: Policy;
+  hostedContext?: ReviewContext;
   policySource?: PolicySource;
   policyComparisonOnly?: boolean;
   authored?: AuthoredProposal[];
@@ -86,14 +89,15 @@ export async function requestRun(
   writerUntil: number | null = null,
   mode = "check",
   options: unknown = null,
+  fromScheduler = false,
 ) {
   const db = env.DB,
     runId = id();
   await db.batch([
     sql(
       db,
-      `INSERT OR IGNORE INTO run (id,workspace_id,repository_id,actor_id,request_key,request_hash,expected_head,created_at,generation,writer_until,mode,options_json)
-      SELECT ?,?,?,?,?,?,?,?,(SELECT generation FROM repository WHERE id=?),?,?,? WHERE (SELECT COUNT(*) FROM run WHERE repository_id=? AND status IN ('queued','running'))<3`,
+      `INSERT OR IGNORE INTO run (id,workspace_id,repository_id,actor_id,request_key,request_hash,expected_head,created_at,generation,writer_until,mode,options_json,scheduled_ai_grant)
+      SELECT ?,?,?,?,?,?,?,?,(SELECT generation FROM repository WHERE id=?),?,?,?,CASE WHEN ? THEN (SELECT id FROM scheduled_review_grant WHERE workspace_id=? AND repository_id=? AND active=1 AND expires_at>?) ELSE NULL END WHERE (SELECT COUNT(*) FROM run WHERE repository_id=? AND status IN ('queued','running'))<3`,
       runId,
       repo.workspace_id,
       repo.id,
@@ -106,6 +110,7 @@ export async function requestRun(
       writerUntil,
       mode,
       options ? JSON.stringify(options) : null,
+      Number(fromScheduler),repo.workspace_id,repo.id,Date.now(),
       repo.id,
     ),
     sql(
@@ -210,6 +215,7 @@ export async function assess(env: Bindings, runId: string) {
   const artifact: Artifact = {
     ...assessment,
     policy: snapshotsAtHead.policy,
+    ...(run.mode === "check" && snapshotsAtHead.policy.inference?.enabled !== false && {hostedContext: hostedContext(snapshotsAtHead.head, snapshotsAtHead.base, snapshotsAtHead.policy)}),
     policySource: snapshotsAtHead.policySource,
     policyComparisonOnly: snapshotsAtHead.policyChanged,
     authored,
@@ -366,7 +372,7 @@ export async function assess(env: Bindings, runId: string) {
       sql(
         env.DB,
         `UPDATE proposal SET status='publishing',actor_id=?,writer_until=?,revision=revision+1 WHERE id=(
-        SELECT p.id FROM proposal p JOIN repository r ON p.repository_id=r.id WHERE p.run_id=? AND p.status='validated'
+        SELECT p.id FROM proposal p JOIN repository r ON p.repository_id=r.id WHERE p.run_id=? AND p.status='validated' AND p.hosted_review_id IS NULL
         AND r.state='active' AND r.maintenance_enabled=1 AND r.generation=? AND r.approved_policy_digest=p.policy_digest
         AND NOT EXISTS(SELECT 1 FROM proposal other WHERE other.repository_id=r.id AND other.status IN ('publishing','open'))
         AND NOT EXISTS(SELECT 1 FROM finding_decision d WHERE d.repository_id=r.id AND d.finding_id IN (SELECT value FROM json_each(p.finding_ids)) AND d.decision!='reopen' AND (d.expires_at IS NULL OR d.expires_at>?))
@@ -454,6 +460,11 @@ export async function proposedChanges(
 ) {
   const run = await findRun(env, repo, p.run_id);
   const a = await getArtifact(env, run);
+  if (p.hosted_review_id) {
+    const edit = await retainedGuideEdit(env, repo, run, a, p.hosted_review_id, p.engine_id);
+    if (edit.proposal_digest !== p.proposal_digest) throw denied();
+    return {files:[edit.change],policy:a.policy};
+  }
   if (p.mode !== "maintenance") {
     const group = a.authored?.find(
       (x) =>
@@ -462,8 +473,8 @@ export async function proposedChanges(
         x.proposal_digest === p.proposal_digest,
     );
     if (!group) throw denied();
-    const outputDir = p.mode === "bootstrap" ? JSON.parse(run.options_json ?? "{}").output_dir : undefined;
-    return { files: group.files, policy: a.policy, outputDir };
+    const options = p.mode === "bootstrap" ? JSON.parse(run.options_json ?? "{}") : {};
+    return { files: group.files, policy: a.policy, outputDir: options.output_dir, generator: options.generator };
   }
   const patch = a.proposals.find(
     (v) => v.id === p.engine_id && v.proposal_digest === p.proposal_digest,

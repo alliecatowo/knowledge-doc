@@ -385,3 +385,17 @@ test("advisory extraction uses bounded source lines and drops function bodies", 
   assert.throws(() => withSource("def fetch_item(): return 1"));
   assert.throws(() => withSource("a".repeat(501)));
 });
+
+test("VitePress and Sphinx scaffolds build from approved reader tasks and preserve existing publications", () => {
+  for (const generator of ["vitepress", "sphinx"]) {
+    const policy = {...defaultPolicy, bootstrap:{generator, output_dir:"manual",audience:"Developers",tasks:["Configure a client"]}};
+    const plan = planBootstrap(fixture("head"), policy);
+    assert.equal(plan.generator,generator);
+    assert.equal(plan.publishing,"manual_approval");
+    assert.ok(plan.files.every(file=>file.path.startsWith("manual/")));
+    assert.match(plan.files.find(file=>file.path.endsWith("getting-started.md"))!.text,/Configure a client/);
+    assert.match(plan.files.find(file=>file.path.endsWith("index.md"))!.text,/\]\(getting-started.md\)/);
+    assert.ok(plan.files.find(file=>file.path.endsWith(generator==="vitepress"?"config.mts":"conf.py")));
+    assert.throws(()=>planBootstrap(snapshot("a",{"handbook/.vitepress/config.ts":"export default {}"}),policy),/existing_site_preserved/);
+  }
+});

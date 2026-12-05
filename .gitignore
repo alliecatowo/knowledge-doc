@@ -15,3 +15,4 @@ coverage/
 .local/
 playwright-report/
 test-results/
+apps/web/handbook/.vitepress/cache/

@@ -1,8 +1,11 @@
 import type { Hono } from "hono";
-import { stringifyPolicy } from "@doc-maintain/engine";
+import { policyDiagnostics, stringifyPolicy } from "@doc-maintain/engine";
 import { allowedProposal, hasAuthoring, parseCandidate } from "./authoring";
 import { repositoryClient } from "./github";
 import { snapshots } from "./snapshot";
+import { registerReviewEdits } from "./review-edits";
+import { registerDocumentation } from "./documentation";
+import { workspaceInbox } from "./inbox";
 import { requireRepo } from "./access";
 import { page, slicePage } from "./pagination";
 import { body } from "./input";
@@ -38,6 +41,9 @@ import {
   type Service,
 } from "./types";
 export function registerReviews(app: Hono<Service>) {
+  app.get("/api/v1/workspaces/:workspaceId/findings", workspaceInbox);
+  registerDocumentation(app);
+  registerReviewEdits(app);
   app.get(rr + "/runs", async (c) => {
     const r = await requireRepo(c);
     const { size, offset } = page(c);
@@ -230,12 +236,6 @@ export function registerReviews(app: Hono<Service>) {
     const r = await requireRepo(c, "admin"),
       b = await body(c, "BootstrapPlan");
     await hasAuthoring(c.env, r.workspace_id);
-    if (b.generator !== "zola")
-      throw new Fault(
-        422,
-        "UNSUPPORTED_SCOPE",
-        "Only the Zola scaffold is supported.",
-      );
     const run = await requestRun(
       c.env,
       r,
@@ -308,7 +308,7 @@ export function registerReviews(app: Hono<Service>) {
       instructions: [
         "Review and merge the scaffold PR.",
         "Confirm the repository and the hosting plan support the selected site visibility.",
-        "Install a reviewed Zola build workflow and configure GitHub Pages in repository Settings.",
+        "Install a reviewed workflow for the selected site generator and configure GitHub Pages in repository Settings.",
         "Verify the deployed URL and its access controls.",
       ],
     });
@@ -426,22 +426,15 @@ export function registerReviews(app: Hono<Service>) {
     const r = await requireRepo(c, "admin");
     const b = await body(c, "ConfigValidate");
     if (b.expected_policy_digest !== r.policy_digest) throw stale();
-    try {
-      await parseCandidate(b);
-      return c.json({ valid: true, errors: [], requires_owner_approval: true });
-    } catch {
-      return c.json({
-        valid: false,
-        errors: [
-          {
-            path: "config",
-            code: "INVALID_CONFIG",
-            message: "The policy does not satisfy the configuration schema.",
-          },
-        ],
-        requires_owner_approval: true,
-      });
+    const errors = policyDiagnostics(b.candidate_yaml ?? JSON.stringify(b.candidate));
+    if (!errors.length) {
+      try { await parseCandidate(b); } catch {
+        errors.push({path:"$", line:1, column:1, code:"CANDIDATE_MISMATCH",
+          message:"The supplied policy representations differ or exceed the size limit.",
+          guidance:"Send one complete policy document of at most 64 KiB."});
+      }
     }
+    return c.json({valid: errors.length === 0, errors, requires_owner_approval:true});
   });
   app.get(rr + "/proposals", async (c) => {
     const r = await requireRepo(c);

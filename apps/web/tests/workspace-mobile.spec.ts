@@ -25,6 +25,11 @@ async function signInOwner(page: Page) {
         },
       ],
     },
+    [base + '/installations']: { data: [{ github_installation_id: '710', account_name: 'platform', status: 'active' }] },
+    [base + '/installations/710/repositories']: {
+      data: ['sdk', 'website'].map((name, index) => ({ github_repo_id: String(100 + index), full_name: 'platform/' + name,
+        visibility: 'private', default_branch: 'main' })), next_cursor: null,
+    },
     [base + '/billing']: { plan_id: 'free', status: 'free', source: 'none', revision: 0, renews_at: null },
     [base + '/audit']: {
       data: [
@@ -50,9 +55,82 @@ async function signInOwner(page: Page) {
   }
   await page.route('**/api/**', (route) => {
     const path = new URL(route.request().url()).pathname
+    if (path.endsWith('/policy')) return route.fulfill({ status: 503, json: { error: { code: 'unavailable' } } })
     return route.fulfill({ json: accountResponses[path] ?? { data: [], next_cursor: null } })
   })
 }
+
+for (const width of [320, 1440]) {
+  test('keyboard navigation focuses the destination and preserves dialog dismissal at ' + width + 'px', async ({ page }) => {
+    await signInOwner(page)
+    await page.setViewportSize({ width, height: 850 })
+    await page.goto('/workspace?view=overview')
+    const overview = page.getByRole('heading', { name: 'Workspace overview', exact: true })
+    await expect(overview).toBeVisible()
+    await expect(overview).not.toBeFocused()
+    if (width === 320) {
+      const drawer = page.getByRole('button', { name: 'Open navigation' })
+      await drawer.press('Enter')
+      await expect(page.getByRole('dialog')).toBeVisible()
+      await page.keyboard.press('Escape')
+      await expect(drawer).toBeFocused()
+    }
+    await openSection(page, 'Settings', width)
+    const settings = page.getByRole('heading', { level: 1, name: 'Settings' })
+    await expect(settings).toBeFocused()
+    await expect(page).toHaveTitle(/^Settings · /)
+
+    const search = page.getByRole('button', { name: 'Search workspace' })
+    await search.press('Enter')
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(search).toBeFocused()
+    await search.press('Enter')
+    await page.getByRole('dialog').getByRole('link', { name: 'Billing' }).press('Enter')
+    const billing = page.getByRole('heading', { level: 1, name: 'Billing' })
+    await expect(billing).toBeFocused()
+    await expect(page).toHaveTitle(/^Billing · /)
+    await page.goBack()
+    await expect(settings).toBeFocused()
+    await page.goForward()
+    await expect(billing).toBeFocused()
+  })
+}
+
+test('an initial async deep link preserves focus, and repository choices name their destination', async ({ page }) => {
+  await signInOwner(page)
+  let allowSession!: () => void
+  const waiting = new Promise<void>(resolve => { allowSession = resolve })
+  await page.route('**/api/v1/me', async route => { await waiting; await route.fallback() })
+  await page.goto('/workspace?view=connect')
+  const skip = page.getByRole('link', { name: 'Skip to content' })
+  await skip.focus()
+  allowSession()
+  await expect(page.getByRole('button', { name: 'Select platform/sdk', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Select platform/website', exact: true })).toBeVisible()
+  await expect(page).toHaveTitle(/^Connect GitHub · /)
+  await expect(skip).toBeFocused()
+})
+
+test('navigation waits for the signed-in destination after navigating through pricing', async ({ page }) => {
+  await signInOwner(page)
+  let allowWorkspaces!: () => void
+  const waiting = new Promise<void>(resolve => { allowWorkspaces = resolve })
+  await page.route('**/api/v1/workspaces', async route => { await waiting; await route.fallback() })
+  await page.goto('/')
+  await page.getByRole('link', { name: 'Compare plans' }).press('Enter')
+  await expect(page).toHaveURL(/\/pricing$/)
+  await expect(page.getByRole('heading',{level:1})).toBeFocused()
+  await page.getByRole('link', { name: 'Sign in', exact:true }).press('Enter')
+  await expect(page.getByText('Loading your workspaces…')).toBeVisible()
+  allowWorkspaces()
+  await expect(page.getByRole('heading', { name: 'Workspace overview' })).toBeFocused()
+  await page.getByRole('link', { name: new RegExp(repositoryName) }).press('Enter')
+  await expect(page.getByRole('heading', { level: 1, name: /documentation-maintenance-examples · Overview/ })).toBeFocused()
+  await page.getByRole('navigation', { name: 'Repository sections' }).getByRole('link', { name: 'Policy' }).press('Enter')
+  await expect(page.getByRole('heading', { level: 1, name: /documentation-maintenance-examples · Policy/ })).toBeFocused()
+  await expect(page).toHaveTitle(/^Policy · platform\/documentation-maintenance-examples · /)
+})
 
 async function checkLayout(page: Page, width: number) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
@@ -94,16 +172,17 @@ for (const width of [320, 1440]) {
     await page.setViewportSize({ width, height: 850 })
     await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
     await page.goto('/workspace')
-    const theme = page.getByRole('combobox', { name: 'Color theme' })
+    const theme = page.getByRole('radiogroup', { name: 'Appearance' })
     await expect(theme).toBeInViewport()
-    await expect(theme).toHaveValue('system')
+    await expect(theme.getByRole('radio', { name: 'System' })).toBeChecked()
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
 
     const backgrounds = new Set<string>()
-    for (const choice of ['dark', 'light']) {
-      await theme.selectOption(choice)
+    for (const [choice, label] of [['dark', 'Dark'], ['light', 'Light']]) {
+      const option = theme.getByRole('radio', { name: label, exact: true })
+      await option.click()
       await page.reload()
-      await expect(theme).toHaveValue(choice)
+      await expect(option).toBeChecked()
       await expect(page.locator('html')).toHaveAttribute('data-theme', choice)
       await expect(page.getByRole('link', { name: new RegExp(repositoryName) })).toBeVisible()
       await expect(page.getByText('Spending cap updated')).toBeVisible()
@@ -130,7 +209,7 @@ for (const width of [320, 1440]) {
     }
     expect(backgrounds.size, 'light and dark modes paint different workspace backgrounds').toBe(2)
 
-    await theme.selectOption('system')
+    await theme.getByRole('radio', { name: 'System', exact: true }).click()
     await page.emulateMedia({ colorScheme: 'dark' })
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
   })

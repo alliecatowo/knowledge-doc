@@ -8,6 +8,8 @@ export interface Bindings extends BillingBindings, InferenceBindings {
   ARTIFACTS: R2Bucket;
   JOBS: Queue<{ id: string }>;
   ASSETS?: Fetcher;
+  AI?: Ai;
+  HOSTED_AI_ENABLED?: string;
   APP_ORIGIN?: string;
   RELEASE_SHA?: string;
   GITHUB_APP_SLUG?: string;
@@ -52,6 +54,7 @@ export interface Repository {
   approved_by: string | null;
 }
 export interface Run {
+  scheduled_ai_grant?: string | null;
   id: string;
   workspace_id: string;
   repository_id: string;
@@ -74,6 +77,7 @@ export interface Run {
   writer_until: number | null;
 }
 export interface Proposal {
+  hosted_review_id?: string | null;
   id: string;
   repository_id: string;
   workspace_id: string;

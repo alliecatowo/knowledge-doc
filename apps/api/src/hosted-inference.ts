@@ -1,0 +1,822 @@
+import type { Hono } from 'hono'
+import { authorizeRepo, requireMember, requireRepo } from './access'
+import { repositoryClient } from './github'
+import {
+  hostedContext,
+  hostedDisclosure,
+  hostedModels,
+  readerTasks,
+  runHostedModel,
+  type ReaderTask,
+  type HostedFinding,
+  type HostedModel,
+} from './hosted-model'
+import {
+  nativeModel,
+  nativeModels,
+  nativeMax,
+  nativeDisclosureHash,
+  nativeGeneration,
+  readerCredential,
+  readerKey,
+  registerReaderCredentials,
+  requireNative,
+  nativeReviewRoute,
+  type NativeModel,
+} from './reader-providers'
+import { readBudget, reserveUsage, settleUsage } from './metering'
+import { findRun, getArtifact } from './runs'
+import { headSha, snapshots } from './snapshot'
+import {
+  audit,
+  denied,
+  digest,
+  Fault,
+  id,
+  invalid,
+  key,
+  now,
+  revision,
+  sql,
+  stale,
+  unavailable,
+  type Bindings,
+  type Ctx,
+  type Repository,
+  type Run,
+  type Service,
+} from './types'
+import { policyDigest, type Policy } from '@doc-maintain/engine'
+
+const route = '/api/v1/workspaces/:workspaceId/repos/:repoId/inference/hosted'
+const monthly: Record<string, number> = { free: 20, plus: 100, pro: 300, team: 1000 }
+const enabled = (env: Bindings) => env.HOSTED_AI_ENABLED === 'true' && !!env.AI
+const requireEnabled = (env: Bindings) => {
+  if (!enabled(env)) throw unavailable('Hosted AI review is unavailable on this deployment.')
+}
+const uuid = /^[0-9a-f-]{36}$/i
+const hash = /^[a-f0-9]{64}$/
+const conflict = () =>
+  new Fault(
+    409,
+    'CONFLICT',
+    'This review is processing or its outcome is uncertain. Check the repository before trying another review.',
+  )
+type Provider = 'cloudflare' | NativeModel['id']
+type ModelId = NativeModel['id'] | HostedModel['id']
+type Receipt = {
+  provider: Provider
+  cost_micro_usd: number
+  reader_task: ReaderTask
+  id: string
+  run_id: string
+  head_sha: string
+  model_id: ModelId
+  state: string
+  created_at: string
+  findings_json: string | null
+  request_key: string
+  context_digest: string
+  disclosure_digest: string
+}
+export type HostedReview = {
+  provider: Provider
+  billing_mode: 'included' | 'byok'
+  cost_micro_usd: number
+  reader_task: ReaderTask
+  id: string
+  run_id: string
+  head_sha: string
+  model_id: ModelId
+  status: 'completed'
+  created_at: string
+  units: number
+  findings: HostedFinding[]
+}
+function reviewFields(row: Receipt): HostedReview {
+  if (row.state !== 'completed' || !row.findings_json) throw conflict()
+  return {
+    provider: row.provider,
+    cost_micro_usd: row.cost_micro_usd,
+    billing_mode: row.provider === 'cloudflare' ? 'included' : 'byok',
+    id: row.id,
+    reader_task: row.reader_task,
+    run_id: row.run_id,
+    head_sha: row.head_sha,
+    model_id: row.model_id,
+    status: 'completed',
+    created_at: row.created_at,
+    units: row.provider === 'cloudflare' ? 1 : 0,
+    findings: JSON.parse(row.findings_json),
+  }
+}
+// Callers must already hold current repository read access. Join the immutable run and both tenant keys.
+export async function hostedInboxReviews(
+  env: Bindings,
+  repo: Repository,
+  runId?: string,
+): Promise<HostedReview[]> {
+  const result = await sql(
+    env.DB,
+    `SELECT h.* FROM hosted_review h JOIN run r ON
+    (h.workspace_id,h.repository_id,h.run_id)=(r.workspace_id,r.repository_id,r.id)
+    WHERE h.workspace_id=? AND h.repository_id=? AND h.generation=? AND h.head_sha=? AND h.policy_digest=?
+    AND h.state='completed' AND h.expires_at>? AND r.artifact_key IS NOT NULL AND (? IS NULL OR h.run_id=?)
+    ORDER BY h.created_at DESC,h.id DESC LIMIT 12`,
+    repo.workspace_id,
+    repo.id,
+    repo.generation,
+    repo.source_sha,
+    repo.policy_digest,
+    Date.now(),
+    runId ?? null,
+    runId ?? null,
+  ).all<Receipt>()
+  return result.results.map(reviewFields)
+}
+async function planId(env: Bindings, ws: string) {
+  return (
+    (await sql(
+      env.DB,
+      "SELECT plan_id FROM billing_projection WHERE workspace_id=? AND status IN ('active','trialing')",
+      ws,
+    ).first<string>('plan_id')) ?? 'free'
+  )
+}
+function allowPolicy(policy: Policy, model?: HostedModel, native?: NativeModel, credential?: string) {
+  if (native) {
+    const settings = policy.inference
+    if (
+      policy.enabled === false ||
+      settings?.enabled === false ||
+      (settings?.profile_ref && settings.profile_ref !== 'reader-' + native.id) ||
+      (credential &&
+        settings?.credential_ref &&
+        !['workspace-default', credential].includes(settings.credential_ref))
+    )
+      throw invalid('The committed policy does not allow this provider and credential.')
+    return
+  }
+  const settings = policy.inference
+  if (
+    policy.enabled === false ||
+    settings?.enabled === false ||
+    (settings?.credential_ref && settings.credential_ref !== 'hosted') ||
+    (settings?.profile_ref &&
+      !['cloudflare-hosted', ...hostedModels.map((m) => 'cloudflare-' + m.id)].includes(settings.profile_ref))
+  )
+    throw invalid(
+      'The committed repository policy does not allow hosted AI. Review the inference settings in the repository.',
+    )
+  if (
+    model &&
+    settings?.profile_ref?.startsWith('cloudflare-') &&
+    !['cloudflare-hosted', 'cloudflare-' + model.id].includes(settings.profile_ref)
+  )
+    throw invalid('The committed repository policy selects another hosted model.')
+}
+function readerTask(value: unknown): ReaderTask {
+  if (value === undefined) return 'guide'
+  const selected = readerTasks.find((t) => t === value)
+  if (!selected) throw invalid('Choose one of the available reader tasks.')
+  return selected
+}
+async function preview(env: Bindings, r: Repository, runId: string, task: ReaderTask, native?: NativeModel) {
+  if (!uuid.test(runId)) throw invalid('Select a current repository assessment.')
+  const run = await findRun(env, r, runId),
+    artifact = await getArtifact(env, run)
+  const head = artifact.report.head_sha
+  if (
+    run.mode !== 'check' ||
+    !head ||
+    r.source_sha !== head ||
+    artifact.policyComparisonOnly ||
+    artifact.report.policy_digest !== r.policy_digest ||
+    !['succeeded', 'incomplete'].includes(run.status)
+  )
+    throw stale()
+  allowPolicy(artifact.policy, undefined, native)
+  const git = await repositoryClient(env, r.installation_id, r.github_repo_id)
+  if ((await headSha(git, r.full_name, r.default_branch)) !== head) throw stale()
+  let context = artifact.hostedContext
+  if (!context) {
+    // Assessments made before this release have no excerpt cache. Read the same committed objects.
+    const snapshot = await snapshots(git, r.full_name, head, undefined, !run.request_key.startsWith('push/'))
+    if (snapshot.policyChanged || (await policyDigest(snapshot.policy)) !== r.policy_digest) throw stale()
+    context = hostedContext(snapshot.head, snapshot.base, snapshot.policy)
+  }
+  const context_digest = await digest(
+    JSON.stringify([
+      'hosted-context-v1',
+      r.workspace_id,
+      r.id,
+      run.id,
+      head,
+      r.policy_digest,
+      native?.id ?? 'cloudflare',
+      task,
+      context,
+    ]),
+  )
+  return {
+    run,
+    policy: artifact.policy,
+    data: { reader_task: task, run_id: run.id, head_sha: head, context_digest, ...context },
+  }
+}
+async function prior(
+  env: Bindings,
+  r: Repository,
+  run: string,
+  model: string,
+  context: string,
+  request: string,
+) {
+  const cols = 'SELECT * FROM hosted_review WHERE workspace_id=? AND repository_id=?'
+  const exact = await sql(env.DB, cols + ' AND request_key=?', r.workspace_id, r.id, request).first<Receipt>()
+  if (exact && (exact.run_id !== run || exact.model_id !== model || exact.context_digest !== context))
+    throw new Fault(409, 'CONFLICT', 'This request key already identifies a different review.')
+  const found =
+    exact ??
+    (await sql(
+      env.DB,
+      cols + ' AND run_id=? AND model_id=? AND context_digest=?',
+      r.workspace_id,
+      r.id,
+      run,
+      model,
+      context,
+    ).first<Receipt>())
+  return found ? reviewFields(found) : null
+}
+async function review(c: Ctx, native?: NativeModel) {
+  const r = await requireRepo(c, 'admin'),
+    request = key(c),
+    body = await c.req.json().catch(() => null)
+  const response = await performReview(c.env, r, c.get('actor').id, request, body, native)
+  return c.json(response.review, response.status)
+}
+async function performReview(
+  env: Bindings,
+  r: Repository,
+  actor: string,
+  request: string,
+  b: any,
+  native?: NativeModel,
+  grant?: ScheduleGrant,
+) {
+  if (native) requireNative(env)
+  else requireEnabled(env)
+  const disclosureDigest = native ? await nativeDisclosureHash(native) : await digest(hostedDisclosure)
+  const fields = [
+    'consent',
+    'run_id',
+    'context_digest',
+    'disclosure_digest',
+    'reader_task',
+    ...(native ? ['credential_id', 'credential_revision', 'max_cost_micro_usd'] : ['model_id']),
+  ]
+  if (
+    !b ||
+    Object.keys(b).some((k) => !fields.includes(k)) ||
+    b.consent !== true ||
+    typeof b.run_id !== 'string' ||
+    !uuid.test(b.run_id) ||
+    typeof b.context_digest !== 'string' ||
+    !hash.test(b.context_digest) ||
+    b.disclosure_digest !== disclosureDigest
+  )
+    throw invalid(
+      'Preview the current excerpts and approve the displayed disclosure before running a review.',
+    )
+  const hosted = hostedModels.find((m) => m.id === b.model_id)
+  if (!native && !hosted) throw invalid('Select an available hosted model.')
+  const modelId = native?.id ?? hosted!.id,
+    provider = native?.id ?? 'cloudflare'
+  const maxCost = native ? nativeMax(native) : 0
+  if (
+    native &&
+    (!Number.isSafeInteger(b.max_cost_micro_usd) ||
+      b.max_cost_micro_usd < maxCost ||
+      !uuid.test(b.credential_id ?? '') ||
+      !Number.isSafeInteger(b.credential_revision))
+  )
+    throw invalid('Approve the disclosed operation cap and current credential.')
+  const { run, policy, data } = await preview(env, r, b.run_id, readerTask(b.reader_task), native)
+  allowPolicy(policy, hosted, native, b.credential_id)
+  if (native) {
+    const k = await readerCredential(env, r, native)
+    if (!k || k.id !== b.credential_id || k.revision !== b.credential_revision) throw stale()
+  }
+  if (
+    grant &&
+    (!run.scheduled_ai_grant ||
+      run.scheduled_ai_grant !== grant.id ||
+      run.status !== 'succeeded' ||
+      !run.writer_until ||
+      run.writer_until <= Date.now() ||
+      policy.inference?.enabled !== true ||
+      !run.request_key.startsWith('scheduled/'))
+  )
+    throw stale()
+  if (b.context_digest !== data.context_digest) throw stale()
+  if (hosted?.paid && (await planId(env, r.workspace_id)) === 'free')
+    throw new Fault(403, 'PLAN_REQUIRED', 'This model requires a paid workspace plan.')
+  if (!data.excerpts.some((e) => e.kind === 'documentation'))
+    throw invalid('There are no eligible committed guide excerpts in this assessment.')
+  const cached = await prior(env, r, run.id, modelId, data.context_digest, request)
+  if (cached) return { review: cached, status: 200 as const }
+  const reviewId = id(),
+    time = now(),
+    day = time.slice(0, 10),
+    hour = time.slice(0, 13)
+  // One atomic claim checks both aggregate dispatch ceilings and all current local entitlements.
+  const claimed = await sql(
+    env.DB,
+    `INSERT OR IGNORE INTO hosted_review
+    (id,workspace_id,repository_id,run_id,actor_id,model_id,provider,credential_id,credential_revision,scheduled_ai_grant,reader_task,generation,head_sha,policy_digest,context_digest,disclosure_digest,request_key,state,created_at,expires_at)
+    SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'dispatched',?,? WHERE
+    (? IS NULL OR EXISTS (SELECT 1 FROM scheduled_review_grant s JOIN repository r ON r.id=s.repository_id AND r.workspace_id=s.workspace_id
+      WHERE s.id=? AND s.active=1 AND s.expires_at>? AND s.policy_digest=r.policy_digest AND r.approved_policy_digest=s.policy_digest
+      AND s.generation=r.generation AND s.default_branch=? AND r.maintenance_enabled=1 AND r.state='active'
+      AND (SELECT COUNT(*) FROM hosted_review h WHERE h.scheduled_ai_grant=s.id)<s.max_credits
+      AND NOT EXISTS(SELECT 1 FROM hosted_review h WHERE h.scheduled_ai_grant=s.id AND (h.state IN ('dispatched','uncertain') OR h.head_sha=?)))) AND
+    (?!='cloudflare' OR (SELECT count(*) FROM hosted_review WHERE provider='cloudflare' AND created_at>=?)<200) AND
+    (SELECT count(*) FROM hosted_review WHERE actor_id=? AND created_at>=?)<20 AND
+    (?=0 OR EXISTS(SELECT 1 FROM billing_projection WHERE workspace_id=? AND plan_id!='free' AND status IN ('active','trialing')))
+    AND EXISTS(SELECT 1 FROM repository r JOIN run a ON a.workspace_id=r.workspace_id AND a.repository_id=r.id
+      JOIN membership m ON m.workspace_id=r.workspace_id JOIN repo_grant g ON (g.repository_id,g.workspace_id,g.user_id)=(r.id,r.workspace_id,m.user_id)
+      WHERE r.id=? AND r.workspace_id=? AND m.user_id=? AND m.status='active' AND m.role IN ('owner','admin') AND g.role='admin' AND r.state IN ('active','preview')
+      AND r.generation=? AND r.source_sha=? AND r.policy_digest=? AND a.id=? AND a.expires_at>?) RETURNING id`,
+    reviewId,
+    r.workspace_id,
+    r.id,
+    run.id,
+    actor,
+    modelId,
+    provider,
+    b.credential_id ?? null,
+    b.credential_revision ?? null,
+    grant?.id ?? null,
+    data.reader_task,
+    r.generation,
+    data.head_sha,
+    r.policy_digest,
+    data.context_digest,
+    b.disclosure_digest,
+    request,
+    time,
+    run.expires_at,
+    grant?.id ?? null,
+    grant?.id ?? null,
+    Date.now(),
+    r.default_branch,
+    data.head_sha,
+    provider,
+    day,
+    actor,
+    hour,
+    Number(!!hosted?.paid),
+    r.workspace_id,
+    r.id,
+    r.workspace_id,
+    actor,
+    r.generation,
+    data.head_sha,
+    r.policy_digest,
+    run.id,
+    Date.now(),
+  ).first()
+  if (!claimed) {
+    const repeated = await prior(env, r, run.id, modelId, data.context_digest, request)
+    if (repeated) return { review: repeated, status: 200 as const }
+    throw new Fault(
+      429,
+      'QUOTA_EXCEEDED',
+      'Hosted review capacity or repository authorization changed. Try again later.',
+    )
+  }
+  let reserved = false,
+    dispatched = false
+  try {
+    const runCost =
+      policy.inference?.max_cost_usd_per_run === undefined
+        ? Math.max(...nativeModels.map(nativeMax)) * (policy.inference?.max_units_per_run ?? 3)
+        : Math.floor(policy.inference.max_cost_usd_per_run * 1_000_000)
+    if (
+      (await reserveUsage(env, r.workspace_id, reviewId, maxCost, 1, native ? 'byok' : 'hosted', {
+        id: run.id,
+        maxCost: runCost,
+        maxUnits: policy.inference?.max_units_per_run ?? 3,
+      })) !== 'reserved'
+    )
+      throw conflict()
+    reserved = true
+    const recheck = async () => {
+      const fresh = await authorizeRepo(env, r.workspace_id, r.id, actor, 'admin')
+      if (
+        fresh.generation !== r.generation ||
+        fresh.source_sha !== data.head_sha ||
+        fresh.policy_digest !== r.policy_digest ||
+        run.expires_at! <= Date.now()
+      )
+        throw stale()
+      if (grant) {
+        const current = await loadScheduleGrant(env, fresh)
+        if (
+          fresh.workspace_role !== 'owner' ||
+          !current ||
+          current.id !== grant.id ||
+          !current.active ||
+          !validGrant(current, fresh) ||
+          run.writer_until! <= Date.now() ||
+          current.disclosure_digest !== (await scheduleDigest(fresh))
+        )
+          throw stale()
+      }
+      const git = await repositoryClient(env, r.installation_id, r.github_repo_id)
+      if ((await headSha(git, fresh.full_name, fresh.default_branch)) !== data.head_sha) throw stale()
+      if (hosted?.paid && (await planId(env, r.workspace_id)) === 'free') throw denied()
+      if (native) return readerKey(env, r, native, b.credential_id, b.credential_revision)
+      requireEnabled(env)
+      return ''
+    }
+    let findings: HostedFinding[],
+      cost = 0
+    if (native) {
+      const result = await nativeGeneration(native, data.excerpts, data.reader_task, recheck, () => {
+        dispatched = true
+      })
+      findings = result.findings
+      cost = result.cost
+    } else {
+      findings = await runHostedModel(env.AI!, hosted!, data.excerpts, data.reader_task, async () => {
+        await recheck()
+        dispatched = true
+      })
+    }
+    await settleUsage(env, r.workspace_id, reviewId, cost)
+    const results = await env.DB.batch([
+      sql(
+        env.DB,
+        `UPDATE hosted_review SET state='completed',cost_micro_usd=?,findings_json=? WHERE id=? AND state='dispatched'
+        AND expires_at>? AND EXISTS(SELECT 1 FROM repository WHERE id=? AND workspace_id=? AND generation=? AND source_sha=? AND policy_digest=? AND state IN ('active','preview'))`,
+        cost,
+        JSON.stringify(findings),
+        reviewId,
+        Date.now(),
+        r.id,
+        r.workspace_id,
+        r.generation,
+        data.head_sha,
+        r.policy_digest,
+      ),
+      audit(env.DB, r.workspace_id, actor, 'hosted_review.completed', reviewId),
+    ])
+    if (!results[0].meta.changes) throw stale()
+    await authorizeRepo(env, r.workspace_id, r.id, actor, 'read')
+    return {
+      review: {
+        provider,
+        billing_mode: native ? 'byok' : 'included',
+        cost_micro_usd: cost,
+        id: reviewId,
+        reader_task: data.reader_task,
+        run_id: run.id,
+        head_sha: data.head_sha,
+        model_id: modelId,
+        status: 'completed',
+        created_at: time,
+        units: native ? 0 : 1,
+        findings,
+      } satisfies HostedReview,
+      status: 201 as const,
+    }
+  } catch (error) {
+    if (!dispatched) {
+      if (reserved) await settleUsage(env, r.workspace_id, reviewId, null)
+      await sql(env.DB, "DELETE FROM hosted_review WHERE id=? AND state='dispatched'", reviewId).run()
+      throw error
+    }
+    await sql(
+      env.DB,
+      "UPDATE hosted_review SET state='uncertain' WHERE id=? AND state='dispatched'",
+      reviewId,
+    ).run()
+    if (error instanceof Fault && [403, 404, 409].includes(error.status)) throw error
+    throw unavailable(
+      native
+        ? 'The provider outcome could not be confirmed. The operation cap remains reserved. This request will not be sent again.'
+        : 'A valid model review could not be confirmed. One credit remains accounted for. This request will not be sent again.',
+    )
+  }
+}
+type ScheduleGrant = {
+  id: string
+  revision: number
+  approved_by: string
+  generation: number
+  default_branch: string
+  policy_digest: string
+  disclosure_digest: string
+  model_id: HostedModel['id']
+  reader_task: ReaderTask
+  max_credits: number
+  used_credits: number
+  expires_at: number
+  active: number
+}
+const scheduleDisclosure =
+  'On each completed scheduled default-branch assessment, Cloudflare Workers AI may read selected committed guide and source excerpts for the selected task. Each review uses one included credit. The grant stops at its credit limit or expiry. Repeated unchanged revisions, pull requests and repository writes are excluded.'
+const scheduleDigest = (r: Repository) =>
+  digest(
+    JSON.stringify([
+      scheduleDisclosure,
+      hostedDisclosure,
+      r.id,
+      r.generation,
+      r.default_branch,
+      r.policy_digest,
+      hostedModels.map((m) => m.model),
+    ]),
+  )
+const loadScheduleGrant = (env: Bindings, r: Repository) =>
+  sql(
+    env.DB,
+    `SELECT g.*,(SELECT COUNT(*) FROM hosted_review h WHERE h.scheduled_ai_grant=g.id) used_credits
+  FROM scheduled_review_grant g WHERE g.workspace_id=? AND g.repository_id=?`,
+    r.workspace_id,
+    r.id,
+  ).first<ScheduleGrant>()
+function validGrant(g: ScheduleGrant, r: Repository) {
+  return (
+    g.active === 1 &&
+    g.generation === r.generation &&
+    g.default_branch === r.default_branch &&
+    g.policy_digest === r.policy_digest &&
+    r.approved_policy_digest === r.policy_digest &&
+    r.maintenance_enabled === 1 &&
+    r.state === 'active' &&
+    g.expires_at > Date.now()
+  )
+}
+function grantFields(g: ScheduleGrant, r: Repository) {
+  return {
+    id: g.id,
+    revision: g.revision,
+    model_id: g.model_id,
+    reader_task: g.reader_task,
+    max_credits: g.max_credits,
+    used_credits: g.used_credits,
+    expires_at: new Date(g.expires_at).toISOString(),
+    policy_digest: g.policy_digest,
+    default_branch: g.default_branch,
+    active: validGrant(g, r) && g.used_credits < g.max_credits,
+  }
+}
+function registerSchedule(app: Hono<Service>) {
+  const path = route + '/schedule'
+  app.get(path, async (c) => {
+    const r = await requireRepo(c, 'admin'),
+      g = await loadScheduleGrant(c.env, r)
+    return c.json({
+      disclosure: scheduleDisclosure,
+      disclosure_digest: await scheduleDigest(r),
+      grant: g ? grantFields(g, r) : null,
+    })
+  })
+  app.put(path, async (c) => {
+    await requireMember(c, ['owner'])
+    const r = await requireRepo(c, 'admin'),
+      old = await loadScheduleGrant(c.env, r)
+    requireEnabled(c.env)
+    revision(c, old?.revision ?? 0)
+    const b = await c.req.json().catch(() => null),
+      disclosure = await scheduleDigest(r)
+    const model = hostedModels.find((m) => m.id === b?.model_id),
+      expires = Date.parse(b?.expires_at)
+    if (
+      !b ||
+      Object.keys(b).length !== 6 ||
+      b.consent !== true ||
+      b.disclosure_digest !== disclosure ||
+      !model ||
+      !readerTasks.includes(b.reader_task) ||
+      !Number.isInteger(b.max_credits) ||
+      b.max_credits < 1 ||
+      b.max_credits > 20 ||
+      !Number.isFinite(expires) ||
+      expires <= Date.now() ||
+      expires > Date.now() + 90 * 86400000
+    )
+      throw invalid(
+        'Approve the current disclosure and choose a task, model, one to twenty credits, and an expiry within 90 days.',
+      )
+    if (
+      r.state !== 'active' ||
+      !r.maintenance_enabled ||
+      !r.policy_digest ||
+      r.approved_policy_digest !== r.policy_digest
+    )
+      throw invalid('Activate the current repository maintenance policy and schedule first.')
+    if (model.paid && (await planId(c.env, r.workspace_id)) === 'free')
+      throw new Fault(403, 'PLAN_REQUIRED', 'This model requires a paid workspace plan.')
+    const run = await findRun(c.env, r),
+      artifact = await getArtifact(c.env, run)
+    if (
+      run.status !== 'succeeded' ||
+      artifact.report.head_sha !== r.source_sha ||
+      artifact.report.policy_digest !== r.policy_digest ||
+      artifact.policyComparisonOnly ||
+      !artifact.policySource?.path ||
+      artifact.policy.inference?.enabled !== true
+    )
+      throw invalid(
+        'Approve a completed assessment with inference.enabled set to true in the committed repository policy.',
+      )
+    allowPolicy(artifact.policy, model)
+    const git = await repositoryClient(c.env, r.installation_id, r.github_repo_id)
+    if ((await headSha(git, r.full_name, r.default_branch)) !== r.source_sha) throw stale()
+    const approvedBy = c.get('actor').id,
+      grantId = id()
+    const created = await sql(
+      c.env.DB,
+      `INSERT INTO scheduled_review_grant(id,workspace_id,repository_id,approved_by,approved_at,revision,generation,default_branch,policy_digest,disclosure_digest,model_id,reader_task,max_credits,expires_at,active)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,1 FROM repository r JOIN membership m ON m.workspace_id=r.workspace_id
+      WHERE r.id=? AND r.workspace_id=? AND m.user_id=? AND m.role='owner' AND m.status='active' AND r.generation=? AND r.policy_digest=r.approved_policy_digest
+      AND r.policy_digest=? AND r.maintenance_enabled=1 AND r.state='active'
+      AND coalesce((SELECT revision FROM scheduled_review_grant WHERE workspace_id=r.workspace_id AND repository_id=r.id),0)=?
+      ON CONFLICT(workspace_id,repository_id) DO UPDATE SET id=excluded.id,approved_by=excluded.approved_by,approved_at=excluded.approved_at,
+      revision=excluded.revision,generation=excluded.generation,default_branch=excluded.default_branch,policy_digest=excluded.policy_digest,disclosure_digest=excluded.disclosure_digest,
+      model_id=excluded.model_id,reader_task=excluded.reader_task,max_credits=excluded.max_credits,expires_at=excluded.expires_at,active=1 RETURNING id`,
+      grantId,
+      r.workspace_id,
+      r.id,
+      approvedBy,
+      now(),
+      (old?.revision ?? 0) + 1,
+      r.generation,
+      r.default_branch,
+      r.policy_digest,
+      disclosure,
+      model.id,
+      b.reader_task,
+      b.max_credits,
+      expires,
+      r.id,
+      r.workspace_id,
+      approvedBy,
+      r.generation,
+      r.policy_digest,
+      old?.revision ?? 0,
+    ).first()
+    if (!created) throw stale()
+    await audit(c.env.DB, r.workspace_id, approvedBy, 'scheduled_review.approved', grantId).run()
+    const g = await loadScheduleGrant(c.env, r)
+    if (g?.id !== grantId) throw stale()
+    return c.json(grantFields(g, r), old ? 200 : 201)
+  })
+  app.delete(path, async (c) => {
+    const r = await requireRepo(c, 'admin'),
+      old = await loadScheduleGrant(c.env, r)
+    if (!old) throw stale()
+    revision(c, old.revision)
+    const revoked = await sql(
+      c.env.DB,
+      'UPDATE scheduled_review_grant SET active=0,revision=revision+1 WHERE id=? AND revision=? AND active=1',
+      old.id,
+      old.revision,
+    ).run()
+    if (!revoked.meta.changes) throw stale()
+    await audit(c.env.DB, r.workspace_id, c.get('actor').id, 'scheduled_review.revoked', old.id).run()
+    return c.body(null, 204)
+  })
+}
+export async function scheduledHostedReview(env: Bindings, runId: string) {
+  if (!enabled(env)) return
+  // Only the scheduler stamps this field at run creation. Client-supplied request keys cannot opt a run in.
+  const run = await sql(
+    env.DB,
+    "SELECT * FROM run WHERE id=? AND mode='check' AND status='succeeded' AND scheduled_ai_grant IS NOT NULL AND writer_until>? AND expires_at>?",
+    runId,
+    Date.now(),
+    Date.now(),
+  ).first<Run>()
+  if (!run) return
+  const grant = await sql(
+    env.DB,
+    `SELECT g.*,(SELECT COUNT(*) FROM hosted_review WHERE scheduled_ai_grant=g.id) used_credits FROM scheduled_review_grant g
+    WHERE id=? AND workspace_id=? AND repository_id=? AND active=1 AND expires_at>?`,
+    run.scheduled_ai_grant,
+    run.workspace_id,
+    run.repository_id,
+    Date.now(),
+  ).first<ScheduleGrant>()
+  if (!grant || grant.used_credits >= grant.max_credits) return
+  const r = await authorizeRepo(env, run.workspace_id, run.repository_id, grant.approved_by, 'admin')
+  if (
+    r.workspace_role !== 'owner' ||
+    !validGrant(grant, r) ||
+    grant.disclosure_digest !== (await scheduleDigest(r))
+  )
+    return
+  const previous = await sql(
+    env.DB,
+    `SELECT id FROM hosted_review WHERE scheduled_ai_grant=? AND (head_sha=? OR state IN ('dispatched','uncertain')) LIMIT 1`,
+    grant.id,
+    r.source_sha,
+  ).first()
+  if (previous) return
+  const { data } = await preview(env, r, runId, grant.reader_task)
+  if (!data.excerpts.some((e) => e.kind === 'documentation')) return
+  await performReview(
+    env,
+    r,
+    grant.approved_by,
+    'scheduled-ai/' + grant.id + '/' + runId,
+    {
+      run_id: runId,
+      model_id: grant.model_id,
+      reader_task: grant.reader_task,
+      context_digest: data.context_digest,
+      consent: true,
+      disclosure_digest: await digest(hostedDisclosure),
+    },
+    undefined,
+    grant,
+  )
+}
+async function availableAssessment(env: Bindings, r: Repository) {
+  if (!r.source_sha || !r.policy_digest) return null
+  const candidates = await sql(
+    env.DB,
+    `SELECT * FROM run WHERE workspace_id=? AND repository_id=? AND generation=? AND mode='check'
+    AND status IN ('succeeded','incomplete') AND artifact_key IS NOT NULL AND expires_at>? ORDER BY completed_at DESC,created_at DESC,id DESC LIMIT 5`,
+    r.workspace_id,
+    r.id,
+    r.generation,
+    Date.now(),
+  ).all<Run>()
+  for (const run of candidates.results) {
+    try {
+      const artifact = await getArtifact(env, run)
+      if (
+        !artifact.policyComparisonOnly &&
+        artifact.report.head_sha === r.source_sha &&
+        artifact.report.policy_digest === r.policy_digest
+      )
+        return run.id
+    } catch (error) {
+      if (!(error instanceof Fault && error.status === 410)) throw error
+    }
+  }
+  return null
+}
+export function registerHostedInference(app: Hono<Service>) {
+  registerSchedule(app)
+  app.get(route, async (c) => {
+    const r = await requireRepo(c),
+      ws = r.workspace_id
+    const [plan, budget, reviews, assessment_run_id] = await Promise.all([
+      planId(c.env, ws),
+      readBudget(c.env, ws),
+      hostedInboxReviews(c.env, r),
+      availableAssessment(c.env, r),
+    ])
+    return c.json({
+      assessment_run_id,
+      enabled: enabled(c.env),
+      provider: 'cloudflare',
+      plan_id: plan,
+      monthly_units: monthly[plan] ?? 20,
+      remaining_units: budget.budget.analysis_units_remaining,
+      models: hostedModels.map((m) => ({
+        id: m.id,
+        label: m.label,
+        units: m.units,
+        available: !m.paid || plan !== 'free',
+      })),
+      disclosure: hostedDisclosure,
+      disclosure_digest: await digest(hostedDisclosure),
+      reviews,
+    })
+  })
+  app.get(route + '/context', async (c) => {
+    const r = await requireRepo(c, 'admin')
+    const vendor = c.req.query('provider'),
+      native = vendor && vendor !== 'cloudflare' ? nativeModel(vendor) : undefined
+    if (native) requireNative(c.env)
+    else requireEnabled(c.env)
+    const { data } = await preview(
+      c.env,
+      r,
+      c.req.query('run_id') ?? '',
+      readerTask(c.req.query('reader_task')),
+      native,
+    )
+    return c.json(data)
+  })
+  app.post(route + '/reviews', (c) => review(c))
+  registerReaderCredentials(app)
+  app.post(nativeReviewRoute, (c) => review(c, nativeModel(c.req.param('provider'))))
+}

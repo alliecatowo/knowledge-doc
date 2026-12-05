@@ -1,13 +1,13 @@
 {
   "report": {
     "schema_version": "1",
-    "evaluation_id": "64414802-6ecc-8464-a831-8851e63df526",
+    "evaluation_id": "a3f79136-5759-8745-ac83-267ee8219af2",
     "status": "warn",
     "completed": true,
     "base_sha": "cf1972fa0e517cc82300105626e45e97695d689c",
     "head_sha": "310450b47a84d2a4be9fb9b389650c621679d11b",
     "snapshot_digest": "ab9e90e3c246073b593fd55475162da930da875dc4d7eed0f253961d3715ff95",
-    "policy_digest": "1a9c1b519e9ad30950b9cc84551a282ca30f94d0e30b46b71dea15cae8e52afe",
+    "policy_digest": "be87a6cbadce89b7f2ab35fac1d7d91dc39651e7f2195a2eaca2ccae306d57eb",
     "baseline_digest": "da25332113994e318ceb20be1c5f19dfe1e3b3e1e7c948eddb8828f4318797b5",
     "engine_version": "0.1.0",
     "coverage": {
@@ -75,15 +75,15 @@
   ],
   "proposals": [
     {
-      "id": "70a4f960-d225-8546-af84-9518e93d6590",
-      "proposal_digest": "70a4f960d225e546df849518e93d6590c09e8f9d65faaed65fc5aacf7139f5a5",
+      "id": "d2dcee5e-e992-8996-a44e-81caaad881ed",
+      "proposal_digest": "d2dcee5ee9926996d44e81caaad881edb0a19fb120eb5de76fcf9fafe24d4ecf",
       "finding_ids": [
         "84b0ebc5-0069-80ea-a688-0a5890e1c00e"
       ],
       "path": "docs/api-reference.md",
       "expected_head_sha": "310450b47a84d2a4be9fb9b389650c621679d11b",
       "expected_snapshot_digest": "ab9e90e3c246073b593fd55475162da930da875dc4d7eed0f253961d3715ff95",
-      "policy_digest": "1a9c1b519e9ad30950b9cc84551a282ca30f94d0e30b46b71dea15cae8e52afe",
+      "policy_digest": "be87a6cbadce89b7f2ab35fac1d7d91dc39651e7f2195a2eaca2ccae306d57eb",
       "preimage_digest": "0811ed7db9bba9a9afc4b659b65a0fffdb425f3c863b4c398d3acdc73df38854",
       "postimage_digest": "3b21f9807c2e0b3ca8077eb9e904d52dce9274da8f455606ba5182d614e59b32",
       "before": "# Client reference\n\nUse the client to connect to a workspace.\n\n## Create a client\n\nDeclared signature: `createClient(endpoint: string): Client`.\n\nKeep one client per workspace.\n",

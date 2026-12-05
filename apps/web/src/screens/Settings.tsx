@@ -380,7 +380,14 @@ export function Settings({ workspace }: { workspace: Model<'Workspace'> }) {
       ) : tab === 'Members' ? (
         <Team workspace={workspace} />
       ) : (
-        <ProviderKeys workspace={workspace}/>
+        <>
+          <ProviderKeys workspace={workspace}/>
+          <section className="panel">
+            <h2>ChatGPT plan on your computer</h2>
+            <p>Use a Codex device code to connect the local CLI and review a supported finding.</p>
+            <a href="/docs/codex.html">Set up Codex device sign-in</a>
+          </section>
+        </>
       )}
     </>
   )

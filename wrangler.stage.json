@@ -23,7 +23,9 @@
     "DEPLOYMENT_MODE": "hosted",
     "DEPLOYMENT_NAMESPACE": "doc-maintain-stage",
     "STRIPE_MODE": "test",
-    "WRITES_ENABLED": "true"
+    "WRITES_ENABLED": "true",
+    "HOSTED_AI_ENABLED": "true",
+    "NATIVE_BYOK_ENABLED": "true"
   },
   "d1_databases": [
     {
@@ -61,5 +63,8 @@
   },
   "observability": {
     "enabled": false
+  },
+  "ai": {
+    "binding": "AI"
   }
 }

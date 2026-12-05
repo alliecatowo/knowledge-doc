@@ -2,11 +2,9 @@
 
 [![CI](https://github.com/alliecatowo/knowledge-doc/actions/workflows/ci.yml/badge.svg)](https://github.com/alliecatowo/knowledge-doc/actions/workflows/ci.yml)
 
-Knowledge Doc helps maintainers find the documentation that needs to change with a public interface. A report points to the source and the affected passage, explains the discrepancy, and proposes a small correction when the evidence supports one.
+Knowledge Doc helps teams maintain the guides in their GitHub repositories. Review an onboarding task with AI, inspect the cited passages, and evaluate a suggested edit. Repository policy controls where recurring maintenance can open a documentation pull request.
 
-**[Download the CLI](https://github.com/alliecatowo/knowledge-doc/releases)** · **[Check your own example in the browser](https://knowledge-doc.alliecatowo.workers.dev/check)** · [Open a hosted workspace](https://knowledge-doc.alliecatowo.workers.dev/workspace) · [Explore a sample assessment](https://knowledge-doc.alliecatowo.workers.dev/sample)
-
-Paste an old function signature, its replacement, and a Markdown guide into the browser checker. The shared engine runs on your device. Try adding a required parameter, then apply the suggested guide revision and check again. Unsupported inputs produce an explicit coverage limitation.
+**[Sign up with GitHub](https://knowledge-doc.alliecatowo.workers.dev/)** · [Read the docs](https://knowledge-doc.alliecatowo.workers.dev/docs/) · [Compare plans](https://knowledge-doc.alliecatowo.workers.dev/pricing) · [Download the CLI](https://github.com/alliecatowo/knowledge-doc/releases)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/workspace-dark.png">
@@ -81,7 +79,7 @@ Install the Playwright Chromium binary before the first browser test using `mise
 | `packages/engine` | Portable repository policy, syntax-aware evidence, proposals and validation |
 | `packages/cli`, `packages/mcp` | Local Git snapshots, guarded file changes and agent access |
 | `apps/api` | Hono Worker, GitHub integration, D1 migrations, billing and jobs |
-| `apps/web` | React dashboard, onboarding, pricing and local checker |
+| `apps/web` | React dashboard, onboarding and public pricing |
 | `contracts` | Public API, report and policy contracts. Coverage evolves by milestone. |
 | `actions`, `fixtures` | CI integration and reproducible synthetic examples |
 

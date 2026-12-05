@@ -86,3 +86,16 @@ test('hosted byte cap covers unique blob requests across both revisions', async 
   assert.deepEqual(fetched,[policySha,currentBlob])
   assert.ok(result.base.limitations?.some(l=>l.reason.includes('byte limit')))
 })
+
+test('new site generators allow only the audited executable configuration under the approved output', async () => {
+  const { planBootstrap } = await import('@doc-maintain/engine')
+  for (const generator of ['vitepress','sphinx']) {
+    const policy = {...defaultPolicy, bootstrap:{generator,output_dir:'manual'}}
+    const plan = planBootstrap(fixture('head'), policy)
+    const files = plan.files.map(f=>({path:f.path,before:null,after:f.text}))
+    assert.equal(allowedProposal('bootstrap',files,policy),true)
+    const config = files.find(f=>/config.mts|conf.py/.test(f.path))!
+    assert.equal(allowedChange('bootstrap',{...config,after:'unapproved configuration'},policy),false)
+    assert.equal(allowedChange('bootstrap',{...config,path:'manual/../elsewhere.toml'},policy),false)
+  }
+})

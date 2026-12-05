@@ -1,0 +1,12 @@
+:root {
+  --vp-c-brand-1: #343d9c;
+  --vp-c-brand-2: #454fb7;
+  --vp-c-brand-3: #505cc1;
+  --vp-c-bg: #fffefb;
+  --vp-c-bg-alt: #f6f5f0;
+  --vp-c-divider: #dbd9d3;
+}
+.dark { --vp-c-brand-1: #bdc4ff; --vp-c-brand-2: #aab3ff; --vp-c-bg: #191b22; --vp-c-bg-alt: #15161b; --vp-c-divider: #353844; }
+.vp-doc h1 { font-family: Georgia, serif; font-weight: 500; font-size: clamp(2.35rem, 4.5vw, 3.6rem); line-height: 1.06; letter-spacing: -.049em; margin-bottom: 1.4rem; }
+.vp-doc p, .vp-doc li { line-height: 1.8; }
+.VPNavBarTitle .logo { width: 28px; height: 28px; }

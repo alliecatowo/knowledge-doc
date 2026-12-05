@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import {
   ArrowLeft,
   ArrowRight,
-  BookOpen,
   Check,
   ChevronRight,
   FileCode2,
@@ -11,16 +10,19 @@ import {
   GitPullRequest,
   Pause,
   Play,
-  ShieldCheck,
+  ShieldCheck, Sparkles,
 } from 'lucide-react'
 import { api, date, human, useResource, wsPath, type List, type Model } from '../lib/api'
 import { Badge, Dialog, Empty, Fault, Loading, useAction } from '../components/common'
 import { Button } from '../components/ui/button'
-import { Link, navigate } from '../lib/nav'
+import { Link, navigate, usePageTitle, useRoute } from '../lib/nav'
+import { DocumentationMap } from './DocumentationMap'
+import { PolicyOutline } from './PolicyOutline'
+import { HostedAIReview } from './HostedAIReview'
 import { RepoConsent, FindingAdvisory } from './Provider'
 import { RepositoryAccess } from './Team'
 import { Authoring, PolicyEditor, PublicationReadiness } from './Authoring'
-import { Diff } from './Sample'
+import { Diff } from '../components/Diff'
 
 type Models = Model<'Repository'>
 type F = Model<'Finding'>
@@ -306,7 +308,7 @@ export function Repository({
   const base = wsPath(workspace.id) + '/repos/' + enc(repo.id)
   const runs = useResource<List<Run>>(base + '/runs', runPoll)
   const finding = useResource<List<F>>(
-    ['overview', 'findings', 'map'].includes(tab) ? base + '/findings' : null,
+    ['overview', 'findings'].includes(tab) ? base + '/findings' : null,
     60000,
   )
   const proposals = useResource<List<P>>(
@@ -317,14 +319,17 @@ export function Repository({
   const policy = useResource<Model<'EffectivePolicy'>>(tab === 'policy' ? base + '/policy' : null)
   const [detail, setDetail] = useState<{ kind: 'finding' | 'proposal' | 'run'; id: string; run?: string }>(),
     [consent, setConsent] = useState(false)
-  const [mapOpen, setMapOpen] = useState('')
   const [scheduleWrites,setScheduleWrites]=useState(true),[prChecks,setPrChecks]=useState(false)
   const act = useAction()
   const writable = ['owner', 'maintainer', 'admin'].includes(workspace.role)
   const admin = ['owner', 'admin'].includes(workspace.role)
+  const route=useRoute(), requestedFinding=route.searchParams.get('finding'), requestedRun=route.searchParams.get('run')
   useEffect(() => {
-    setDetail(undefined)
-  }, [tab])
+    setDetail(tab==='findings' && requestedFinding && requestedRun ? {kind:'finding',id:requestedFinding,run:requestedRun} : undefined)
+  }, [tab,requestedFinding,requestedRun])
+  const requestedProposal=route.searchParams.get('proposal')
+  useEffect(()=>{if(tab==='proposals' && requestedProposal)setDetail({kind:'proposal',id:requestedProposal})},[tab,requestedProposal])
+  const closeDetail=()=>{setDetail(undefined);if(requestedFinding||requestedProposal)navigate(href(tab),true)}
   const latest = runs.data?.data[0]
   const pending = runs.data?.data.find((run) => run.status === 'running' || run.status === 'queued')
   const lastAssessment = runs.data?.data.find(run => run.status === 'succeeded' || run.status === 'incomplete')?.id
@@ -332,13 +337,13 @@ export function Repository({
   useEffect(() => {
     if (tab === 'policy' && lastAssessment) refreshPolicy()
   }, [lastAssessment, tab, refreshPolicy])
-  async function check() {
+  async function check(stayOnReview=false) {
     const run = await api<Run>(base + '/runs', {
       method: 'POST',
       body: { mode: 'check', semantic: false, max_cost_micro_usd: 0, max_units: 1 },
     })
     runs.refresh()
-    navigate(href('runs'))
+    if(!stayOnReview)navigate(href('runs'))
     return 'Assessment ' + run.status + '.'
   }
   async function toggle(active: boolean) {
@@ -375,12 +380,15 @@ export function Repository({
   const allTabs: Record<string, string> = {
     overview: 'Overview',
     findings: 'Findings',
+    ai:'AI review',
     proposals: 'Proposals',
     map: 'Documentation map',
     runs: 'Runs',
     policy: 'Policy',
     ...(admin ? { authoring: 'Authoring', access: 'Access' } : {}),
   }
+  const section = allTabs[tab] || 'Repository'
+  usePageTitle(section + ' · ' + repo.full_name)
   const findingList = finding.error ? (
     <Fault error={finding.error} retry={finding.refresh} />
   ) : !finding.data ? (
@@ -446,7 +454,7 @@ export function Repository({
       <div className="page-heading">
         <div>
           <span className="eyebrow">{repo.full_name.split('/')[0]}</span>
-          <h1>{title}</h1>
+          <h1>{title}<span className="sr-only"> · {section}</span></h1>
           <div className="meta">
             <span>
               <GitBranch size={15} />
@@ -456,15 +464,16 @@ export function Repository({
             <Badge value={activation.data?.state || repo.status} />
           </div>
         </div>
+        <div className="button-row">{tab!=='ai' && <Button asChild><Link href={href('ai')}><Sparkles size={15}/>Review with AI</Link></Button>}
         {writable && (
-          <Button
+          <Button variant="outline"
             disabled={!!pending || act.pending || repo.status === 'revoked'}
-            onClick={() => void act.execute(check)}
+            onClick={() => void act.execute(()=>check())}
           >
             <Play size={15} />
             {pending ? 'Assessment in progress' : 'Run assessment'}
           </Button>
-        )}
+        )}</div>
       </div>
       <label className="repo-tab-select">
         <span>Repository section</span>
@@ -519,42 +528,12 @@ export function Repository({
           </div>
         </>
       )}
+      {tab === 'ai' && <HostedAIReview base={base} runId={runs.data?.data.find(run=>run.mode==='check' && ['succeeded','incomplete'].includes(run.status))?.id}
+        admin={admin} owner={workspace.role==='owner'} policyLink={href('policy')} repository={repo.full_name} settings={'/workspace?workspace='+enc(workspace.id)+'&view=settings'}
+        access={href('access')} proposalsLink={href('proposals')} pending={!!pending||act.pending} onAssess={()=>void act.execute(()=>check(true))} inbox={'/workspace?workspace='+enc(workspace.id)+'&view=findings'}/>}
       {tab === 'findings' && <div className="panel">{findingList}</div>}
       {tab === 'proposals' && <div className="panel">{proposalList}</div>}
-      {tab === 'map' && (
-        <div className="panel">
-          <div className="panel-caption">
-            <BookOpen size={16} /> Evidence-linked documents
-          </div>
-          {finding.error ? (
-            <Fault error={finding.error} retry={finding.refresh} />
-          ) : !finding.data ? (
-            <Loading />
-          ) : finding.data.data.length ? (
-            finding.data.data.map((f) => (
-              <details
-                key={f.id}
-                className="map-detail"
-                open={mapOpen === f.id}
-                onToggle={(e) => {
-                  if (e.currentTarget.open) setMapOpen(f.id)
-                  else setMapOpen((id) => (id === f.id ? '' : id))
-                }}
-              >
-                <summary>{f.summary}</summary>
-                {mapOpen === f.id &&
-                  f.evidence_ids.map((id) => (
-                    <EvidenceItem key={id} id={id} base={base} run={f.run_id} repository={repo.full_name} />
-                  ))}
-              </details>
-            ))
-          ) : (
-            <Empty title="No linked evidence">
-              Mappings become available when a supported claim is linked to its source.
-            </Empty>
-          )}
-        </div>
-      )}
+      {tab === 'map' && <DocumentationMap base={base} repository={repo.full_name} tabLink={href('map')}/>}
       {tab === 'runs' && (
         <div className="panel">
           <div className="panel-caption">
@@ -640,7 +619,7 @@ export function Repository({
                 : <p>This revision uses the built-in policy. Add <code>docs-maintenance.yaml</code> at the repository root to set its documentation rules.</p>}
               {policy.data.policy_comparison_only && <p>The parent policy governs this change comparison. <a href={href('runs')}>View runs</a> to see the separate assessment of the merged file.</p>}
               <small className="mono">Assessed head {policy.data.source_sha}</small>
-              <pre className="snippet" aria-label="Effective policy YAML">{policy.data.policy_yaml ?? JSON.stringify(policy.data.config, null, 2)}</pre>
+              <PolicyOutline policy={policy.data} activation={activation.data}/>
             </>
           )}
           {activation.error ? (
@@ -707,7 +686,7 @@ export function Repository({
         <Dialog
           open={true}
           onOpenChange={(open) => {
-            if (!open) setDetail(undefined)
+            if (!open) closeDetail()
           }}
           title={
             detail.kind === 'run'
@@ -727,7 +706,7 @@ export function Repository({
               writable={writable}
               onDone={() => {
                 finding.refresh()
-                setDetail(undefined)
+                closeDetail()
               }}
             />
           ) : detail.kind === 'proposal' ? (

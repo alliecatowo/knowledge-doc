@@ -5,6 +5,7 @@ import { registerBilling, billingTick, processStripeReceipt } from "./billing";
 import { reconcilePullRequests } from "./writer";
 import { feedbackTick } from "./feedback";
 import { consume, dispatch, retention, schedules } from "./jobs";
+import { registerHostedInference } from "./hosted-inference";
 import { registerInference } from "./inference";
 import { registerPrivacy } from "./privacy";
 import { registerReviews } from "./reviews";
@@ -110,6 +111,7 @@ app.use("/api/v1/*", async (c, next) => {
     c.executionCtx.waitUntil(dispatch(c.env));
 });
 registerInference(app);
+registerHostedInference(app);
 registerBilling(app);
 registerWorkspaces(app);
 registerTeam(app);

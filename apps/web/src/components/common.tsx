@@ -1,8 +1,8 @@
 import * as D from '@radix-ui/react-dialog'
 import { AlertCircle, ArrowRight, BookOpen, Check, Circle, LoaderCircle, RotateCw, X } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { brand } from '../lib/brand'
-import { Link } from '../lib/nav'
+import { closeAfterNavigation, Link, noteDialogOpen } from '../lib/nav'
 import { RequestError, human } from '../lib/api'
 import { Button } from './ui/button'
 
@@ -130,24 +130,33 @@ export function Dialog({
   children,
   open,
   onOpenChange,
+  initialFocus,
 }: {
   title: string
   description?: string
   children: ReactNode
   open: boolean
   onOpenChange: (open: boolean) => void
+  initialFocus?: RefObject<HTMLElement | null>
 }) {
   const trigger = useRef<HTMLElement | null>(null)
+  const openedAt = useRef<number | null>(null)
   return (
     <D.Root open={open} onOpenChange={onOpenChange}>
       <D.Portal>
         <D.Overlay className="scrim" />
         <D.Content
           className="dialog"
-          onOpenAutoFocus={() => {
+          onOpenAutoFocus={event => {
+            openedAt.current = noteDialogOpen()
             trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+            if (initialFocus?.current) {
+              event.preventDefault()
+              initialFocus.current.focus()
+            }
           }}
           onCloseAutoFocus={(event) => {
+            if (closeAfterNavigation(event, openedAt.current)) return
             if (trigger.current?.isConnected) {
               event.preventDefault()
               trigger.current.focus()

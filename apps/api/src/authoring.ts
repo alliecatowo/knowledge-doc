@@ -1,6 +1,9 @@
 import {
   classify,
   planBootstrap,
+  scaffoldNames,
+  fixedScaffoldFiles,
+  safePath,
   reservedWritePath,
   withinProposalLimits,
   POLICY_PATHS,
@@ -68,7 +71,7 @@ export async function hasAuthoring(env: Bindings, workspace: string) {
       "A paid workspace subscription is required for hosted bootstrap and source documentation.",
     );
 }
-export function allowedChange(mode: string, change: Change, policy: Policy, outputDir?: string) {
+export function allowedChange(mode: string, change: Change, policy: Policy, outputDir?: string, requestedGenerator?: string) {
   if (
     policy.enabled === false ||
     reservedWritePath(change.path, policy) ||
@@ -96,16 +99,15 @@ export function allowedChange(mode: string, change: Change, policy: Policy, outp
     return POLICY_PATHS.includes(change.path);
 
   const prefix = policy.bootstrap?.output_dir ?? outputDir ?? "site";
-  const scaffoldFiles = ["zola.toml","content/_index.md","content/getting-started.md","content/reference.md","templates/index.html","templates/page.html"];
-  return (
-    mode === "bootstrap" && (!policy.bootstrap || policy.bootstrap.generator === "zola") &&
-    change.before === null &&
-    !change.path.split("/").some((s) => s.startsWith(".")) &&
-    scaffoldFiles.some((file) => change.path === prefix + "/" + file)
-  );
+  const generator = policy.bootstrap?.generator ?? requestedGenerator ?? "zola";
+  if (!safePath(prefix) || prefix.split("/").some(p => p.startsWith(".")) || !Object.hasOwn(scaffoldNames, generator)) return false;
+  const relative = change.path.slice(prefix.length + 1);
+  const fixed = fixedScaffoldFiles[generator]?.[relative];
+  return mode === "bootstrap" && change.before === null && change.path.startsWith(prefix + "/") &&
+    scaffoldNames[generator]!.includes(relative) && (fixed === undefined || change.after === fixed);
 }
-export function allowedProposal(mode: string, changes: Change[], policy: Policy, outputDir?: string) {
-  return withinProposalLimits(changes, policy) && changes.every(change => allowedChange(mode, change, policy, outputDir));
+export function allowedProposal(mode: string, changes: Change[], policy: Policy, outputDir?: string, requestedGenerator?: string) {
+  return withinProposalLimits(changes, policy) && changes.every(change => allowedChange(mode, change, policy, outputDir, requestedGenerator));
 }
 export async function author(
   run: Run,
@@ -129,7 +131,7 @@ export async function author(
     );
   const prepare = async (summary: string, files: Change[]) => {
     if (
-      !allowedProposal(mode, files, policy, options.output_dir)
+      !allowedProposal(mode, files, policy, options.output_dir, options.generator)
     )
       throw invalid("The proposed file changes failed validation.");
     const proposal_digest = await digest(
@@ -169,19 +171,19 @@ export async function author(
   }
   if (mode === "bootstrap") {
     if (policy.bootstrap && ((options.output_dir && options.output_dir !== policy.bootstrap.output_dir) ||
-        (options.generator && options.generator !== policy.bootstrap.generator) || policy.bootstrap.generator !== "zola"))
+        (options.generator && options.generator !== policy.bootstrap.generator)))
       throw invalid("The requested scaffold must use the generator and output directory in repository policy.");
-    if (options.generator && options.generator !== "zola")
+    if (options.generator && !Object.hasOwn(scaffoldNames, options.generator))
       throw new Fault(
         422,
         "UNSUPPORTED_SCOPE",
-        "Zola is the supported hosted scaffold.",
+        "Choose VitePress, Zola or Sphinx.",
       );
     const selected = {
       ...policy,
       bootstrap: {
         ...policy.bootstrap,
-        generator: "zola",
+        generator: options.generator ?? policy.bootstrap?.generator ?? "zola",
         output_dir:
           options.output_dir ?? policy.bootstrap?.output_dir ?? "site",
         audience: options.audience ?? policy.bootstrap?.audience,
@@ -198,7 +200,7 @@ export async function author(
     }
     proposals = [
       await prepare(
-        "Prepare a Zola documentation site with a getting-started guide and public interface reference.",
+        "Start a " + ({vitepress:"VitePress",zola:"Zola",sphinx:"Sphinx"}[scaffold.generator as "vitepress" | "zola" | "sphinx"]) + " site with a getting-started guide and reference.",
         scaffold.files.map((f) => ({
           path: f.path,
           before: null,

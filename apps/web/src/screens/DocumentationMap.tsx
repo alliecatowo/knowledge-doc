@@ -1,0 +1,64 @@
+import { useEffect, useState } from 'react'
+import { ArrowUpRight, BookOpen, Folder } from 'lucide-react'
+import { Fault, Loading, Empty } from '../components/common'
+import { useResource, type Model } from '../lib/api'
+import { Link, useRoute } from '../lib/nav'
+import { evidenceLink } from './FindingsInbox'
+
+interface Directory {folders:Map<string,Directory>; pages:string[]}
+function directories(paths:string[]) {
+  const root:Directory={folders:new Map(),pages:[]}
+  for(const path of paths) {
+    const parts=path.split('/');let current=root
+    for(const folder of parts.slice(0,-1)){
+      if(!current.folders.has(folder))current.folders.set(folder,{folders:new Map(),pages:[]})
+      current=current.folders.get(folder)!
+    }
+    current.pages.push(path)
+  }
+  return root
+}
+function DirectoryTree({tree,selected,href,prefix=''}:{tree:Directory;selected?:string;href:(path:string)=>string;prefix?:string}) {
+  return <ul className="directory-tree">
+    {tree.pages.map(path=><li key={path}><Link aria-current={path===selected?'page':undefined} href={href(path)}>
+      <BookOpen size={13}/>{path.split('/').at(-1)}</Link></li>)}
+    {[...tree.folders].map(([label,folder])=><li key={label}><details open={selected?.startsWith(prefix+label+'/')||undefined}>
+      <summary><Folder size={14}/> {label}</summary><DirectoryTree tree={folder} selected={selected} href={href} prefix={prefix+label+'/'}/></details></li>)}
+  </ul>
+}
+export function DocumentationMap({base,repository,tabLink}:{base:string;repository:string;tabLink:string}) {
+  const route=useRoute(),target=route.searchParams.get('page'),rev=route.searchParams.get('revision'),anchor=route.searchParams.get('heading')
+  const q=new URLSearchParams();if(target)q.set('page',target);if(rev)q.set('revision',rev)
+  const map=useResource<Model<'DocumentationMap'>>(base+'/documentation'+(q.size?'?'+q:''))
+  const [search, setSearch]=useState('')
+  const selected=map.data?.selected
+  useEffect(()=>{if(anchor && selected && selected.headings.some(h=>h.anchor===anchor)){
+    const id=requestAnimationFrame(()=>document.getElementById('doc-heading-'+anchor)?.scrollIntoView({block:'center'}));return ()=>cancelAnimationFrame(id)
+  }},[anchor,selected])
+  if(map.error)return <section className="panel section-body"><h2>Documentation map</h2><Fault error={map.error} retry={map.refresh}/><Link className="text-link" href={tabLink}>Open the current default branch</Link></section>
+  if(!map.data)return <Loading>Reading the committed documentation tree…</Loading>
+  const m=map.data
+  if(!selected)return <Empty title="No Markdown pages in scope">Add a guide or adjust the documentation include paths in your repository policy.</Empty>
+  const pageLink=(path:string,fragment?:string|null)=>tabLink+'&page='+encodeURIComponent(path)+'&revision='+m.revision+(fragment?'&heading='+encodeURIComponent(fragment):'')
+  const paths=m.pages.filter(p=>p.toLowerCase().includes(search.toLowerCase()))
+  return <section className="panel section-body"><h2>Documentation map</h2><p>{m.kind==='vitepress'?'VitePress guide':m.kind==='wiki'?'Wiki pages':'Repository guides'} · {m.total_pages} in-scope pages at <code>{m.revision.slice(0,12)}</code></p>
+    {m.limited && <p className="notice">The outline lists the first 2,000 pages. Follow a resolved page link to open another page at this revision.</p>}
+    <div className="documentation-columns"><nav aria-label="Documentation pages" className="page-index"><label className="field">Find a page<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Page name or folder"/></label>
+      {paths.length ? <DirectoryTree tree={directories(paths)} selected={selected.path} href={pageLink}/> : <p>No matching pages.</p>}
+    </nav><article className="page-outline"><span className="help">{selected.path}</span><h3>{selected.title}</h3>
+      <a className="text-link" href={evidenceLink(repository,m.revision,selected.path,'')} target="_blank" rel="noreferrer">Read the committed page <ArrowUpRight size={13}/></a>
+      {selected.limitation && <p className="notice">{selected.limitation}</p>}
+      {selected.dynamic && <p className="notice">The outline covers static Markdown. Dynamic MDX content has not been rendered.</p>}
+      {selected.truncated && !selected.limitation && <p className="notice">This outline reached its heading or link limit.</p>}
+      <h4>Page outline</h4>{selected.headings.length?<ol className="outline-list">{selected.headings.map((h,i)=><li id={'doc-heading-'+h.anchor} key={i}
+        style={{paddingInlineStart:Math.min(h.level-1,4)*10}}><a href={evidenceLink(repository,m.revision,selected.path,'L'+h.line)} target="_blank" rel="noreferrer">{h.title}</a>
+        <small> · #{h.anchor} · L{h.line}</small></li>)}</ol>:<p>No static headings available.</p>}
+      {anchor && !selected.headings.some(h=>h.anchor===anchor) && <p className="notice">The linked heading #{anchor} was not found in the static outline.</p>}
+      <h4>Links on this page</h4>{selected.links.length?<ul className="outline-links">{selected.links.map((l,i)=><li key={i}>
+        {l.status==='page' && l.path ? <Link href={pageLink(l.path,l.anchor)}>{l.label||l.target}</Link>
+          :l.status==='asset' && l.path ? <a href={evidenceLink(repository,m.revision,l.path,'')} target="_blank" rel="noreferrer">{l.label||l.target}</a>
+          :<span>{l.label||l.target}</span>} <small> · {l.status==='page'?'Guide page':l.status==='asset'?'Repository file':l.status==='missing'?'Unresolved in repository':l.status==='external'?'External link, unchecked':'Unverified target'} · L{l.line}</small>
+      </li>)}</ul>:<p>No static Markdown links available.</p>}
+    </article></div>
+  </section>
+}

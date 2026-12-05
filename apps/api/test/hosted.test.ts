@@ -427,7 +427,9 @@ test("a candidate policy cannot remove its own finding scope", async () => {
     gitName,
     main,
   );
-  assert.ok(got.policy.docs.include.includes("README.md"));
+  const { inScope } = await import("@doc-maintain/engine");
+  assert.ok(inScope("README.md",got.policy.docs));
+  assert.ok(inScope("Home.md",got.policy.docs));
   assert.ok(
     got.head.limitations?.some((v) => v.reason.includes("parent policy")),
   );
@@ -459,6 +461,74 @@ test("a policy-only merge receives a protected comparison and a separate read-on
   } finally {
     candidatePolicy = false;
     await sql(env.DB,"UPDATE repository SET policy_digest=?,source_sha=? WHERE id=?",r.policy_digest,r.source_sha,r.id).run();
+  }
+});
+test("the workspace inbox serves retained findings, checks live grants, and links committed guide pages", async () => {
+  const { registerReviews } = await import("../src/reviews");
+  const routed = new Hono<Service>();
+  routed.use("*", async (c,next)=>{c.set("actor",{id:owner,name:"Fixture"});await next()});
+  routed.onError((e,c)=>c.json({code:e instanceof Fault?e.code:"internal"},e instanceof Fault?e.status:500));
+  registerReviews(routed);
+  const root="/api/v1/workspaces/"+workspace, repo=(await repository())!;
+  const run=await requestRun(env,repo,owner,"review-inbox-close",""+main,"inbox-test");
+  try {
+    await assess(env,run.id);
+    let res=await routed.request(root+"/findings",{},env);
+    assert.equal(res.status,200);
+    const inbox=await res.json() as {data:{id:string;origin:string;repository_id:string;evidence:{path:string;commit_sha:string}[]}[]};
+    assert.equal(inbox.data.length,1);
+    assert.equal(inbox.data[0].origin,"deterministic");
+    assert.equal(inbox.data[0].repository_id,repo.id);
+    assert.ok(inbox.data[0].evidence.some(e=>e.path==="docs/api-reference.md"&&e.commit_sha===main));
+    const {parseHostedOutput}=await import("../src/hosted-model");
+    const original="Use the client to connect to a workspace.",replacement="Connect to your workspace with the client.";
+    const refs=[{id:"d1",kind:"documentation" as const,path:headFiles[0].path,blob_id:headFiles[0].sha,line:3,excerpt:original},
+      {id:"s1",kind:"source" as const,path:headFiles[1].path,blob_id:headFiles[1].sha,line:1,excerpt:texts.get(headFiles[1].sha)!.split("\n")[0]}];
+    const item={doc:"d1",source:"s1",kind:"supported_edit",summary:"Clarify the connection step.",recommendation:"Name the destination explicitly.",original,replacement};
+    const edits=await parseHostedOutput(JSON.stringify({findings:[item]}),refs);
+    await assert.rejects(parseHostedOutput(JSON.stringify({findings:[{...item,original:"a quote absent from the guide"}]}),refs));
+    const reviewId=crypto.randomUUID(),current=(await repository())!;
+    await sql(env.DB,`INSERT INTO hosted_review(id,workspace_id,repository_id,run_id,actor_id,model_id,reader_task,generation,head_sha,policy_digest,context_digest,disclosure_digest,request_key,state,created_at,expires_at,findings_json)
+      VALUES(?,?,?,?,?,'llama','guide',?,?,?,?,?,?,'completed',?,?,?)`,reviewId,workspace,repoId,run.id,owner,repo.generation,main,current.policy_digest,"context","disclosure","edit-review",new Date().toISOString(),Date.now()+60000,JSON.stringify(edits)).run();
+    const editUrl=root+"/repos/"+repo.id+"/inference/reviews/"+reviewId+"/findings/"+edits[0].id+"/proposal";
+    const callEdit=()=>routed.request(editUrl,{method:"POST",headers:{"Idempotency-Key":"review-proposal-test","Content-Type":"application/json"},
+      body:JSON.stringify({run_id:run.id,expected_head_sha:main})},env);
+    const draft=await callEdit();
+    assert.equal(draft.status,201,await draft.clone().text());
+    const proposed=await draft.json() as {id:string;status:string};
+    assert.equal(proposed.status,"validated");
+    assert.equal((await (await callEdit()).json() as {id:string}).id,proposed.id);
+    const draftRoute=root+"/repos/"+repo.id+"/proposals/"+proposed.id;
+    const diff=await (await routed.request(draftRoute+"/patch",{},env)).text();
+    assert.ok(diff.includes("+"+replacement));
+    assert.equal((await routed.request(draftRoute+"/publish",{method:"POST",headers:{"If-Match":'"0"',"Content-Type":"application/json","Idempotency-Key":"no-automatic-write"},
+      body:JSON.stringify({expected_head_sha:main,policy_digest:current.policy_digest,proposal_digest:"0".repeat(64)})},env)).status>=400,true);
+    const approvedInbox=await (await routed.request(root+"/findings",{},env)).json() as {data:{origin:string;id:string}[]};
+    assert.ok(approvedInbox.data.some(f=>f.id===edits[0].id&&f.origin==="hosted_ai"));
+    await sql(env.DB,"UPDATE hosted_review SET findings_json=? WHERE id=?",JSON.stringify([{...edits[0],kind:"editorial_question",replacement:null}]),reviewId).run();
+    assert.equal((await callEdit()).status,422);
+    await sql(env.DB,"DELETE FROM hosted_review WHERE id=?",reviewId).run();
+    assert.equal((await routed.request(draftRoute+"/patch",{},env)).status,404);
+    const mapRoute=root+"/repos/"+repo.id+"/documentation";
+    res=await routed.request(mapRoute,{},env);
+    const map=await res.json() as {pages:string[];selected:{title:string;headings:unknown[]};revision:string};
+    assert.equal(res.status,200);
+    assert.deepEqual(map.pages,["docs/api-reference.md"]);
+    assert.equal(map.revision,main);
+    assert.ok(map.selected.headings.length>0);
+    assert.equal((await routed.request(mapRoute+"?page=src%2Fclient.ts",{},env)).status,404);
+    assert.equal((await routed.request(mapRoute+"?revision="+previous,{},env)).status,409);
+    await sql(env.DB,"INSERT INTO finding_decision(workspace_id,repository_id,finding_id,decision,reason) VALUES(?,?,?,'dismiss','test')",workspace,repo.id,inbox.data[0].id).run();
+    assert.equal((await (await routed.request(root+"/findings",{},env)).json() as {data:unknown[]}).data.length,0);
+    userHasAccess=false;
+    const deniedInbox=await (await routed.request(root+"/findings",{},env)).json() as {repositories:unknown[]};
+    assert.deepEqual(deniedInbox.repositories,[]);
+    assert.equal((await routed.request(mapRoute,{},env)).status,404);
+  } finally {
+    userHasAccess=true;
+    await env.DB.batch([sql(env.DB,"DELETE FROM finding_decision WHERE workspace_id=? AND reason='test'",workspace),
+      sql(env.DB,"DELETE FROM proposal WHERE run_id=?",run.id),sql(env.DB,"DELETE FROM job WHERE resource_id=?",run.id),sql(env.DB,"DELETE FROM run WHERE id=?",run.id),
+      sql(env.DB,"UPDATE repository SET policy_digest=?,source_sha=? WHERE id=?",repo.policy_digest,repo.source_sha,repo.id)]);
   }
 });
 test("repository flags independently prevent activation of PR writes and PR checks", async () => {

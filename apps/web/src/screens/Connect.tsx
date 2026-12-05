@@ -2,10 +2,11 @@ import { useEffect, useState } from 'react'
 import { ArrowLeft, ArrowRight, Check, Copy } from 'lucide-react'
 import { Button } from '../components/ui/button'
 import { Empty, Fault, GitHub, Loading, Logo, useAction } from '../components/common'
-import { api, safeExternal, useResource, wsPath, type AvailableRepo, type List, type Model } from '../lib/api'
-import { Link, navigate } from '../lib/nav'
+import { api, signInWithGitHub, safeExternal, useResource, wsPath, type AvailableRepo, type List, type Model } from '../lib/api'
+import { Link, navigate, usePageTitle } from '../lib/nav'
 
 export function SignIn({ error, retry }: { error?: Error; retry?: () => void }) {
+  usePageTitle('Sign in with GitHub')
   const action = useAction()
   return (
     <main id="main" className="auth-page signin-page">
@@ -21,15 +22,7 @@ export function SignIn({ error, retry }: { error?: Error; retry?: () => void }) 
         {error && <Fault error={error} retry={retry} />}
         <Button
           disabled={action.pending}
-          onClick={() =>
-            void action.execute(async () => {
-              const result = await api<{ url: string }>('/api/auth/sign-in/social', {
-                method: 'POST',
-                body: { provider: 'github', callbackURL: location.origin + '/workspace' },
-              })
-              location.assign(safeExternal(result.url, ['github.com']))
-            })
-          }
+          onClick={() => void action.execute(signInWithGitHub)}
         >
           <GitHub />
           {action.pending ? 'Connecting…' : 'Continue with GitHub'}
@@ -47,20 +40,21 @@ export function SignIn({ error, retry }: { error?: Error; retry?: () => void }) 
             approval.
           </p>
         </section>
-        <Link className="back" href="/sample">
+        <Link className="back" href="/">
           <ArrowLeft size={14} />
-          View a sample review
+          Back to home
         </Link>
       </div>
     </main>
   )
 }
 export function CreateWorkspace({ onDone }: { onDone: (id: string) => void }) {
+  usePageTitle('Create a workspace')
   const [name, setName] = useState('')
   const action = useAction()
   return (
     <div className="panel section-body">
-      <h2>Create a workspace</h2>
+      <h1>Create a workspace</h1>
       <p>A workspace keeps your repositories, settings and billing together.</p>
       <form
         onSubmit={(e) => {
@@ -276,6 +270,7 @@ export function Connection({
                 <Button
                   variant="outline"
                   size="small"
+                  aria-label={'Select ' + r.full_name}
                   disabled={action.pending}
                   onClick={() =>
                     void action.execute(async () => {
