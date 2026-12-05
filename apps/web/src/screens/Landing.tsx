@@ -83,7 +83,7 @@ export function Landing() {
           </div>
           <p className="hero-fineprint">Free for one repository · 20 hosted AI reviews a month</p>
         </div>
-        <figure className="hero-manual"><img src="/reference-manual.jpg" alt="" width={1400} height={1120} fetchPriority="high" /></figure>
+        <figure className="hero-manual"><img src="/reference-manual.webp" srcSet="/reference-manual-small.webp 700w, /reference-manual.webp 1400w" sizes="(max-width: 700px) 92vw, (max-width: 1280px) 44vw, 590px" alt="" width={1400} height={1120} fetchPriority="high" /></figure>
       </section>
       <section className="market-process" id="workflow" aria-labelledby="workflow-title">
         <div className="market-width">
