@@ -21,7 +21,7 @@ The timing suite alternates six small synthetic repository pairs twenty times ea
 
 | Scenarios | Executable evidence or remaining work |
 | --- | --- |
-| DQ001, DQ002 | General CLI option extraction remains open. The package-script adapter independently tests a uniquely renamed command, a preserved alias and an ambiguous replacement. |
+| DQ001, DQ002 | The `cli.option` adapter checks a single-package Node ESM binary declared in root `package.json`. A literal strict `node:util` `parseArgs` registry, the same local value binding, and a colocated Node usage test must corroborate one renamed long option. A preserved old spelling stays quiet. Dynamic options, ambiguous replacements and missing test evidence abstain. |
 | DQ003, DQ004, DQ006 | Stable public signatures remain quiet. A change in implementation does not rewrite accepted ADRs or old release entries. |
 | DQ005, DQ008, DQ017 | Decision conflict, business motive and response-schema versus runtime implementation require authority reasoning beyond these adapters. |
 | DQ007 | Generated references detect exact contract drift, preserve source ownership and request regeneration. Pinned execution of a generator recipe remains open. |
@@ -36,5 +36,7 @@ The timing suite alternates six small synthetic repository pairs twenty times ea
 | DQ023, DQ027, DQ034 | Unknown propagation and async methods currently abstain. Positive async error descriptions and calibrated semantic advice remain open. |
 | DQ029, DQ031, DQ033 | Unsupported required work produces incomplete, a verified required public contract violation fails, and invalid policy/unresolved execution returns an error report. |
 | DQ030 | The merge-base ratchet suppresses unchanged missing-link debt. Separately approved, expiring baseline records remain open. |
+
+The CLI adapter reads direct `Run` or `Command:` examples in current handwritten Markdown. It requires direct literal `execFileSync(process.execPath, ['src/cli.mjs', '--flag', 'value'])` usage in the adjacent `.test.mjs` file at both revisions. Each offered edit is rechecked through the complete deterministic engine. Static checks cover the documented subset of Node and npm, with no execution of repository code. [Node argument parsing](https://nodejs.org/api/util.html#utilparseargsconfig) · [npm binary entries](https://docs.npmjs.com/cli/v11/configuring-npm/package-json/#bin)
 
 Additional tests cover YAML/JSON policy ambiguity, path traversal, case aliases, symlinks, ambiguous GraphQL declarations, OpenAPI path references, type nullability, literal counterexamples, no-clobber Zola export, staged versus working-tree inputs, checkout drift, pre-push deletion/new-branch behavior, duplicate MCP requests and read-only capability discovery. The stdio protocol tests cover both a 2026-07-28 per-request discovery exchange and a legacy 2025-11-25 client.
