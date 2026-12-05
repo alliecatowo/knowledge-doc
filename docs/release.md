@@ -15,6 +15,8 @@ On staging, a [policy-only pull request](https://github.com/alliecatowo/knowledg
 
 ## Acceptance coverage
 
+A private consumer installed the generated GitHub workflow on a draft pull request. Its committed policy required documented public interfaces to stay current. The earlier release passed a changed CLI fixture with zero findings. The updated checker traced the old flag to its binary, declaration, usage test and guide. GitHub returned exit 1 with one finding. Applying the CLI's proposed edit changed only `--port` to `--listen-port` on the affected guide line. The same GitHub workflow then returned exit 0 with zero findings using the same policy digest. Separate checks using the hosted snapshot adapter read both revisions from GitHub's immutable objects and reproduced both outcomes. The synthetic fixture and run logs are private. [Failing gate](https://github.com/alliecatowo/knowledge-doc-staging-fixture/actions/runs/47453181051) · [Corrected guide](https://github.com/alliecatowo/knowledge-doc-staging-fixture/actions/runs/47453288105)
+
 | Acceptance IDs | Evidence or outstanding requirement |
 | --- | --- |
 | AC-001–009 | Static change/no-drift, protected decision and generated-region fixtures, bounded scope, syntax limitations, and no repository execution. Historical identity mapping and broad editorial judgment remain partial. |
