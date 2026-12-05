@@ -1,3 +1,4 @@
+import { draftDisclosure, draftPolicy, draftQualification, queueScheduledDraft } from './scheduled-drafts'
 import type { Hono } from 'hono'
 import { authorizeRepo, requireMember, requireRepo } from './access'
 import { repositoryClient } from './github'
@@ -547,6 +548,7 @@ async function performReview(
   }
 }
 type ScheduleGrant = {
+  draft_digest: string | null
   id: string
   revision: number
   approved_by: string
@@ -608,6 +610,7 @@ function grantFields(g: ScheduleGrant, r: Repository, disclosure: string) {
     model_id: g.model_id,
     reader_task: g.reader_task,
     max_credits: g.max_credits,
+    scheduled_drafts: !!g.draft_digest,
     used_credits: g.used_credits,
     attempts_used: g.attempts_used,
     expires_at: new Date(g.expires_at).toISOString(),
@@ -622,7 +625,11 @@ function registerSchedule(app: Hono<Service>) {
     const r = await requireRepo(c, 'admin'),
       g = await loadScheduleGrant(c.env, r),
       disclosure = await scheduleDigest(r)
+    const qualification=await draftQualification(c.env,r)
     return c.json({
+      draft_model: qualification?.model ?? null,
+      draft_disclosure: draftDisclosure,
+      draft_disclosure_digest: qualification?.digest ?? null,
       disclosure: scheduleDisclosure,
       disclosure_digest: disclosure,
       grant: g ? grantFields(g, r, disclosure) : null,
@@ -638,9 +645,11 @@ function registerSchedule(app: Hono<Service>) {
       disclosure = await scheduleDigest(r)
     const model = hostedModels.find((m) => m.id === b?.model_id),
       expires = Date.parse(b?.expires_at)
+    const qualifiesDraft = b?.scheduled_drafts === true ? await draftQualification(c.env,r) : null
     if (
       !b ||
-      Object.keys(b).length !== 6 ||
+      Object.keys(b).some(key=>!['consent','disclosure_digest','model_id','reader_task','expires_at','max_credits','scheduled_drafts','draft_disclosure_digest'].includes(key)) ||
+      (b.scheduled_drafts !== undefined || b.draft_disclosure_digest !== undefined ? !qualifiesDraft || qualifiesDraft.model!==model?.id || b.draft_disclosure_digest!==qualifiesDraft.digest : false) ||
       b.consent !== true ||
       b.disclosure_digest !== disclosure ||
       !model ||
@@ -677,6 +686,7 @@ function registerSchedule(app: Hono<Service>) {
       throw invalid(
         'Approve a completed assessment with inference.enabled set to true in the committed repository policy.',
       )
+    if (qualifiesDraft && !draftPolicy(artifact.policy)) throw invalid('Set pull_requests.maintenance and pull_requests.scheduled_ai_drafts to true in the committed policy first.')
     allowPolicy(artifact.policy, model)
     const git = await repositoryClient(c.env, r.installation_id, r.github_repo_id)
     if ((await headSha(git, r.full_name, r.default_branch)) !== r.source_sha) throw stale()
@@ -684,14 +694,14 @@ function registerSchedule(app: Hono<Service>) {
       grantId = id()
     const created = await sql(
       c.env.DB,
-      `INSERT INTO scheduled_review_grant(id,workspace_id,repository_id,approved_by,approved_at,revision,generation,default_branch,policy_digest,disclosure_digest,model_id,reader_task,max_credits,expires_at,active)
-      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,1 FROM repository r JOIN membership m ON m.workspace_id=r.workspace_id
+      `INSERT INTO scheduled_review_grant(id,workspace_id,repository_id,approved_by,approved_at,revision,generation,default_branch,policy_digest,disclosure_digest,model_id,reader_task,max_credits,expires_at,draft_digest,active)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1 FROM repository r JOIN membership m ON m.workspace_id=r.workspace_id
       WHERE r.id=? AND r.workspace_id=? AND m.user_id=? AND m.role='owner' AND m.status='active' AND r.generation=? AND r.policy_digest=r.approved_policy_digest
       AND r.policy_digest=? AND r.maintenance_enabled=1 AND r.state='active'
       AND coalesce((SELECT revision FROM scheduled_review_grant WHERE workspace_id=r.workspace_id AND repository_id=r.id),0)=?
       ON CONFLICT(workspace_id,repository_id) DO UPDATE SET id=excluded.id,approved_by=excluded.approved_by,approved_at=excluded.approved_at,
       revision=excluded.revision,generation=excluded.generation,default_branch=excluded.default_branch,policy_digest=excluded.policy_digest,disclosure_digest=excluded.disclosure_digest,
-      model_id=excluded.model_id,reader_task=excluded.reader_task,max_credits=excluded.max_credits,expires_at=excluded.expires_at,active=1 RETURNING id`,
+      model_id=excluded.model_id,reader_task=excluded.reader_task,max_credits=excluded.max_credits,expires_at=excluded.expires_at,draft_digest=excluded.draft_digest,active=1 RETURNING id`,
       grantId,
       r.workspace_id,
       r.id,
@@ -706,6 +716,7 @@ function registerSchedule(app: Hono<Service>) {
       b.reader_task,
       b.max_credits,
       expires,
+      qualifiesDraft?.digest ?? null,
       r.id,
       r.workspace_id,
       approvedBy,
@@ -754,7 +765,7 @@ export async function scheduledHostedReview(env: Bindings, runId: string) {
     run.repository_id,
     Date.now(),
   ).first<ScheduleGrant>()
-  if (!grant || grant.attempts_used >= grant.max_credits) return
+  if (!grant) return
   const r = await authorizeRepo(env, run.workspace_id, run.repository_id, grant.approved_by, 'admin')
   if (
     r.workspace_role !== 'owner' ||
@@ -762,6 +773,16 @@ export async function scheduledHostedReview(env: Bindings, runId: string) {
     grant.disclosure_digest !== (await scheduleDigest(r))
   )
     return
+  if (grant.draft_digest) {
+    const receipt=await sql(env.DB,`SELECT id,findings_json FROM hosted_review WHERE workspace_id=? AND repository_id=? AND run_id=? AND scheduled_ai_grant=?
+      AND head_sha=? AND generation=? AND policy_digest=? AND state='completed' AND expires_at>?`,r.workspace_id,r.id,run.id,grant.id,
+      r.source_sha,r.generation,r.policy_digest,Date.now()).first<{id:string;findings_json:string}>()
+    if(receipt) {
+      await queueScheduledDraft(env,r,run,grant,{id:receipt.id,findings:JSON.parse(receipt.findings_json)})
+      return
+    }
+  }
+  if (grant.attempts_used>=grant.max_credits) return
   const previous = await sql(
     env.DB,
     `SELECT id FROM hosted_review WHERE scheduled_ai_grant=? AND (head_sha=? OR state IN ('dispatched','uncertain')) LIMIT 1`,
@@ -771,7 +792,7 @@ export async function scheduledHostedReview(env: Bindings, runId: string) {
   if (previous) return
   const { data } = await preview(env, r, runId, grant.reader_task)
   if (!data.excerpts.some((e) => e.kind === 'documentation')) return
-  await performReview(
+  const result = await performReview(
     env,
     r,
     grant.approved_by,
@@ -787,6 +808,7 @@ export async function scheduledHostedReview(env: Bindings, runId: string) {
     undefined,
     grant,
   )
+  await queueScheduledDraft(env,r,run,grant,result.review)
 }
 async function availableAssessment(env: Bindings, r: Repository) {
   if (!r.source_sha || !r.policy_digest) return null

@@ -575,6 +575,11 @@
     "pull_requests": {
       "type": "object",
       "properties": {
+        "scheduled_ai_drafts": {
+          "type": "boolean",
+          "default": false,
+          "description": "Allow a separately authorized recurring hosted editor to propose a qualified guide correction in a draft pull request."
+        },
         "maintenance": {
           "type": "boolean",
           "default": true

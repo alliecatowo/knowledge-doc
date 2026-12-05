@@ -13186,6 +13186,9 @@
           "expires_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "scheduled_drafts": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -13220,6 +13223,21 @@
               {
                 "$ref": "#/components/schemas/HostedScheduleGrant"
               }
+            ]
+          },
+          "draft_model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "draft_disclosure": {
+            "type": "string"
+          },
+          "draft_disclosure_digest": {
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -13265,6 +13283,14 @@
           "expires_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "scheduled_drafts": {
+            "type": "boolean",
+            "const": true
+          },
+          "draft_disclosure_digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
           }
         },
         "required": [

@@ -10,6 +10,7 @@ export interface Bindings extends BillingBindings, InferenceBindings {
   ASSETS?: Fetcher;
   AI?: Ai;
   HOSTED_AI_ENABLED?: string;
+  SCHEDULED_DRAFT_QUALIFICATION?: string;
   APP_ORIGIN?: string;
   RELEASE_SHA?: string;
   PAGES_PUBLISHER_APP_ID?: string;
@@ -79,6 +80,7 @@ export interface Run {
   writer_until: number | null;
 }
 export interface Proposal {
+  scheduled_draft_grant?: string | null;
   hosted_review_id?: string | null;
   id: string;
   repository_id: string;

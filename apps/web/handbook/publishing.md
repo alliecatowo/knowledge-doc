@@ -23,3 +23,9 @@ A workspace owner with GitHub repository admin access can check **Site publishin
 Public repositories can use Pages on GitHub Free. GitHub's plan and usage limits apply. For private repositories, restricted audiences, custom domains or existing Pages configurations, use the repository's Pages settings and check the actual audience there. To stop an active site, unpublish it in GitHub Pages settings. Removing the companion installation revokes its ability to change settings.
 
 [GitHub Pages plans and visibility](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages) · [GitHub Pages limits](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits)
+
+## Scheduled editorial drafts
+
+On deployments with a qualified hosted model, a workspace owner who administers the repository can authorize scheduled draft PRs for handwritten Markdown how-to guides. Commit `pull_requests.maintenance: true`, `pull_requests.scheduled_ai_drafts: true` and `inference.enabled: true`. Activate that policy, open **Recurring AI reviews**, and explicitly select the option to open draft pull requests. A previous review-only grant continues to deliver findings until an owner changes it.
+
+A draft requires one supported edit with a unique original passage, a current default branch and room for an open managed PR. Review the cited evidence and diff on GitHub before merging. Questions and findings outside this scope stay in the inbox. Revoking the recurring grant stops pending drafts. Existing GitHub pull requests remain available for review.

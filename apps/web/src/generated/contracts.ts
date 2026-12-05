@@ -2031,11 +2031,15 @@ export interface components {
             max_credits: number;
             /** Format: date-time */
             expires_at: string;
+            scheduled_drafts?: boolean;
         };
         HostedScheduleState: {
             disclosure: string;
             disclosure_digest: string;
             grant: null | components["schemas"]["HostedScheduleGrant"];
+            draft_model?: string | null;
+            draft_disclosure?: string;
+            draft_disclosure_digest?: string | null;
         };
         HostedScheduleRequest: {
             /** @constant */
@@ -2048,6 +2052,9 @@ export interface components {
             max_credits: number;
             /** Format: date-time */
             expires_at: string;
+            /** @constant */
+            scheduled_drafts?: true;
+            draft_disclosure_digest?: string;
         };
         PagesPublishApproval: {
             /** Format: uuid */
@@ -2191,6 +2198,11 @@ export interface components {
                 reconcile_days: number;
             };
             pull_requests?: {
+                /**
+                 * @description Allow a separately authorized recurring hosted editor to propose a qualified guide correction in a draft pull request.
+                 * @default false
+                 */
+                scheduled_ai_drafts: boolean;
                 /** @default true */
                 maintenance: boolean;
                 /** @default true */

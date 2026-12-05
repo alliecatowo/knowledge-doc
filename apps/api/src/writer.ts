@@ -1,3 +1,4 @@
+import { draftPolicy, liveDraftGrant } from './scheduled-drafts'
 import { allowedProposal, hasAuthoring } from "./authoring";
 import { authorizeRepo } from "./access";
 import { ghRepoPath, repositoryClient, type Git } from "./github";
@@ -61,7 +62,7 @@ export async function publish(env: Bindings, id: string) {
       p.workspace_id,
       p.repository_id,
       actor,
-      p.mode === "maintenance" ? "maintain" : "admin",
+      p.mode === "maintenance" && !p.scheduled_draft_grant ? "maintain" : "admin",
     );
     if (["source_docstrings", "bootstrap"].includes(p.mode))
       await hasAuthoring(env, p.workspace_id);
@@ -79,6 +80,7 @@ export async function publish(env: Bindings, id: string) {
       repo.generation,
     ).first();
     if (!pending) throw denied();
+    if (p.scheduled_draft_grant) await liveDraftGrant(env,repo,p);
     return repo;
   };
   const repo = await check();
@@ -125,9 +127,18 @@ export async function publish(env: Bindings, id: string) {
     await record(existing[0]);
     return;
   }
+  const requireDraftSlot = async () => {
+    const open = await git<PullRequest[]>(root + "/pulls?state=open&per_page=100");
+    if (!Array.isArray(open) || open.length >= 100 ||
+        open.some(other => other.user.login === env.GITHUB_APP_SLUG + "[bot]" &&
+          String(other.head.repo?.id) === repo.github_repo_id && other.head.ref.startsWith("docbot/")))
+      throw denied();
+  };
+  if (p.scheduled_draft_grant) await requireDraftSlot();
   await target();
   const { files, policy, outputDir, generator, citations } = await proposedChanges(env, repo, p);
   if (
+    (p.scheduled_draft_grant && !draftPolicy(policy)) ||
     policy.pull_requests?.maintenance === false ||
     files.length !== p.file_count ||
     !allowedProposal(p.mode, files, policy, outputDir, generator)
@@ -188,10 +199,12 @@ export async function publish(env: Bindings, id: string) {
         content: file.after,
       });
     }
+    if(p.scheduled_draft_grant) await target();
     const tree = await git<{ sha: string }>(root + "/git/trees", "POST", {
       base_tree: base.tree.sha,
       tree: treeChanges,
     });
+    if(p.scheduled_draft_grant) await target();
     const commit = await git<{ sha: string }>(root + "/git/commits", "POST", {
       message: title,
       tree: tree.sha,
@@ -231,6 +244,10 @@ export async function publish(env: Bindings, id: string) {
   }
   let created: PullRequest;
   try {
+    if (p.scheduled_draft_grant) {
+      await requireDraftSlot();
+      await target();
+    }
     created = await git<PullRequest>(root + "/pulls", "POST", {
       title,
       head: branch,

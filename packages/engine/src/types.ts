@@ -146,7 +146,7 @@ export interface Policy {
     max_units_per_run?: number;
     repository_index?: boolean;
   };
-  pull_requests?: { maintenance?: boolean; review?: boolean; draft?: boolean; max_files?: number; max_changed_lines?: number };
+  pull_requests?: { scheduled_ai_drafts?: boolean; maintenance?: boolean; review?: boolean; draft?: boolean; max_files?: number; max_changed_lines?: number };
   source_docstrings?: {
     enabled?: boolean;
     include?: string[];
