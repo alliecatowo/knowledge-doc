@@ -45,6 +45,10 @@ node "$CLI" check --base HEAD --head index
 
 The report identifies the affected passage, shows the supporting code, and records any limits on coverage. JSON, SARIF, guarded local fixes, Git hooks and stdio MCP are also available. The same policy controls protected files, scheduling and pull request rules in the hosted workspace. Its **Policy** tab shows the assessed version. [Configuration guide](docs/repository-configuration.md) · [Example policy](docs-maintenance.yaml) · [CLI and stdio MCP guide](docs/local-tools.md)
 
+### Check pull requests on GitHub
+
+Download `documentation-check.yml` from the release and commit it as `.github/workflows/documentation.yml` in your repository. The workflow pins the checker to the release commit and needs only read access. On a pull request, the job summary shows the evaluated commits, the repository policy, and the result. Application code and tests in the repository are read as text. [Release downloads](https://github.com/alliecatowo/knowledge-doc/releases) · [Action inputs and outputs](docs/local-tools.md#github-actions)
+
 ## Hosted workflow
 
 1. Sign in with GitHub, choose the workspace and install the App on selected repositories.

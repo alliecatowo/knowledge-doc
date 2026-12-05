@@ -13,6 +13,52 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "packages" / "cli"
+WORKFLOW_NAME = "documentation-check.yml"
+REPOSITORY = r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9][A-Za-z0-9_.-]*"
+
+
+def action_source(reviewed):
+    """Use an immutable revision with an explicit GitHub repository identity."""
+    def git(*args):
+        if not shutil.which("git"):
+            return ""
+        result = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+        return result.stdout.strip() if result.returncode == 0 else ""
+
+    checkout = git("rev-parse", "--show-toplevel")
+    head = git("rev-parse", "--verify", "HEAD^{commit}") if checkout and Path(checkout).resolve() == ROOT else ""
+    if reviewed:
+        match = re.fullmatch(rf"({REPOSITORY})@([0-9a-f]{{40}})", reviewed)
+        if not match or match[2] == "0" * 40:
+            raise ValueError("--action-source must be a GitHub OWNER/REPOSITORY@full-40-character-SHA")
+        if head and head != match[2]:
+            raise ValueError("--action-source commit must match the Git checkout being packaged")
+        return match[1], match[2]
+
+    origin = git("remote", "get-url", "origin").removesuffix(".git")
+    match = re.fullmatch(rf"(?:https://github\.com/|ssh://git@github\.com/|git@github\.com:)({REPOSITORY})", origin)
+    if not match or not re.fullmatch(r"[0-9a-f]{40}", head):
+        raise ValueError("For a source archive or a non-GitHub origin, pass --action-source OWNER/REPOSITORY@full-SHA")
+    return match[1], head
+
+
+def starter_workflow(repository, revision):
+    return f"""name: Documentation
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  documentation:
+    name: docbot / deterministic
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: docs
+        uses: {repository}/actions/documentation-check@{revision}
+"""
 
 
 def bundled_packages(metadata):
@@ -43,7 +89,7 @@ def notices(metadata):
     return "\n\n".join(sorted(entries)) + "\n"
 
 
-def build(output, version):
+def build(output, version, repository, revision):
     name = f"doc-maintain-{version}-node24"
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as scratch:
@@ -71,6 +117,8 @@ def build(output, version):
         for required in ["LICENSE", "NOTICE"]:
             shutil.copyfile(ROOT / required, package / required)
         shutil.copyfile(CLI / "src/secure-files.py", package / "secure-files.py")
+        workflow = package / WORKFLOW_NAME
+        workflow.write_text(starter_workflow(repository, revision), encoding="utf-8")
         references = ("docs/local-tools.md", "docs/repository-configuration.md", "docs/policy-coverage.md",
                       "docs/byok.md", "docs/hosted-workflows.md", "docs-maintenance.yaml",
                       "contracts/docs-maintenance.schema.json")
@@ -83,6 +131,8 @@ def build(output, version):
             "Requires Node 24.12 or later and Git. Index and commit comparisons use Git directly.\n"
             "Working-tree reads, patch application and site writes also use Python 3.11+ on macOS or Linux.\n"
             "Keep secure-files.py next to doc-maintain.mjs. No npm installation is required.\n\n"
+            "To check pull requests, copy documentation-check.yml to .github/workflows/documentation.yml\n"
+            "in the repository you want to check and commit the workflow.\n\n"
             "From this extracted directory, compare two commits in your repository:\n"
             "  node ./doc-maintain.mjs check --root /path/to/repository --base HEAD^ --head HEAD\n\n"
             "To inspect the effective policy or preview a new YAML configuration:\n"
@@ -113,6 +163,11 @@ def build(output, version):
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         checksum = f"{digest}  {archive.name}\n"
         archive.with_name(archive.name + ".sha256").write_text(checksum, encoding="ascii")
+        with tempfile.NamedTemporaryFile(dir=output, prefix=".workflow-", delete=False) as staged:
+            workflow_path = Path(staged.name)
+            staged.write(workflow.read_bytes())
+        workflow_path.chmod(0o644)
+        workflow_path.replace(output / WORKFLOW_NAME)
         print(checksum, end="")
 
 
@@ -120,7 +175,13 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / ".local/release")
     parser.add_argument("--version", default=json.loads((CLI / "package.json").read_text())["version"])
+    parser.add_argument("--action-source", metavar="OWNER/REPOSITORY@SHA",
+                        help="reviewed GitHub source for a fork or archive; defaults to GitHub origin and HEAD")
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?", args.version):
         parser.error("version must be a release or prerelease version")
-    build(args.out.resolve(), args.version)
+    try:
+        repository, revision = action_source(args.action_source)
+    except ValueError as error:
+        parser.error(str(error))
+    build(args.out.resolve(), args.version, repository, revision)

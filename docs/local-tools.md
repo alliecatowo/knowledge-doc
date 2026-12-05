@@ -53,6 +53,7 @@ The [repository configuration guide](repository-configuration.md) includes a com
 | Python | Top-level public function declarations with a single-line signature. A direct typed argument/return change can invalidate a guide. |
 | OpenAPI 3.0/3.1 JSON or YAML | An HTTP method and path belong to a single stable operationId in both versions. Acknowledged document forms include `` Operation: `GET /accounts/{id}`. `` |
 | Package manifests | A labeled npm script command whose unique replacement runs the same checked-in script body. Supported aliases remain valid. |
+| Node command-line options | A current guide shows how to invoke a package binary. A strict literal `node:util` option registry, the same local value binding, and a matching checked-in usage test at both revisions can verify a renamed long option. [Supported command and guide forms](engine-evidence.md) |
 | GraphQL SDL | Object and interface fields with qualified names, argument names/types, lists and nullability. Example claim format is `` Field: `Query.account(id: ID!): Account`. `` |
 | Markdown and static MDX | Inline code spans and inline relative link destinations parsed as syntax. A unique byte-identical move can repair the link with a one-line patch. |
 | ADRs, historical and generated docs | Decision edits are protected. Generated references may flag a changed declaration and ask the owner to regenerate. Historical, ambiguous, operational and policy text receive no automatic prose patch. |
@@ -115,6 +116,8 @@ To authorize a specific reviewed local patch, the process owner may supply its d
 The optional scripts in `examples/hooks` call a trusted `doc-maintain` executable on PATH. Install the scripts in your existing hook manager only when desired. A wrapper can invoke the absolute Node and CLI paths above. Pre-commit reads the staged index. Pre-push reads every branch update Git supplies on stdin, skips deletions and checks immutable local tips. Set `DOC_MAINTAIN_PUSH_BASE` to a locally available trusted ref for new branches. Missing bases need an explicit fetch or a new comparison chosen by the maintainer.
 
 ### GitHub Actions
+
+Download `documentation-check.yml` from the release and commit it as `.github/workflows/documentation.yml`. The workflow pins both actions to full commit SHAs. An identical copy is included in the CLI archive. [Release downloads](https://github.com/alliecatowo/knowledge-doc/releases)
 
 Copy this workflow into the repository you want to check. Replace `REVIEWED_FULL_SHA` with the full commit SHA of the Knowledge Doc release you reviewed. GitHub downloads the checker separately from the customer checkout. Dependency installation runs in that trusted action directory with a frozen lockfile and lifecycle scripts disabled. Give the job read-only repository access. [Published releases](https://github.com/alliecatowo/knowledge-doc/releases)
 
