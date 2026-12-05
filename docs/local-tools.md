@@ -53,6 +53,7 @@ The [repository configuration guide](repository-configuration.md) includes a com
 | Python | Top-level public function declarations with a single-line signature. A direct typed argument/return change can invalidate a guide. |
 | OpenAPI 3.0/3.1 JSON or YAML | An HTTP method and path belong to a single stable operationId in both versions. Acknowledged document forms include `` Operation: `GET /accounts/{id}`. `` |
 | Package manifests | A labeled npm script command whose unique replacement runs the same checked-in script body. Supported aliases remain valid. |
+| Node command-line options | A current guide shows how to invoke a package binary. A strict literal `node:util` option registry, the same local value binding, and a matching checked-in usage test at both revisions can verify a renamed long option. [Supported command and guide forms](engine-evidence.md) |
 | GraphQL SDL | Object and interface fields with qualified names, argument names/types, lists and nullability. Example claim format is `` Field: `Query.account(id: ID!): Account`. `` |
 | Markdown and static MDX | Inline code spans and inline relative link destinations parsed as syntax. A unique byte-identical move can repair the link with a one-line patch. |
 | ADRs, historical and generated docs | Decision edits are protected. Generated references may flag a changed declaration and ask the owner to regenerate. Historical, ambiguous, operational and policy text receive no automatic prose patch. |
@@ -114,30 +115,47 @@ To authorize a specific reviewed local patch, the process owner may supply its d
 
 The optional scripts in `examples/hooks` call a trusted `doc-maintain` executable on PATH. Install the scripts in your existing hook manager only when desired. A wrapper can invoke the absolute Node and CLI paths above. Pre-commit reads the staged index. Pre-push reads every branch update Git supplies on stdin, skips deletions and checks immutable local tips. Set `DOC_MAINTAIN_PUSH_BASE` to a locally available trusted ref for new branches. Missing bases need an explicit fetch or a new comparison chosen by the maintainer.
 
-The composite action lives in `actions/documentation-check`. Pin its reference to a reviewed full commit SHA **from the published engine repository**. Supply a checkout containing the PR head, protected base and merge base. The action installs its own frozen dependencies from that trusted action directory. It needs contents read access. This example deliberately uses a substitution for the commit your organization approves.
+### GitHub Actions
+
+Download `documentation-check.yml` from the release and commit it as `.github/workflows/documentation.yml`. The workflow pins both actions to full commit SHAs. An identical copy is included in the CLI archive. [Release downloads](https://github.com/alliecatowo/knowledge-doc/releases)
+
+Copy this workflow into the repository you want to check. Replace `REVIEWED_FULL_SHA` with the full commit SHA of the Knowledge Doc release you reviewed. GitHub downloads the checker separately from the customer checkout. Dependency installation runs in that trusted action directory with a frozen lockfile and lifecycle scripts disabled. Give the job read-only repository access. [Published releases](https://github.com/alliecatowo/knowledge-doc/releases)
 
 ```yaml
 name: Documentation
-on: pull_request
+on:
+  pull_request:
+  push:
+    branches: [main]
 permissions:
   contents: read
 jobs:
-  check:
-    name: docbot / deterministic
+  documentation:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: alliecatowo/knowledge-doc/actions/documentation-check@REVIEWED_FULL_SHA
-        with:
-          base: ${{ github.event.pull_request.base.sha }}
-          head: ${{ github.event.pull_request.head.sha }}
+      - id: docs
+        uses: alliecatowo/knowledge-doc/actions/documentation-check@REVIEWED_FULL_SHA
 ```
 
-The action returns the runner-local JSON report path through its `report` output. Promotion to a required check and any SARIF upload remain repository-owner choices.
+On a pull request, the Action compares the merge base with the actual contributor head, including a fork's head, and reads the current target commit's policy. GitHub's synthetic test merge can remain checked out. On a push it compares the exact `before` and `after` objects and reads the policy at `before`. A merge-group event uses its base and head. The runner needs local commit history for both endpoints and the PR merge base. An inaccessible force-push parent or absent history produces an error. [GitHub event reference](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)
+
+For a manual workflow or a new branch with an all-zero `before`, supply the trusted full commit SHA with `base` and the revision to evaluate with `head`. A branch deletion has no head to assess. For a checkout under a workspace subdirectory, set `path` to that directory. Use a pinned external Action in read-only `pull_request` jobs. Executing `uses: ./actions/documentation-check` from a contributor checkout gives that contributor control of the checker.
+
+The Action honors the committed `docs-maintenance.yaml` policy and the other supported policy paths. The job summary shows the governing path or built-in defaults, policy digest, coverage, finding counts by rule and severity, and verified revisions. The check step prints a single JSON summary with the same fields. Source excerpts, finding paths and repository-defined messages stay out of both summaries. The runner-local canonical report can include repository paths in coverage limitations.
+
+| Output | Value |
+| --- | --- |
+| `report` | Private runner-local path to the canonical evaluation JSON |
+| `status` | `pass`, `warn`, `fail`, `error` or `incomplete` |
+| `exit-code` | 0 for pass or warn, 1 for a failing gate, 2 for an evaluation error, 3 for incomplete coverage |
+| `finding-count` | Number of findings in the evaluated comparison |
+| `policy-digest` | SHA-256 of the effective policy when evaluation resolves it |
+
+The original gate exit code determines the step outcome. Later steps that need the report on failing or incomplete runs can use `if: always()` and inspect `steps.docs.outputs.report`.
 
 ## Bootstrap and source documentation
 

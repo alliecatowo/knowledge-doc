@@ -12,6 +12,7 @@ import {
   stableId,
 } from "./policy.ts";
 import { declarations, selectedSourceLanguage, markdownFacts, relativePath, relativeTarget, type Span, type Declaration } from "./parse.ts";
+import { cliChanges } from "./cli-options.ts";
 import { withinProposalLimits } from "./write-policy.ts";
 export { reservedWritePath, withinProposalLimits } from "./write-policy.ts";
 import type {
@@ -142,15 +143,18 @@ export function errorReport(): EvaluationReport {
     finding_ids: [],
   };
 }
-export async function evaluate({
-  base,
-  head,
-  policy: input,
-}: {
+interface EvaluationInput {
   base: Snapshot;
   head: Snapshot;
   policy?: unknown;
-}): Promise<Assessment> {
+}
+export function evaluate(request: EvaluationInput): Promise<Assessment> {
+  return evaluateSnapshot(request, true);
+}
+async function evaluateSnapshot(
+  { base, head, policy: input }: EvaluationInput,
+  verifyCli: boolean,
+): Promise<Assessment> {
   const policy = readPolicy(base.files, input);
   if (policy.enabled === false) throw new Error("repository_policy_disabled");
   const capturedBase=snapshotData(base,policy.limits);
@@ -452,6 +456,21 @@ export async function evaluate({
       }
     }
   }
+  const cli = cliChanges(old.files, now.files, policy, allDocs, new Set(sources.slice(0, maxSources)), [
+    old.paths, now.paths,
+  ]);
+  for (const item of cli.limitations) limit(item.scope, item.reason);
+  for (const review of cli.reviews) {
+    await add(
+      review.doc,
+      "cli.option",
+      review.summary,
+      "Static command-contract check of the package binary, strict Node option registry, unchanged value binding, and checked-in usage test at both revisions.",
+      "Run the documented command using the supported option.",
+      review.refs.map((ref) => evidence(ref.prior ? old : now, ref.file, ref.offset)),
+      review.after,
+    );
+  }
   if (!allDocs.length) limit("documentation", "no_in_scope_documentation");
   const passed = Math.max(1, checksDone),
     total = passed + limits.size;
@@ -461,10 +480,37 @@ export async function evaluate({
     (f) =>
       (f.rule_id.startsWith("policy.") || configured?.mode === "required") &&
       (f.rule_id.startsWith("policy.") || configured?.fail_on_severity.includes(f.severity)) &&
-      (!["api.signature", "graphql.field", "openapi.operation"].includes(f.rule_id) ||
+      (!["api.signature", "graphql.field", "openapi.operation", "cli.option"].includes(f.rule_id) ||
         configured?.checks.public_api_docs),
   );
   const status: Status = blocking ? "fail" : !completed ? "incomplete" : findings.length ? "warn" : "pass";
+  let accepted = completed && !findings.some((f) => f.rule_id.startsWith("policy.")) ? proposals : [];
+  if (verifyCli && accepted.length && cli.reviews.length) {
+    const cliFindings = new Map(findings.filter((f) => f.rule_id === "cli.option").map((f) => [f.id, f]));
+    const semanticKey = (finding: Finding) =>
+      JSON.stringify([finding.rule_id, finding.summary, finding.evidence[0]?.path]);
+    const initialFindings = new Set(findings.map(semanticKey));
+    const validated = [];
+    for (const candidate of accepted) {
+      const issue = cliFindings.get(candidate.finding_ids[0]!);
+      if (issue) {
+        const patched: Snapshot = {
+          ...head,
+          origin: "worktree",
+          sha: candidate.postimage_digest,
+          files: head.files.map((file) =>
+            file.path === candidate.path ? { path: file.path, text: candidate.after } : file,
+          ),
+        };
+        const follow = await evaluateSnapshot({ base, head: patched, policy }, false);
+        if (!follow.report.completed || follow.findings.some((finding) =>
+          !initialFindings.has(semanticKey(finding)) || semanticKey(finding) === semanticKey(issue),
+        )) continue;
+      }
+      validated.push(candidate);
+    }
+    accepted = validated;
+  }
   return {
     report: {
       schema_version: "1",
@@ -487,6 +533,6 @@ export async function evaluate({
       finding_ids: findings.map((f) => f.id),
     },
     findings,
-    proposals: completed && !findings.some((f) => f.rule_id.startsWith("policy.")) ? proposals : [],
+    proposals: accepted,
   };
 }

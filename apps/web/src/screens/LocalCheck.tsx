@@ -10,7 +10,20 @@ import before from '../../../../fixtures/drift/base/src/client.ts?raw'
 import after from '../../../../fixtures/drift/head/src/client.ts?raw'
 import guide from '../../../../fixtures/drift/head/docs/api-reference.md?raw'
 
-const initial: Inputs = { before, after, guide, language: 'ts', kind: 'reference' }
+const examples: Record<Inputs['language'], Pick<Inputs, 'before' | 'after' | 'guide'>> = {
+  ts: { before, after, guide },
+  js: {
+    before: 'export function openStore(path) {\n  return new Store(path);\n}\n',
+    after: 'export function openStore(path, mode) {\n  return new Store(path, mode);\n}\n',
+    guide: '# Storage reference\n\nDeclared signature: `openStore(path)`.\n',
+  },
+  py: {
+    before: 'def read_page(path: str) -> str:\n    return load(path)\n',
+    after: 'def read_page(path: str, encoding: str) -> str:\n    return load(path, encoding)\n',
+    guide: '# Page reference\n\nDeclared signature: `read_page(path: str) -> str`.\n',
+  },
+}
+const initial: Inputs = { ...examples.ts, language: 'ts', kind: 'reference' }
 function save(text: string, name: string) {
   const url = URL.createObjectURL(new Blob([text], { type: 'text/plain;charset=utf-8' }))
   const a = document.createElement('a')
@@ -21,6 +34,7 @@ function save(text: string, name: string) {
 }
 export function LocalCheck() {
   const [input, setInput] = useState<Inputs>(initial)
+  const [previousGuide, setPreviousGuide] = useState<string | null>(null)
   const { result, busy, error, run, reset } = useLocalAssessment()
   const resultHeading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
@@ -28,7 +42,19 @@ export function LocalCheck() {
   }, [result])
   function change(next: Inputs) {
     reset()
+    setPreviousGuide(null)
     setInput(next)
+  }
+  function selectLanguage(language: Inputs['language']) {
+    const example = examples[input.language]
+    const untouched = input.before === example.before && input.after === example.after && input.guide === example.guide
+    change({ ...input, ...(untouched ? examples[language] : {}), language })
+  }
+  function recheckGuide(text: string, undo: string | null) {
+    const next = { ...input, guide: text }
+    setPreviousGuide(undo)
+    setInput(next)
+    run(next)
   }
   return (
     <>
@@ -55,7 +81,7 @@ export function LocalCheck() {
                 Source language
                 <select
                   value={input.language}
-                  onChange={(e) => change({ ...input, language: e.target.value as Inputs['language'] })}
+                  onChange={(e) => selectLanguage(e.target.value as Inputs['language'])}
                 >
                   <option value="ts">TypeScript</option>
                   <option value="js">JavaScript</option>
@@ -78,7 +104,7 @@ export function LocalCheck() {
                 <Play size={15} />
                 Run local check
               </Button>
-              <Button type="button" variant="outline" onClick={() => change(initial)}>
+              <Button type="button" variant="outline" onClick={() => change({ ...input, ...examples[input.language] })}>
                 <RotateCw size={15} />
                 Restore example
               </Button>
@@ -135,6 +161,16 @@ export function LocalCheck() {
                   {l.scope} · {l.reason.replaceAll('_', ' ')}
                 </p>
               ))}
+              {previousGuide !== null && (
+                <div className="button-row">
+                  <Button type="button" variant="outline" onClick={() => recheckGuide(previousGuide, null)}>
+                    Undo Markdown edit
+                  </Button>
+                  <Button type="button" variant="outline" onClick={() => save(input.guide, 'api-reference.md')}>
+                    <Download size={15} /> Download revised Markdown
+                  </Button>
+                </div>
+              )}
               {result.findings.map((f) => (
                 <article key={f.id}>
                   <Badge value={f.status} />
@@ -161,10 +197,14 @@ export function LocalCheck() {
                   <h3>Verified replacement</h3>
                   <p>Rechecking this exact document cleared the supported finding.</p>
                   <pre className="snippet">{p.after}</pre>
-                  <Button variant="outline" onClick={() => save(p.after, 'api-reference.md')}>
-                    <Download size={15} />
-                    Download revised Markdown
-                  </Button>
+                  <div className="button-row">
+                    <Button type="button" onClick={() => recheckGuide(p.after, input.guide)}>
+                      Apply and recheck
+                    </Button>
+                    <Button type="button" variant="outline" onClick={() => save(p.after, 'api-reference.md')}>
+                      <Download size={15} /> Download revised Markdown
+                    </Button>
+                  </div>
                 </article>
               ))}
               {!result.report.completed && !result.findings.length && (
