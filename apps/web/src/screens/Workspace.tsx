@@ -14,7 +14,7 @@ import {
   LogOut,
   Menu,
   Plus,
-  Search, Sparkles,
+  Search,
   Settings2,
   Wallet,
   X,
@@ -31,16 +31,24 @@ import { PublishedSites } from './PublishedSites'
 import { FindingsInbox } from './FindingsInbox'
 import { Repository } from './Repository'
 
-const sections = [
-  { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
-  { id: 'repos', label: 'Repositories', Icon: FolderGit2 },
-  { id:'sites', label:'Documentation sites', Icon:BookOpen },
-  { id: 'findings', label: 'Findings', Icon: CircleDot },
-  { id: 'activity', label: 'Activity', Icon: ActivityIcon },
-  { id: 'usage', label: 'Usage', Icon: Wallet },
-  { id: 'billing', label: 'Billing', Icon: CreditCard },
-  { id: 'settings', label: 'Settings', Icon: Settings2 },
+const navigationGroups = [
+  { label: 'Work', sections: [
+    { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
+    { id: 'findings', label: 'Findings', Icon: CircleDot },
+    { id: 'activity', label: 'Activity', Icon: ActivityIcon },
+  ] },
+  { label: 'Content', sections: [
+    { id: 'repos', label: 'Repositories', Icon: FolderGit2 },
+    { id: 'sites', label: 'Documentation sites', Icon: BookOpen },
+  ] },
+  { label: 'Workspace', sections: [
+    { id: 'settings', label: 'Settings', Icon: Settings2 },
+    { id: 'usage', label: 'Usage', Icon: Wallet },
+    { id: 'billing', label: 'Billing', Icon: CreditCard },
+  ] },
 ]
+const sections = navigationGroups.flatMap(group => group.sections)
+
 function links(id: string, view: string, repo = '', tab = 'overview') {
   const q = new URLSearchParams({ workspace: id, view })
   if (repo) {
@@ -175,9 +183,6 @@ function WorkspaceShell({
     setFilter('')
     setRepoStatus('all')
   }, [view, repoId, tab])
-  const overviewBudget=useResource<Model<'Budget'>>(canInstall&&['overview','connect'].includes(view)?wsPath(w.id)+'/budget':null)
-  const [reviewRepo,setReviewRepo]=useState('')
-  const startingRepo=list.data?.data.find(r=>r.id===reviewRepo)??list.data?.data[0]
   const listedRepo = list.data?.data.find((r) => r.id === repoId)
   const explicitRepo = useResource<Model<'Repository'>>(repoId && list.data && !listedRepo && w.role !== 'billing' ? wsPath(w.id)+'/repos/'+encodeURIComponent(repoId) : null)
   const repo = listedRepo ?? explicitRepo.data
@@ -297,18 +302,25 @@ function WorkspaceShell({
         </select>
       </label>
       <nav aria-label="Workspace navigation">
-        {allowed.map(({ id, label, Icon }) => (
-          <Link key={id} aria-current={id === view ? 'page' : undefined} href={go(id)} onClick={() => setMenu(false)}>
-            <Icon size={17} />
-            {label}
-          </Link>
-        ))}
+        {navigationGroups.map(group => {
+          const items = group.sections.filter(section => allowed.includes(section))
+          if (!items.length) return null
+          return <div className="workspace-nav-group" key={group.label}>
+            <p>{group.label}</p>
+            {items.map(({ id, label, Icon }) => (
+              <Link key={id} aria-current={id === view ? 'page' : undefined} href={go(id)} onClick={() => setMenu(false)}>
+                <Icon size={16} aria-hidden />
+                {label}
+              </Link>
+            ))}
+          </div>
+        })}
       </nav>
       <div className="sidebar-foot">
-        <Link href="/pricing">
-          <BookOpen size={16} />
-          Plans and pricing
-        </Link>
+        <a href="/docs/">
+          <BookOpen size={16} aria-hidden />
+          Help and docs
+        </a>
         <button
           disabled={action.pending}
           onClick={() =>
@@ -425,13 +437,6 @@ function WorkspaceShell({
                   <Settings workspace={w} />
                 ) : (
                   <>
-                    {view==='overview' && canInstall && <section className="panel section-body">
-                      <h2>Review your guides with AI</h2>
-                      <p>Choose a reader task and preview the exact guide excerpts before spending an included credit.</p>
-                      {overviewBudget.data && <strong>{overviewBudget.data.analysis_units_remaining} included credits available</strong>}
-                      {!!list.data?.data.length && list.data.data.length>1 && <label className="field">Guide repository<select value={startingRepo?.id} onChange={e=>setReviewRepo(e.target.value)}>{list.data.data.map(r=><option key={r.id} value={r.id}>{r.full_name}</option>)}</select></label>}
-                      <div className="button-row"><Button asChild><Link href={startingRepo?go('repos',startingRepo.id,'ai'):go('connect')}><Sparkles size={15}/>{startingRepo?'Start an AI guide review':'Connect a repository for AI review'}</Link></Button></div>
-                    </section>}
                     {view === 'overview' && (
                       <Invitations
                         accepted={(id) => {
@@ -440,10 +445,9 @@ function WorkspaceShell({
                         }}
                       />
                     )}
-                    <section className="panel">
+                    <section className="panel" aria-label="Connected repositories">
                       <div className="panel-caption">
-                        <FolderGit2 size={17} />
-                        Your repositories
+                        {view === 'overview' && <h2 className="workspace-list-title">Repositories</h2>}
                         <label className="repo-search">
                           <Search size={14} />
                           <input

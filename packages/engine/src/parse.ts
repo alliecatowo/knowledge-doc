@@ -147,3 +147,21 @@ export function relativePath(from: string, to: string) {
   }
   return [...parts.map(() => ".."), ...target].join("/");
 }
+
+// Only named, relative ECMAScript imports have a statically identifiable exported name here.
+export function namedImports(file: SourceFile) {
+  const imports: { module: string; name: string; start: number }[] = []
+  if (!/\.[cm]?[jt]s$/.test(file.path)) return imports
+  const tree = javascript.configure({dialect: /\.[cm]?ts$/.test(file.path) ? "ts" : ""}).parse(file.text)
+  for (const node of tree.topNode.getChildren("ImportDeclaration")) {
+    const group = node.getChild("ImportGroup"), path = node.getChild("String")
+    if (!group || !path) continue
+    const module = file.text.slice(path.from+1,path.to-1)
+    if (!/^\.\.?\/[\w./-]+$/.test(module)) continue
+    for (const child of children(group)) {
+      if (!["VariableDefinition","VariableName"].includes(child.name) || child.prevSibling?.name === "as") continue
+      imports.push({module,name:file.text.slice(child.from,child.to),start:child.from})
+    }
+  }
+  return imports
+}

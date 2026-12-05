@@ -53,6 +53,20 @@ async function fixture(t) {
       INSERT INTO inference_consent(id,workspace_id,repository_id,credential_id,key_revision,repo_generation,policy_digest,disclosure_digest,approved_by,approved_at,state)
         VALUES('consent','survivor','kept','key',1,0,'policy','disclosure','owner','fixture','approved');
       INSERT INTO inference_effect VALUES('unclear','survivor','dispatched',NULL,NULL,'fixture');
+      INSERT INTO scheduled_review_grant(id,workspace_id,repository_id,approved_by,approved_at,revision,generation,default_branch,policy_digest,disclosure_digest,model_id,reader_task,max_credits,expires_at)
+        SELECT 'grant-'||id,workspace_id,id,'owner','fixture',1,0,'main','policy','disclosure','llama','setup',10,9999999999999 FROM repository;
+      UPDATE run SET scheduled_ai_grant='grant-'||repository_id;
+      INSERT INTO reader_credential(id,workspace_id,repository_id,provider,label,envelope)
+        SELECT 'native-'||id,workspace_id,id,'openai','fixture-project-label','fixture-native-envelope-'||id FROM repository;
+      INSERT INTO reader_credential(id,workspace_id,repository_id,provider,label,envelope)
+        VALUES('native-current','survivor','kept','anthropic','fixture-project-label','fixture-native-envelope-current');
+      INSERT INTO hosted_review(id,workspace_id,repository_id,run_id,actor_id,model_id,reader_task,generation,head_sha,policy_digest,context_digest,disclosure_digest,request_key,state,created_at,expires_at,findings_json,scheduled_ai_grant)
+        SELECT 'review-'||repository_id,workspace_id,repository_id,id,'owner','llama','setup',0,'head','policy','context','disclosure','request','completed','fixture',9999999999999,'fixture-private-review-quote',scheduled_ai_grant FROM run;
+      UPDATE proposal SET hosted_review_id='review-'||repository_id;
+      INSERT INTO hosted_review(id,workspace_id,repository_id,run_id,actor_id,model_id,provider,cost_micro_usd,credential_id,credential_revision,reader_task,generation,head_sha,policy_digest,context_digest,disclosure_digest,request_key,state,created_at,expires_at)
+        SELECT 'dispatch-'||repository_id,workspace_id,repository_id,id,'owner','openai','openai',1000,'native-'||repository_id,1,'setup',0,'head','policy','context','disclosure','dispatch','dispatched','fixture',9999999999999 FROM run;
+      INSERT INTO usage_reservation(workspace_id,effect_id,run_id,period,max_cost,units,status,billing_kind)
+        SELECT workspace_id,id,run_id,'2026-01',cost_micro_usd,1,'reserved','byok' FROM hosted_review WHERE state='dispatched';
       INSERT INTO stripe_receipt VALUES('account',0,'pending','customer',1,NULL,0,0);
       INSERT INTO audit VALUES('key-history','survivor','owner','credential.created','key','fixture');
     `)
@@ -72,6 +86,9 @@ async function fixture(t) {
       UPDATE repository SET state='revoked',generation=generation+1,revoked_at=1000 WHERE id='revoked';
       DELETE FROM repository WHERE id='purged';
       UPDATE inference_credential SET state='revoked',envelope=NULL,revision=2 WHERE id='key';
+      DELETE FROM reader_credential WHERE id='native-kept';
+      UPDATE scheduled_review_grant SET active=0,revision=2 WHERE id='grant-kept';
+      UPDATE hosted_review SET findings_json=NULL WHERE id='review-kept';
     `)
   } finally { latest.close() }
   const environment = 'isolated-drill', manifest = join(dir,'independent.json')
@@ -99,14 +116,17 @@ test('an old backup cannot serve purged evidence or resume queued effects after 
   const oldHash = digest(options.backup), currentHash = digest(options.current)
   const receipt = await restore(options)
   assert.equal(receipt.status, 'quarantined')
-  assert.doesNotMatch(readFileSync(options.manifest,'utf8'), /fixture-key-envelope|fixture-private-material|fixture-oauth|test@example.invalid|synthetic\/private/)
+  assert.doesNotMatch(readFileSync(options.manifest,'utf8'), /fixture-key-envelope|fixture-native-envelope|fixture-project-label|fixture-private-review-quote|fixture-private-material|fixture-oauth|test@example.invalid|synthetic\/private/)
   assert.equal(digest(options.backup), oldHash)
   assert.equal(digest(options.current), currentHash)
   assert.deepEqual(readdirSync(join(options.output,'artifacts')), [])
   assert.ok(existsSync(join(options.dir,'old-artifacts','erased/private/report')))
   const file = join(options.output,'candidate.sqlite')
   assert.equal(digest(file), receipt.candidateSha256)
-  assert.equal(readFileSync(file).includes(Buffer.from('fixture-key-envelope')), false)
+  const candidate = readFileSync(file)
+  for (const marker of ['fixture-key-envelope','fixture-native-envelope','fixture-project-label','fixture-private-review-quote']) {
+    assert.equal(candidate.includes(Buffer.from(marker)), false, marker)
+  }
   const db = new DatabaseSync(file)
   t.after(() => db.close())
   assert.deepEqual(db.prepare('SELECT id FROM workspace').all().map((r) => r.id), ['survivor'])
@@ -114,6 +134,11 @@ test('an old backup cannot serve purged evidence or resume queued effects after 
   assert.deepEqual(db.prepare('SELECT id,state FROM repository').all().map((r) => [r.id,r.state]), [['kept','paused']])
   assert.equal(db.prepare('SELECT count(*) n FROM inference_credential').get().n, 0)
   assert.equal(db.prepare('SELECT count(*) n FROM inference_consent').get().n, 0)
+  for (const table of ['reader_credential','scheduled_review_grant','hosted_review','proposal']) {
+    assert.equal(db.prepare('SELECT count(*) n FROM ' + table).get().n, 0, table)
+  }
+  assert.equal(db.prepare("SELECT status FROM usage_reservation WHERE effect_id='dispatch-kept'").get().status, 'reserved')
+  assert.equal(db.prepare("SELECT count(*) n FROM usage_reservation WHERE workspace_id='erased'").get().n, 0)
   assert.equal(db.prepare("SELECT count(*) n FROM audit WHERE resource_id='key'").get().n, 0)
   assert.equal(db.prepare('SELECT state FROM inference_effect').get().state, 'uncertain')
   assert.equal(db.prepare('SELECT accessToken FROM account').get().accessToken, null)

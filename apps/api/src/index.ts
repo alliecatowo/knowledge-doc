@@ -128,6 +128,11 @@ app.all("/api/*", () => {
 app.all("/webhooks/*", () => {
   throw denied();
 });
+app.on("GET", ["/workspace", "/connect", "/product", "/integrations", "/pricing", "/demo", "/sample", "/check"], (c) =>
+  c.env.ASSETS
+    ? c.env.ASSETS.fetch(new Request(new URL("/", c.req.url), c.req.raw))
+    : c.notFound(),
+);
 app.all("*", (c) =>
   c.env.ASSETS ? c.env.ASSETS.fetch(c.req.raw) : c.notFound(),
 );

@@ -30,3 +30,20 @@
 .page-outline h4{margin-top:1.35rem}
 .outline-list li:target{font-weight:700}
 @media(max-width:700px){.documentation-columns{grid-template-columns:minmax(0,1fr)}.page-index{max-height:17rem;overflow:auto}}
+
+.documentation-columns { gap: 0; border: 1px solid var(--line); border-radius: 6px; }
+.page-index { border-inline-end: 1px solid var(--line); padding: 16px; background: var(--subtle); }
+.documentation-index-heading,
+.documentation-page-heading > div { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+.documentation-index-heading h2 { font-size: .95rem; margin: 0; }
+.documentation-index-heading span { color: var(--muted); font-size: .8rem; }
+.page-outline { padding: clamp(14px, 3vw, 32px); }
+.documentation-page-heading { padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.documentation-page-heading > p { margin: 0 0 8px; font-size: .78rem; color: var(--muted); }
+.documentation-page-heading h2 { margin: 0 0 6px; font-size: clamp(1.35rem, 3vw, 1.9rem); }
+.page-outline h3 { margin-top: 22px; font-size: 1.03rem; }
+.outline-list li, .outline-links li { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; padding-block: 7px; border-bottom: 1px solid var(--line); }
+.outline-list small, .outline-links small { color: var(--muted); font-size: .76rem; }
+.outline-list a, .outline-links a { text-underline-offset: 3px; }
+.outline-list a:hover, .outline-links a:hover { text-decoration: underline; }
+@media(max-width:700px) { .page-index { border-inline-end: 0; border-bottom: 1px solid var(--line); } }

@@ -3,7 +3,7 @@ import { parser } from '@lezer/markdown'
 /** Replace one uniquely quoted piece of ordinary prose at the cited line. */
 export function replaceGuideProse(text:string, line:number, excerpt:string, original:string, replacement:string):string|null {
   if (!Number.isSafeInteger(line) || line<1 || !excerpt || !original || !replacement || original===replacement ||
-    original.length>480 || replacement.length>550 || /[\n\r<>{}\\\[\]`]|\p{Cc}/u.test(replacement) ||
+    original.length>480 || replacement.length>550 || /[\n\r<>{}\\[\]`]|\p{Cc}/u.test(replacement) ||
     /^[\s]*(?:[#>|]|[-+*]\s|\d+[.)]\s|::|---|import\s|export\s)/.test(replacement)) return null
   const first = text.indexOf(original)
   if(first<0 || first!==text.lastIndexOf(original) || !excerpt.includes(original) || excerpt.indexOf(original)!==excerpt.lastIndexOf(original))return null

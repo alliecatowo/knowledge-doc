@@ -367,7 +367,7 @@ test('review a guide with no implementation or deterministic findings, enforce e
   const run = crypto.randomUUID()
   await sql(env.DB,`INSERT INTO run(id,workspace_id,repository_id,actor_id,request_key,request_hash,mode,status,created_at,artifact_key,expires_at)
     VALUES(?,?,?,?,?,?,'check','succeeded',?,'hosted.json',?)`,run,workspace,repo,owner,run,run,new Date().toISOString(),Date.now()+600000).run()
-  const artifact={report:fixture.report,findings:[],proposals:[],policy:defaultPolicy,hostedContext:context}
+  const artifact={report:fixture.report,findings:[],proposals:[],policy:{...defaultPolicy,inference:{enabled:true}},hostedContext:context}
   await env.ARTIFACTS.put('hosted.json',JSON.stringify(artifact))
   let calls=0
   env.AI={run:async (model:string,input:{messages:unknown[]},opts:{gateway:{collectLog:boolean;skipCache:boolean}})=>{
@@ -397,6 +397,10 @@ test('review a guide with no implementation or deterministic findings, enforce e
   assert.equal(observed.findings[0].source.blob_id,first.blob_id)
   assert.equal((await send(rr+'/reviews','POST',request)).status,200)
   assert.equal((await readBudget(env,workspace)).units_used,before+1)
+  assert.equal(calls,1)
+  const anotherPreview=await (await send(rr+'/context?run_id='+run+'&reader_task=guide')).json() as {context_digest:string}
+  const overLimit=await send(rr+'/reviews','POST',{...request,reader_task:'guide',context_digest:anotherPreview.context_digest})
+  assert.equal(overLimit.status,429,await overLimit.clone().text())
   assert.equal(calls,1)
   assert.equal(((await (await send(rr)).json()) as {reviews:unknown[]}).reviews.length,1)
   gitAllowed=false

@@ -177,7 +177,7 @@ export async function publish(env: Bindings, id: string) {
       tree: treeChanges,
     });
     const commit = await git<{ sha: string }>(root + "/git/commits", "POST", {
-      message: "docs: align the guide with the verified contract",
+      message: p.hosted_review_id ? "docs: revise guide wording after editorial review" : "docs: align the guide with the verified contract",
       tree: tree.sha,
       parents: [p.expected_head_sha],
     });
@@ -217,7 +217,7 @@ export async function publish(env: Bindings, id: string) {
   try {
     created = await git<PullRequest>(root + "/pulls", "POST", {
       title:
-        p.mode === "maintenance"
+        p.hosted_review_id ? "docs: revise guide wording after editorial review" : p.mode === "maintenance"
           ? "docs: align the guide with the verified contract"
           : p.mode === "configuration"
             ? "docs: update repository maintenance policy"
@@ -227,7 +227,7 @@ export async function publish(env: Bindings, id: string) {
       head: branch,
       base: repo.default_branch,
       draft:
-        (policy as { pull_requests?: { draft?: boolean } }).pull_requests
+        !!p.hosted_review_id || (policy as { pull_requests?: { draft?: boolean } }).pull_requests
           ?.draft === true,
       body:
         "This proposal updates " +

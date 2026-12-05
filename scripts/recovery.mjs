@@ -23,6 +23,7 @@ const knownTables = new Set((
   'run proposal webhook_receipt job audit data_job deletion_tombstone billing_customer billing_projection ' +
   'checkout_attempt stripe_receipt invitation finding_decision spend_limit usage_reservation creation_request ' +
   'github_feedback inference_credential inference_grant inference_consent inference_effect ' +
+  'hosted_review reader_credential scheduled_review_grant ' +
   'd1_migrations _cf_KV _cf_METADATA sqlite_sequence sqlite_stat1 sqlite_stat4'
 ).split(' '))
 
@@ -113,7 +114,9 @@ function applyRegistry(db, registry) {
     // The output is paired with a fresh, empty artifacts bucket. Run/proposal/export identities
     // and every old queue ID must be retired before any installation could be reauthorized.
     db.exec(`
-      DELETE FROM job; DELETE FROM run; DELETE FROM data_job; DELETE FROM finding_decision;
+      DELETE FROM job;
+      DELETE FROM scheduled_review_grant; DELETE FROM reader_credential; DELETE FROM hosted_review;
+      DELETE FROM run; DELETE FROM data_job; DELETE FROM finding_decision;
       DELETE FROM invitation; DELETE FROM installation_flow; DELETE FROM creation_request;
       DELETE FROM session; DELETE FROM verification;
       DELETE FROM repository WHERE state IN ('deleting','revoked');
@@ -158,6 +161,8 @@ function applyRegistry(db, registry) {
       + (SELECT count(*) FROM job) + (SELECT count(*) FROM run) + (SELECT count(*) FROM proposal)
       + (SELECT count(*) FROM github_feedback) + (SELECT count(*) FROM data_job)
       + (SELECT count(*) FROM inference_consent) + (SELECT count(*) FROM session)
+      + (SELECT count(*) FROM reader_credential) + (SELECT count(*) FROM hosted_review)
+      + (SELECT count(*) FROM scheduled_review_grant)
       + (SELECT count(*) FROM inference_effect WHERE state IN ('prepared','dispatched'))
       + (SELECT count(*) FROM repository WHERE state!='paused' OR maintenance_enabled!=0 OR review_enabled!=0)
       AS total`).get()

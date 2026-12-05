@@ -41,24 +41,45 @@ export function DocumentationMap({base,repository,tabLink}:{base:string;reposito
   if(!selected)return <Empty title="No Markdown pages in scope">Add a guide or adjust the documentation include paths in your repository policy.</Empty>
   const pageLink=(path:string,fragment?:string|null)=>tabLink+'&page='+encodeURIComponent(path)+'&revision='+m.revision+(fragment?'&heading='+encodeURIComponent(fragment):'')
   const paths=m.pages.filter(p=>p.toLowerCase().includes(search.toLowerCase()))
-  return <section className="panel section-body"><h2>Documentation map</h2><p>{m.kind==='vitepress'?'VitePress guide':m.kind==='wiki'?'Wiki pages':'Repository guides'} · {m.total_pages} in-scope pages at <code>{m.revision.slice(0,12)}</code></p>
+  return <section className="documentation-view" aria-label="Repository documentation">
     {m.limited && <p className="notice">The outline lists the first 2,000 pages. Follow a resolved page link to open another page at this revision.</p>}
-    <div className="documentation-columns"><nav aria-label="Documentation pages" className="page-index"><label className="field">Find a page<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Page name or folder"/></label>
-      {paths.length ? <DirectoryTree tree={directories(paths)} selected={selected.path} href={pageLink}/> : <p>No matching pages.</p>}
-    </nav><article className="page-outline"><span className="help">{selected.path}</span><h3>{selected.title}</h3>
-      <a className="text-link" href={evidenceLink(repository,m.revision,selected.path,'')} target="_blank" rel="noreferrer">Read the committed page <ArrowUpRight size={13}/></a>
-      {selected.limitation && <p className="notice">{selected.limitation}</p>}
-      {selected.dynamic && <p className="notice">The outline covers static Markdown. Dynamic MDX content has not been rendered.</p>}
-      {selected.truncated && !selected.limitation && <p className="notice">This outline reached its heading or link limit.</p>}
-      <h4>Page outline</h4>{selected.headings.length?<ol className="outline-list">{selected.headings.map((h,i)=><li id={'doc-heading-'+h.anchor} key={i}
-        style={{paddingInlineStart:Math.min(h.level-1,4)*10}}><a href={evidenceLink(repository,m.revision,selected.path,'L'+h.line)} target="_blank" rel="noreferrer">{h.title}</a>
-        <small> · #{h.anchor} · L{h.line}</small></li>)}</ol>:<p>No static headings available.</p>}
-      {anchor && !selected.headings.some(h=>h.anchor===anchor) && <p className="notice">The linked heading #{anchor} was not found in the static outline.</p>}
-      <h4>Links on this page</h4>{selected.links.length?<ul className="outline-links">{selected.links.map((l,i)=><li key={i}>
-        {l.status==='page' && l.path ? <Link href={pageLink(l.path,l.anchor)}>{l.label||l.target}</Link>
-          :l.status==='asset' && l.path ? <a href={evidenceLink(repository,m.revision,l.path,'')} target="_blank" rel="noreferrer">{l.label||l.target}</a>
-          :<span>{l.label||l.target}</span>} <small> · {l.status==='page'?'Guide page':l.status==='asset'?'Repository file':l.status==='missing'?'Unresolved in repository':l.status==='external'?'External link, unchecked':'Unverified target'} · L{l.line}</small>
-      </li>)}</ul>:<p>No static Markdown links available.</p>}
-    </article></div>
+    <div className="documentation-columns">
+      <nav aria-label="Documentation pages" className="page-index">
+        <div className="documentation-index-heading"><h2>Pages</h2><span>{m.total_pages}</span></div>
+        <label className="field"><span className="sr-only">Find a page</span>
+          <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Find a page"/>
+        </label>
+        {paths.length ? <DirectoryTree tree={directories(paths)} selected={selected.path} href={pageLink}/> : <p>No matching pages.</p>}
+      </nav>
+      <article className="page-outline">
+        <header className="documentation-page-heading">
+          <p className="mono">{selected.path}</p>
+          <h2>{selected.title}</h2>
+          <div>
+            <span className="help">Revision <code>{m.revision.slice(0,12)}</code></span>
+            <a className="text-link" href={evidenceLink(repository,m.revision,selected.path,'')} target="_blank" rel="noreferrer">
+              Read on GitHub <ArrowUpRight size={14} />
+            </a>
+          </div>
+        </header>
+        {selected.limitation && <p className="notice">{selected.limitation}</p>}
+        {selected.dynamic && <p className="notice">The outline covers static Markdown. Dynamic MDX content has not been rendered.</p>}
+        {selected.truncated && !selected.limitation && <p className="notice">This outline reached its heading or link limit.</p>}
+        <h3>Page outline</h3>
+        {selected.headings.length ? <ol className="outline-list">{selected.headings.map((h,i) => <li id={'doc-heading-'+h.anchor} key={i}
+          style={{ paddingInlineStart: Math.min(h.level-1,4)*10 }}>
+          <a href={evidenceLink(repository,m.revision,selected.path,'L'+h.line)} target="_blank" rel="noreferrer">{h.title}</a>
+          <small>Line {h.line}</small>
+        </li>)}</ol> : <p>No static headings available.</p>}
+        {anchor && !selected.headings.some(h=>h.anchor===anchor) && <p className="notice">The linked heading #{anchor} was not found in the static outline.</p>}
+        <h3>Links from this page</h3>
+        {selected.links.length ? <ul className="outline-links">{selected.links.map((l,i) => <li key={i}>
+          {l.status==='page' && l.path ? <Link href={pageLink(l.path,l.anchor)}>{l.label||l.target}</Link>
+            : l.status==='asset' && l.path ? <a href={evidenceLink(repository,m.revision,l.path,'')} target="_blank" rel="noreferrer">{l.label||l.target}</a>
+            : <span>{l.label||l.target}</span>}
+          <small>{l.status==='page'?'Guide page':l.status==='asset'?'Repository file':l.status==='missing'?'Unresolved in repository':l.status==='external'?'External link': 'Unverified target'} · Line {l.line}</small>
+        </li>)}</ul> : <p>No static Markdown links available.</p>}
+      </article>
+    </div>
   </section>
 }

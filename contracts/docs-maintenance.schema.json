@@ -828,6 +828,10 @@
           "exclusiveMinimum": 0,
           "maximum": 20
         },
+        "repository_index": {
+          "type": "boolean",
+          "description": "Set false to prohibit interactive hosted embedding of repository passages. Enabling the option still requires administrator approval of the exact corpus for each review."
+        },
         "max_units_per_run": {
           "type": "integer",
           "minimum": 1,

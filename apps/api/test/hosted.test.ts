@@ -495,7 +495,7 @@ test("the workspace inbox serves retained findings, checks live grants, and link
       body:JSON.stringify({run_id:run.id,expected_head_sha:main})},env);
     const draft=await callEdit();
     assert.equal(draft.status,201,await draft.clone().text());
-    const proposed=await draft.json() as {id:string;status:string};
+    const proposed=await draft.json() as {id:string;status:string;proposal_digest:string;expected_head_sha:string;policy_digest:string};
     assert.equal(proposed.status,"validated");
     assert.equal((await (await callEdit()).json() as {id:string}).id,proposed.id);
     const draftRoute=root+"/repos/"+repo.id+"/proposals/"+proposed.id;
@@ -505,6 +505,24 @@ test("the workspace inbox serves retained findings, checks live grants, and link
       body:JSON.stringify({expected_head_sha:main,policy_digest:current.policy_digest,proposal_digest:"0".repeat(64)})},env)).status>=400,true);
     const approvedInbox=await (await routed.request(root+"/findings",{},env)).json() as {data:{origin:string;id:string}[]};
     assert.ok(approvedInbox.data.some(f=>f.id===edits[0].id&&f.origin==="hosted_ai"));
+    const typedAction=(endpoint:string,payload:unknown,revision:number)=>routed.request(draftRoute+endpoint,{method:"POST",
+      headers:{"Content-Type":"application/json","If-Match":'"'+revision+'"',"Idempotency-Key":"explicit-human-review-"+revision},
+      body:JSON.stringify(payload)},env);
+    await sql(env.DB,"UPDATE repository SET state='active',maintenance_enabled=1,approved_policy_digest=policy_digest WHERE id=?",repo.id).run();
+    const decision=await typedAction("/decisions",{action:"approve",expected_head_sha:main,proposal_digest:proposed.proposal_digest},0);
+    assert.equal(decision.status,200,await decision.clone().text());
+    const publication=await typedAction("/publish",{expected_head_sha:main,proposal_digest:proposed.proposal_digest,policy_digest:proposed.policy_digest},1);
+    assert.equal(publication.status,202,await publication.clone().text());
+    const job=await sql(env.DB,"SELECT id FROM job WHERE resource_id=? AND kind='publish'",proposed.id).first<string>("id");
+    assert.ok(job);
+    const previousPr=pr,previousCount=prCount,previousBranch=branch;
+    try {
+      await consume(env,job);
+      assert.equal(prCount,previousCount+1);
+      assert.equal((await sql(env.DB,"SELECT status FROM proposal WHERE id=?",proposed.id).first<string>("status")),"open");
+      assert.match(String(pr?.body),/evidence pinned/);
+    } finally {pr=previousPr;prCount=previousCount;branch=previousBranch}
+    await sql(env.DB,"DELETE FROM job WHERE id=?",job).run();
     await sql(env.DB,"UPDATE hosted_review SET findings_json=? WHERE id=?",JSON.stringify([{...edits[0],kind:"editorial_question",replacement:null}]),reviewId).run();
     assert.equal((await callEdit()).status,422);
     await sql(env.DB,"DELETE FROM hosted_review WHERE id=?",reviewId).run();
@@ -528,7 +546,7 @@ test("the workspace inbox serves retained findings, checks live grants, and link
     userHasAccess=true;
     await env.DB.batch([sql(env.DB,"DELETE FROM finding_decision WHERE workspace_id=? AND reason='test'",workspace),
       sql(env.DB,"DELETE FROM proposal WHERE run_id=?",run.id),sql(env.DB,"DELETE FROM job WHERE resource_id=?",run.id),sql(env.DB,"DELETE FROM run WHERE id=?",run.id),
-      sql(env.DB,"UPDATE repository SET policy_digest=?,source_sha=? WHERE id=?",repo.policy_digest,repo.source_sha,repo.id)]);
+      sql(env.DB,"UPDATE repository SET state=?,maintenance_enabled=?,approved_policy_digest=?,policy_digest=?,source_sha=? WHERE id=?",repo.state,repo.maintenance_enabled,repo.approved_policy_digest,repo.policy_digest,repo.source_sha,repo.id)]);
   }
 });
 test("repository flags independently prevent activation of PR writes and PR checks", async () => {

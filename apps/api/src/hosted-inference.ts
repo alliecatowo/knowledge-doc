@@ -4,6 +4,7 @@ import { repositoryClient } from './github'
 import {
   hostedContext,
   hostedDisclosure,
+  InvalidReviewOutput,
   hostedModels,
   readerTasks,
   runHostedModel,
@@ -94,6 +95,8 @@ export type HostedReview = {
   findings: HostedFinding[]
 }
 function reviewFields(row: Receipt): HostedReview {
+  if (row.provider === 'cloudflare' && ['failed','uncertain'].includes(row.state))
+    throw unavailable('This attempt did not return a verified review. It used no included credit. Start a new assessment to try again.')
   if (row.state !== 'completed' || !row.findings_json) throw conflict()
   return {
     provider: row.provider,
@@ -181,7 +184,7 @@ function readerTask(value: unknown): ReaderTask {
   if (!selected) throw invalid('Choose one of the available reader tasks.')
   return selected
 }
-async function preview(env: Bindings, r: Repository, runId: string, task: ReaderTask, native?: NativeModel) {
+async function preview(env: Bindings, r: Repository, runId: string, task: ReaderTask, native?: NativeModel, indexed = false) {
   if (!uuid.test(runId)) throw invalid('Select a current repository assessment.')
   const run = await findRun(env, r, runId),
     artifact = await getArtifact(env, run)
@@ -196,14 +199,16 @@ async function preview(env: Bindings, r: Repository, runId: string, task: Reader
   )
     throw stale()
   allowPolicy(artifact.policy, undefined, native)
+  if (indexed && artifact.policy.inference?.repository_index === false)
+    throw invalid('The committed inference.repository_index policy disables repository indexing.')
   const git = await repositoryClient(env, r.installation_id, r.github_repo_id)
   if ((await headSha(git, r.full_name, r.default_branch)) !== head) throw stale()
   let context = artifact.hostedContext
-  if (!context) {
+  if (!context || indexed) {
     // Assessments made before this release have no excerpt cache. Read the same committed objects.
     const snapshot = await snapshots(git, r.full_name, head, undefined, !run.request_key.startsWith('push/'))
     if (snapshot.policyChanged || (await policyDigest(snapshot.policy)) !== r.policy_digest) throw stale()
-    context = hostedContext(snapshot.head, snapshot.base, snapshot.policy)
+    context = hostedContext(snapshot.head, snapshot.base, snapshot.policy, indexed)
   }
   const context_digest = await digest(
     JSON.stringify([
@@ -221,7 +226,8 @@ async function preview(env: Bindings, r: Repository, runId: string, task: Reader
   return {
     run,
     policy: artifact.policy,
-    data: { reader_task: task, run_id: run.id, head_sha: head, context_digest, ...context },
+    data: { reader_task: task, run_id: run.id, head_sha: head, context_digest, excerpts: context.excerpts, limitations: context.limitations },
+    graph: indexed ? context.graph : undefined,
   }
 }
 async function prior(
@@ -274,7 +280,7 @@ async function performReview(
     'context_digest',
     'disclosure_digest',
     'reader_task',
-    ...(native ? ['credential_id', 'credential_revision', 'max_cost_micro_usd'] : ['model_id']),
+    ...(native ? ['credential_id', 'credential_revision', 'max_cost_micro_usd'] : ['model_id', 'index_repository']),
   ]
   if (
     !b ||
@@ -289,6 +295,7 @@ async function performReview(
     throw invalid(
       'Preview the current excerpts and approve the displayed disclosure before running a review.',
     )
+  if (b.index_repository !== undefined && (b.index_repository !== true || native || grant)) throw invalid('Repository indexing requires an interactive hosted review.')
   const hosted = hostedModels.find((m) => m.id === b.model_id)
   if (!native && !hosted) throw invalid('Select an available hosted model.')
   const modelId = native?.id ?? hosted!.id,
@@ -302,7 +309,7 @@ async function performReview(
       !Number.isSafeInteger(b.credential_revision))
   )
     throw invalid('Approve the disclosed operation cap and current credential.')
-  const { run, policy, data } = await preview(env, r, b.run_id, readerTask(b.reader_task), native)
+  const { run, policy, data, graph } = await preview(env, r, b.run_id, readerTask(b.reader_task), native, b.index_repository === true)
   allowPolicy(policy, hosted, native, b.credential_id)
   if (native) {
     const k = await readerCredential(env, r, native)
@@ -399,15 +406,16 @@ async function performReview(
   let reserved = false,
     dispatched = false
   try {
+    const maxUnits = policy.inference ? (policy.inference.max_units_per_run ?? 1) : 3
     const runCost =
       policy.inference?.max_cost_usd_per_run === undefined
-        ? Math.max(...nativeModels.map(nativeMax)) * (policy.inference?.max_units_per_run ?? 3)
+        ? Math.max(...nativeModels.map(nativeMax)) * maxUnits
         : Math.floor(policy.inference.max_cost_usd_per_run * 1_000_000)
     if (
       (await reserveUsage(env, r.workspace_id, reviewId, maxCost, 1, native ? 'byok' : 'hosted', {
         id: run.id,
         maxCost: runCost,
-        maxUnits: policy.inference?.max_units_per_run ?? 3,
+        maxUnits,
       })) !== 'reserved'
     )
       throw conflict()
@@ -450,10 +458,19 @@ async function performReview(
       findings = result.findings
       cost = result.cost
     } else {
+      const cache = graph ? {
+        bucket: env.ARTIFACTS,
+        key: run.artifact_key! + '.index',
+        expires: run.expires_at!,
+        identity: await digest(JSON.stringify([
+          'bge-base-en-v1.5-v1', r.workspace_id, r.id, r.generation, run.id,
+          data.head_sha, r.policy_digest, disclosureDigest, data.excerpts, graph,
+        ])),
+      } : undefined
       findings = await runHostedModel(env.AI!, hosted!, data.excerpts, data.reader_task, async () => {
         await recheck()
         dispatched = true
-      })
+      }, graph, cache, async () => { await recheck() })
     }
     await settleUsage(env, r.workspace_id, reviewId, cost)
     const results = await env.DB.batch([
@@ -498,16 +515,21 @@ async function performReview(
       await sql(env.DB, "DELETE FROM hosted_review WHERE id=? AND state='dispatched'", reviewId).run()
       throw error
     }
-    await sql(
-      env.DB,
-      "UPDATE hosted_review SET state='uncertain' WHERE id=? AND state='dispatched'",
-      reviewId,
-    ).run()
+    const endState = error instanceof InvalidReviewOutput ? 'failed' : 'uncertain'
+    // A provider may have accepted the request. Keep the receipt to prevent a replay.
+    // Included credits pay for delivered reviews. BYOK keeps the financial hold until reconciled.
+    await env.DB.batch([
+      sql(env.DB, "UPDATE hosted_review SET state=? WHERE id=? AND state='dispatched'", endState, reviewId),
+      sql(env.DB, `UPDATE usage_reservation SET status='released',actual_cost=NULL
+        WHERE workspace_id=? AND effect_id=? AND billing_kind='hosted' AND EXISTS
+        (SELECT 1 FROM hosted_review h WHERE h.id=usage_reservation.effect_id AND h.workspace_id=usage_reservation.workspace_id
+         AND h.provider='cloudflare' AND h.state IN ('failed','uncertain'))`, r.workspace_id, reviewId),
+    ])
     if (error instanceof Fault && [403, 404, 409].includes(error.status)) throw error
     throw unavailable(
       native
         ? 'The provider outcome could not be confirmed. The operation cap remains reserved. This request will not be sent again.'
-        : 'A valid model review could not be confirmed. One credit remains accounted for. This request will not be sent again.',
+        : 'The editor could not deliver a verified review. This attempt used no included credit. Start a new assessment to try again.',
     )
   }
 }
@@ -812,7 +834,7 @@ export function registerHostedInference(app: Hono<Service>) {
       r,
       c.req.query('run_id') ?? '',
       readerTask(c.req.query('reader_task')),
-      native,
+      native, !native && c.req.query('index_repository') === 'true',
     )
     return c.json(data)
   })

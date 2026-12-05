@@ -37,9 +37,10 @@ function ProviderCredential({base,item,changed}:{base:string;item:NativeProvider
 
 function ReviewForm({base, runId, state, published, repository, native, available}: {base:string;runId:string;state:State;published:()=>void;repository:string;native?:NativeProvider;available:number}) {
   const [choice, choose] = useState<string>(state.models.find(m=>m.available)?.id ?? '')
+  const [indexRepository, setIndexRepository] = useState(false)
   const [task, setTask] = useState('guide')
   const [preview, show] = useState(false), [consent, setConsent] = useState('')
-  const draft = useResource<Context>(preview ? base+'/inference/hosted/context?run_id='+encodeURIComponent(runId)+'&reader_task='+encodeURIComponent(task)+(native?'&provider='+native.id:'') : null)
+  const draft = useResource<Context>(preview ? base+'/inference/hosted/context?run_id='+encodeURIComponent(runId)+'&reader_task='+encodeURIComponent(task)+(native?'&provider='+native.id:indexRepository?'&index_repository=true':'') : null)
   const action = useAction()
   const request = useRef<{hash:string;key:string}|null>(null)
   const model = state.models.find(m => m.id === choice)
@@ -57,6 +58,7 @@ function ReviewForm({base, runId, state, published, repository, native, availabl
       {state.models.map(m=><option key={m.id} value={m.id} disabled={!m.available}>{m.label} · {m.units} {m.units===1?'unit':'units'}{!m.available?' · Unavailable':''}</option>)}
     </select></label>}
     {!enough && <p className="help">{native?'Connect the provider key and set a workspace spending cap that covers this review.':'This model requires an available allowance for your workspace.'}</p>}
+    {!native && <label className="check-field"><input type="checkbox" checked={indexRepository} onChange={e=>{setIndexRepository(e.target.checked);setConsent('');show(false)}}/>Index this revision for semantic search and code navigation. Cloudflare will embed the passages you approve and store their private index for up to 24 hours. Included in the review allowance.</label>}
     {!preview && <Button variant="outline" disabled={!enough} onClick={()=>show(true)}>Preview review evidence</Button>}
     {preview && (draft.error ? <Fault error={draft.error} retry={draft.refresh}/> : !draft.data ? <Loading>Preparing evidence at this revision…</Loading> : <>
       <p>{disclosure.disclosure}</p><p className="help">Commit <code>{draft.data.head_sha.slice(0,12)}</code> · {draft.data.excerpts.length} excerpts</p>
@@ -65,11 +67,11 @@ function ReviewForm({base, runId, state, published, repository, native, availabl
       {!!draft.data.limitations.length && <p className="help">Coverage limits: {draft.data.limitations.join(', ').replaceAll('_',' ')}</p>}
       {categories?.some(e=>e.kind==='documentation') ? <>
         <label className="check-field"><input type="checkbox" checked={consent===hash} onChange={e=>setConsent(e.target.checked?hash:'')}/>
-          Send these excerpts to the selected model for this review, using {charge}.</label>
+          {native || !indexRepository ? 'Send these excerpts to the selected model' : 'Send these excerpts to Cloudflare for semantic indexing and editorial review'}, using {charge}.</label>
         <Button disabled={consent!==hash || !enough || action.pending} onClick={()=>void action.execute(async()=>{
           if (!request.current || request.current.hash !== hash) request.current={hash,key:crypto.randomUUID()}
           await api<Review>(base+(native?'/inference/providers/'+native.id+'/reviews':'/inference/hosted/reviews'),{method:'POST',idempotency:request.current.key,body:{
-            run_id:runId,reader_task:task,...(native?{credential_id:native.credential!.id,credential_revision:native.credential!.revision,max_cost_micro_usd:native.max_cost_micro_usd}:{model_id:choice}),context_digest:draft.data!.context_digest,disclosure_digest:disclosure.disclosure_digest,consent:true}})
+            run_id:runId,reader_task:task,...(native?{credential_id:native.credential!.id,credential_revision:native.credential!.revision,max_cost_micro_usd:native.max_cost_micro_usd}:{model_id:choice,...(indexRepository?{index_repository:true}:{})}),context_digest:draft.data!.context_digest,disclosure_digest:disclosure.disclosure_digest,consent:true}})
           setConsent('');show(false);published()
           return 'AI review completed. Read the findings below.'
         })}><Sparkles size={15}/>{action.pending?'Reviewing evidence…':'Run AI review'}</Button>

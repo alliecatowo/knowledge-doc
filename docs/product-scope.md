@@ -15,3 +15,9 @@ GitHub sign-in, repository selection and included inference give an individual a
 The first release reads the selected Git repositories and their approved policy. Published websites are outputs. External knowledge connectors, including Slack, Google Docs and Confluence, belong to a later release. Explicit owner approval governs writes and deployment of a customer's site. A Marketplace listing, additional identity providers and contractual enterprise guarantees require their own evidence before public claims.
 
 The founder handoff and later owner instructions govern delivery. This public summary preserves product intent without publishing the private handoff.
+
+## Repository retrieval and future MCP access
+
+The hosted editor can use an authorized index of the selected repository's guides and source. Semantic similarity finds related passages. Static syntax trees, declarations, references and document links explain how they are connected. Results need a repository, commit, path and location so a maintainer can verify them. The repository's access rules, data egress policy and retention limits apply to the index itself.
+
+Two ideas are reserved for a later release. One is to expose the same authorized code graph and semantic index through a read-only MCP service for other agents. The other is to let owners connect their own MCP sources. Both need independent authentication, scoping and consent. Today's local CLI/MCP interface retains its existing capabilities.

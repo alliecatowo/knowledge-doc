@@ -103,7 +103,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   assert.match(run(...review, "--accept-disclosure", preview.disclosure_digest).stderr, /codex_chatgpt_account_required/);
   const login = run("login");
   assert.deepEqual(JSON.parse(login.stdout), { connected: true });
-  assert.match(login.stderr, /https:\/\/auth.openai.com\/codex\/device.*FAKE-1234/);
+  assert.ok(login.stderr.split("\n").includes(
+    "Open https://auth.openai.com/codex/device and enter this one-time code: FAKE-1234",
+  ));
   assert.doesNotMatch(login.stdout, /FAKE-1234|hidden-token/);
   const response = run(...review, "--accept-disclosure", preview.disclosure_digest);
   assert.equal(response.status, 0, response.stderr);

@@ -12,7 +12,7 @@ export default defineConfig({
   head: [['link', { rel: 'icon', href: '/mark.svg' }]],
   themeConfig: {
     logo: '/mark.svg',
-    siteTitle: 'Knowledge Doc · Handbook',
+    siteTitle: 'Knowledge Doc',
     search: { provider: 'local' },
     sidebar: [
       { text: 'Getting started', items: [{ text: 'Overview', link: '/' }, { text: 'Connect your documentation', link: '/connect' }] },

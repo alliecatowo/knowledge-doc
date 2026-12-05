@@ -62,6 +62,8 @@
 }
 @media(max-width:640px) {
   .mast-layout { min-height:60px; gap:.5rem; }
+  .mast-layout .logo { font-size: 1rem; gap: 6px; }
+  .mast-layout .logo img { width: 28px; height: 28px; }
   .mast-links, .mast-signin, .mast-start { display:none; }
   .mast-actions { gap:.45rem; }
   .mast-toggle { display:inline-flex; border-color:#737481; }

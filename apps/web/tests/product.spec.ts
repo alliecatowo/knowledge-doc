@@ -109,6 +109,17 @@ test('public workflow and integrations lead to the applicable first-party guidan
   await expect(page.getByRole('heading',{name:'VitePress & Zola'})).toBeVisible()
   await expect(page.getByRole('link',{name:'Maintain an in-repository publication'})).toHaveAttribute('href','/docs/publications')
 })
+test('handbook deep links search locally and return to the same deployment', async ({ page }) => {
+  await page.goto('/docs/policy')
+  await expect(page).toHaveTitle('Configure repository policy | Knowledge Doc')
+  await page.getByRole('button', { name: 'Search' }).click()
+  await page.getByRole('searchbox').fill('device code')
+  await page.getByRole('option', { name: 'Use your ChatGPT plan for local reviews > Connect Codex' }).click()
+  await expect(page).toHaveURL(/\/docs\/codex#connect-codex$/)
+  await expect(page.getByRole('heading', { name: /Connect Codex/, level: 2 })).toBeVisible()
+  await page.getByRole('navigation', { name: 'Knowledge Doc' }).getByRole('link', { name: 'Workspace' }).click()
+  await expect(page).toHaveURL('/workspace')
+})
 for (const path of ['/demo', '/check', '/sample']) {
   test('retired page ' + path + ' opens the homepage', async ({page}) => {
     await page.goto(path)
@@ -131,7 +142,7 @@ test('workspace report exposes incomplete scope and keyboard closes the dialog',
   await account(page)
   await page.goto('/workspace')
   await page.getByRole('link', { name: /example\/library/ }).click()
-  await page.getByRole('link', { name: 'Runs', exact: true }).click()
+  await page.getByRole('link', { name: 'View history', exact: true }).click()
   await page.getByRole('button', { name: 'Report', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('Dynamic exports require owner review.')
   await page.keyboard.press('Escape')
@@ -309,13 +320,14 @@ test('billing refuses an unexpected redirect destination', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Free plan' })).toBeVisible()
 })
 
-test('phone repository section selector opens runs and the incomplete report', async ({ page }) => {
+test('phone repository navigation opens runs and the incomplete report', async ({ page }) => {
   await account(page)
   await page.setViewportSize({ width: 320, height: 800 })
   await page.goto('/workspace?workspace=' + workspace + '&view=repos&repo=' + repo)
-  const sections = page.getByRole('combobox', { name: 'Repository section' })
-  await expect(sections).toBeVisible()
-  await sections.selectOption('runs')
+  const sections = page.getByRole('navigation', { name: 'Repository sections' })
+  await sections.getByRole('link', { name: 'Review' }).click()
+  await page.getByRole('navigation', { name: 'Review pages' }).getByRole('link', { name: 'Runs' }).click()
+  await expect(page.getByRole('navigation', { name: 'Review pages' }).getByRole('link', { name: 'Runs' })).toHaveAttribute('aria-current', 'page')
   await page.getByRole('button', { name: 'Report', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('Dynamic exports require owner review.')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)

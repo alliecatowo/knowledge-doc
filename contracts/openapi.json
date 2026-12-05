@@ -7914,6 +7914,13 @@
                 "gemini"
               ]
             }
+          },
+          {
+            "name": "index_repository",
+            "schema": {
+              "type": "boolean"
+            },
+            "in": "query"
           }
         ],
         "responses": {
@@ -12418,6 +12425,10 @@
           "context_digest": {
             "type": "string",
             "pattern": "^[a-f0-9]{64}$"
+          },
+          "index_repository": {
+            "type": "boolean",
+            "const": true
           }
         },
         "required": [

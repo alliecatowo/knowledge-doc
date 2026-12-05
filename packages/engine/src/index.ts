@@ -539,3 +539,5 @@ async function evaluateSnapshot(
     proposals: accepted,
   };
 }
+
+export { namedImports, declarations, markdownFacts, relativeTarget, selectedSourceLanguage } from "./parse.ts";

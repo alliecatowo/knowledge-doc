@@ -1866,6 +1866,8 @@ export interface components {
             consent: true;
             disclosure_digest: string;
             context_digest: string;
+            /** @constant */
+            index_repository?: true;
         };
         DocumentationHeading: {
             title: string;
@@ -7874,6 +7876,7 @@ export interface operations {
                 run_id: string;
                 reader_task?: "guide" | "setup" | "usage" | "troubleshooting" | "navigation";
                 provider?: "cloudflare" | "openai" | "anthropic" | "gemini";
+                index_repository?: boolean;
             };
             header?: never;
             path: {

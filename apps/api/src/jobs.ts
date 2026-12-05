@@ -166,7 +166,7 @@ export async function retention(env: Bindings) {
     current,
   ).all<{ id: string; artifact_key: string }>();
   for (const r of expired.results) {
-    await env.ARTIFACTS.delete(r.artifact_key);
+    await env.ARTIFACTS.delete([r.artifact_key, r.artifact_key + ".index"]);
     await sql(
       env.DB,
       "UPDATE run SET artifact_key=NULL,options_json=NULL WHERE id=?",
