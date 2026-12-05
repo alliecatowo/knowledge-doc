@@ -1,0 +1,45 @@
+.engineering-blog .vp-doc {
+  --blog-serif: Charter, "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+}
+.engineering-blog .vp-doc h1 {
+  max-width: 19ch;
+  font: 500 clamp(2.7rem, 6vw, 4.7rem)/1.04 var(--blog-serif);
+  letter-spacing: -.05em;
+  text-wrap: balance;
+}
+.engineering-blog .vp-doc time {
+  color: var(--vp-c-text-2);
+  white-space: nowrap;
+  font-size: .875rem;
+}
+.engineering-blog .vp-doc h2 {
+  line-height: 1.25;
+  text-wrap: balance;
+}
+.blog-index .vp-doc h1 + p, .blog-article .vp-doc h1 + p {
+  margin-block: 1.2rem 2rem;
+  font: 400 clamp(1.2rem, 2.4vw, 1.5rem)/1.55 var(--blog-serif);
+}
+.blog-index .vp-doc h2 {
+  margin-top: 2rem;
+  padding-top: 1.6rem;
+  font: 500 clamp(1.65rem, 3vw, 2.25rem)/1.16 var(--blog-serif);
+  letter-spacing: -.03em;
+}
+.blog-index .vp-doc h2 a:not(.header-anchor) {
+  color: var(--vp-c-text-1);
+  text-decoration-thickness: 1px;
+  text-underline-offset: .15em;
+}
+.blog-index .vp-doc h2 a:hover { color: var(--vp-c-brand-1); }
+.blog-index .vp-doc h2 + p { margin: .5rem 0; }
+.blog-article .vp-doc p { line-height: 1.75; }
+.blog-article .vp-doc blockquote {
+  padding: .7rem 1.4rem;
+  border-inline-start: 3px solid var(--vp-c-brand-1);
+  background: var(--vp-c-bg-soft);
+}
+.blog-article .vp-doc blockquote p {
+  color: var(--vp-c-text-1);
+  font: 400 1.35rem/1.5 var(--blog-serif);
+}

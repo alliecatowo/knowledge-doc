@@ -6,9 +6,9 @@ import { scriptsIn } from '../../../../scripts/lib/html-scripts.mts'
 // VitePress emits boot data and appearance detection inline. Move them into
 // same-origin files so the app and handbook can share the restrictive script policy.
 export async function externalizeBootScripts(directory: string) {
-  for (const name of await readdir(directory)) {
-    if (!name.endsWith('.html')) continue
-    const file = join(directory, name)
+  for (const entry of await readdir(directory, { recursive: true, withFileTypes: true })) {
+    if (!entry.isFile() || !entry.name.endsWith('.html')) continue
+    const file = join(entry.parentPath, entry.name)
     const html = await readFile(file, 'utf8')
     const scripts = new Map<string,string>()
     let updated = html

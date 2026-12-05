@@ -31,6 +31,7 @@ export function PublicHeader() {
       <nav aria-label="Main navigation" className="mast-links">
         {links.map(({ href, label }) => <Link key={href} href={href} aria-current={pathname === href ? 'page' : undefined}>{label}</Link>)}
         <a href="/docs/">Docs</a>
+        <a href="/docs/blog/">Blog</a>
       </nav>
       <div className="mast-actions">
         <ThemeSelect />
@@ -45,6 +46,7 @@ export function PublicHeader() {
       {links.map(({ href, label }) => <Link key={href} href={href} onClick={() => setOpen(false)}>{label}<ArrowRight size={15}/></Link>)}
       <Link href="/workspace" onClick={() => setOpen(false)}>Sign in <ArrowRight size={15}/></Link>
       <a href="/docs/">Docs <ArrowUpRight size={15}/></a>
+      <a href="/docs/blog/">Blog <ArrowUpRight size={15}/></a>
     </nav>}
   </header>
 }
@@ -52,7 +54,7 @@ export function Footer() {
   return <footer className="market-footer"><div className="market-width foot-layout">
     <Logo />
     <nav aria-label="Footer navigation">
-      <Link href="/product">How it works</Link><Link href="/integrations">Integrations</Link><Link href="/pricing">Pricing</Link><a href="/docs/">Docs</a>
+      <Link href="/product">How it works</Link><Link href="/integrations">Integrations</Link><Link href="/pricing">Pricing</Link><a href="/docs/">Docs</a><a href="/docs/blog/">Blog</a>
       <a href={brand.repository + '/releases'}>CLI downloads</a>
       {brand.support && <a href={brand.support}>Support</a>}
       {brand.privacy && <a href={brand.privacy}>Privacy</a>}

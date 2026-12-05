@@ -14,6 +14,7 @@ export default defineConfig({
     logo: '/mark.svg',
     siteTitle: 'Knowledge Doc',
     search: { provider: 'local' },
+    nav: [{ text: 'Handbook', link: '/' }, { text: 'Blog', link: '/blog/', activeMatch: '/blog/' }],
     sidebar: [
       { text: 'Getting started', items: [{ text: 'Overview', link: '/' }, { text: 'Connect your documentation', link: '/connect' }] },
       { text: 'Maintain a publication', items: [

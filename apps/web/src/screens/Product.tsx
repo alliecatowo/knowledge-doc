@@ -15,7 +15,7 @@ export function Product() {
           <div><dt>What the editor found</dt><dd>The onboarding guide asked readers to choose a paid plan. The plans page included one repository for free.</dd></div>
           <div><dt>Suggested edit</dt><dd>“Choose Connect GitHub to add your first repository.”</dd></div>
         </dl>
-        <a href="/docs/connect">Connect your first repository <ArrowUpRight size={16}/></a>
+        <a href="/docs/blog/when-two-guides-disagree">Read the review <ArrowUpRight size={16}/></a>
       </aside>
     </header>
     <section className="market-width workflow-story" aria-labelledby="workflow-steps">
