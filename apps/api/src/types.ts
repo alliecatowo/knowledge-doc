@@ -1,17 +1,21 @@
 import type { Context } from "hono";
 import type { BillingBindings } from "./billing";
 
+import type { MarketplaceBindings } from "./marketplace";
 import type { InferenceBindings } from "./inference-profile";
 
-export interface Bindings extends BillingBindings, InferenceBindings {
+export interface Bindings extends BillingBindings, InferenceBindings, MarketplaceBindings {
   DB: D1Database;
   ARTIFACTS: R2Bucket;
   JOBS: Queue<{ id: string }>;
   ASSETS?: Fetcher;
   AI?: Ai;
   HOSTED_AI_ENABLED?: string;
+  SCHEDULED_DRAFT_QUALIFICATION?: string;
   APP_ORIGIN?: string;
   RELEASE_SHA?: string;
+  PAGES_PUBLISHER_APP_ID?: string;
+  PAGES_PUBLISHER_PRIVATE_KEY?: string;
   GITHUB_APP_SLUG?: string;
   GITHUB_APP_ID?: string;
   GITHUB_APP_PRIVATE_KEY?: string;
@@ -77,6 +81,7 @@ export interface Run {
   writer_until: number | null;
 }
 export interface Proposal {
+  scheduled_draft_grant?: string | null;
   hosted_review_id?: string | null;
   id: string;
   repository_id: string;

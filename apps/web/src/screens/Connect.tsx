@@ -3,11 +3,18 @@ import { ArrowLeft, ArrowRight, Check, Copy } from 'lucide-react'
 import { Button } from '../components/ui/button'
 import { Empty, Fault, GitHub, Loading, Logo, useAction } from '../components/common'
 import { api, signInWithGitHub, safeExternal, useResource, wsPath, type AvailableRepo, type List, type Model } from '../lib/api'
-import { Link, navigate, usePageTitle } from '../lib/nav'
+import { Link, navigate, usePageTitle, useRoute } from '../lib/nav'
+
+export function installationHint(value: string | null) {
+  return value && /^[1-9][0-9]{0,19}$/.test(value) ? value : null
+}
 
 export function SignIn({ error, retry }: { error?: Error; retry?: () => void }) {
   usePageTitle('Sign in with GitHub')
   const action = useAction()
+  const route = useRoute()
+  const hint = installationHint(route.searchParams.get('installation'))
+  const continueSetup = hint && route.searchParams.get('view') === 'connect'
   return (
     <main id="main" className="auth-page signin-page">
       <div className="auth-top">
@@ -22,7 +29,9 @@ export function SignIn({ error, retry }: { error?: Error; retry?: () => void }) 
         {error && <Fault error={error} retry={retry} />}
         <Button
           disabled={action.pending}
-          onClick={() => void action.execute(signInWithGitHub)}
+          onClick={() => void action.execute(() => signInWithGitHub(continueSetup
+            ? new URLSearchParams({ view: 'connect', installation: hint })
+            : undefined))}
         >
           <GitHub />
           {action.pending ? 'Connecting…' : 'Continue with GitHub'}
@@ -97,6 +106,7 @@ export function ConnectCallback() {
     [retry, setRetry] = useState(0),
     [copied, setCopied] = useState(false)
   const w = pending?.workspace
+  const external = !waiting && !q.has('state') ? installationHint(installation) : null
   useEffect(() => {
     if (waiting || !w || !flow || !installation || pending?.flow !== flow) return
     let active = true
@@ -147,6 +157,8 @@ export function ConnectCallback() {
               </Button>
             )}
           </>
+        ) : external ? (
+          <p>Sign in and choose a workspace to connect this GitHub App installation. Knowledge Doc verifies your GitHub access before connecting it.</p>
         ) : !w || !flow || !installation || pending?.flow !== flow ? (
           <p>
             This browser has no matching installation request. Start a fresh connection from the workspace you
@@ -165,7 +177,9 @@ export function ConnectCallback() {
         )}
         {waiting && error && <Fault error={error} />}
         <Button asChild variant="outline">
-          <Link href="/workspace">Return to workspace</Link>
+          <Link href={external ? '/workspace?' + new URLSearchParams({ view: 'connect', installation: external }) : '/workspace'}>
+            {external ? 'Continue setup' : 'Return to workspace'}
+          </Link>
         </Button>
       </div>
     </main>
@@ -181,6 +195,7 @@ export function Connection({
   const base = wsPath(workspace.id),
     bindings = useResource<List<Model<'Installation'>>>(base + '/installations'),
     action = useAction()
+  const hint = installationHint(useRoute().searchParams.get('installation'))
   const [installation, setInstallation] = useState(''),
     [cursors, setCursors] = useState<string[]>(['1'])
   const active = bindings.data?.data.filter((x) => x.status === 'active') || []
@@ -196,6 +211,20 @@ export function Connection({
           encodeURIComponent(cursors.at(-1)!)
       : null,
   )
+  async function connectExisting(installationId: string) {
+    const flow = await api<Model<'InstallationFlow'>>(base + '/installation-flows', { method: 'POST', body: {} })
+    await api(base + '/installations', {
+      method: 'POST',
+      idempotency: flow.flow_id,
+      body: { flow_id: flow.flow_id, github_installation_id: installationId },
+    })
+    const params = new URLSearchParams({ workspace: workspace.id, view: 'connect' })
+    setInstallation(installationId)
+    setCursors(['1'])
+    bindings.refresh()
+    navigate('/workspace?' + params, true)
+    return 'GitHub App installation connected.'
+  }
   return (
     <>
       <div className="panel section-body">
@@ -209,7 +238,15 @@ export function Connection({
           to policy-approved changes. Your first assessment reads the repository, and recurring writes require
           separate approval.
         </p>
-        <Button
+        {hint && <div className="button-row">
+          <Button disabled={action.pending} onClick={() => void action.execute(() => connectExisting(hint))}>
+            Connect this GitHub App installation <ArrowRight size={15} />
+          </Button>
+          <Link className="text-link" href={'/workspace?' + new URLSearchParams({ workspace: workspace.id, view: 'connect' })}>
+            Choose a different installation
+          </Link>
+        </div>}
+        {!hint && <Button
           disabled={action.pending}
           onClick={() =>
             void action.execute(async () => {
@@ -228,7 +265,7 @@ export function Connection({
         >
           <GitHub />
           Install on GitHub <ArrowRight size={15} />
-        </Button>
+        </Button>}
         {action.feedback}
       </div>
       {bindings.error ? (

@@ -916,6 +916,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/webhooks/github-marketplace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Receive a signed GitHub Marketplace Free-plan delivery
+         * @description Uses a dedicated signing secret to record Free-listing lifecycle metadata. This endpoint cannot change workspace billing or repository authorization.
+         */
+        post: operations["receiveGitHubMarketplaceWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/webhooks/stripe": {
         parameters: {
             query?: never;
@@ -1224,6 +1244,26 @@ export interface paths {
          * @description Enforce current workspace, repository, installation and capability authorization. No cross-tenant existence disclosure.
          */
         post: operations["prepareReviewedGuideEdit"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/repos/{repoId}/publishing/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Enable a separately authorized Pages site on the approved public repository
+         * @description Enforce current workspace, repository, installation and capability authorization. No cross-tenant existence disclosure.
+         */
+        post: operations["publishApprovedPagesSite"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1660,6 +1700,13 @@ export interface components {
             requires_extra_permissions: string[];
             instructions: string[];
             public_url: string | null;
+            plan?: {
+                digest: string;
+                repository: string;
+                commit: string;
+                files: string[];
+                url: string;
+            };
         };
         WorkspaceList: {
             data: components["schemas"]["Workspace"][];
@@ -1823,6 +1870,8 @@ export interface components {
             source: components["schemas"]["HostedExcerpt"];
             /** @description Exact guide preimage. Older advisory results have no quoted original and cannot prepare a proposal. */
             original?: string | null;
+            /** @description The quoted passage can be edited as ordinary Markdown prose. Preparing a patch also validates the current full file, policy and repository access. */
+            can_prepare_patch?: boolean;
         };
         HostedReview: {
             /** Format: uuid */
@@ -2002,11 +2051,15 @@ export interface components {
             max_credits: number;
             /** Format: date-time */
             expires_at: string;
+            scheduled_drafts?: boolean;
         };
         HostedScheduleState: {
             disclosure: string;
             disclosure_digest: string;
             grant: null | components["schemas"]["HostedScheduleGrant"];
+            draft_model?: string | null;
+            draft_disclosure?: string;
+            draft_disclosure_digest?: string | null;
         };
         HostedScheduleRequest: {
             /** @constant */
@@ -2019,6 +2072,24 @@ export interface components {
             max_credits: number;
             /** Format: date-time */
             expires_at: string;
+            /** @constant */
+            scheduled_drafts?: true;
+            draft_disclosure_digest?: string;
+        };
+        PagesPublishApproval: {
+            /** Format: uuid */
+            proposal_id: string;
+            proposal_digest: string;
+            /** @enum {string} */
+            destination: "github_pages";
+            /** @constant */
+            visibility: "public";
+            /** @constant */
+            explicit_visibility_consent: true;
+            plan_digest: string;
+            confirm_repository: string;
+            /** @constant */
+            accept_public_branch_and_cost: true;
         };
         /**
          * Repository documentation maintenance policy
@@ -2147,6 +2218,11 @@ export interface components {
                 reconcile_days: number;
             };
             pull_requests?: {
+                /**
+                 * @description Allow a separately authorized recurring hosted editor to propose a qualified guide correction in a draft pull request.
+                 * @default false
+                 */
+                scheduled_ai_drafts: boolean;
                 /** @default true */
                 maintenance: boolean;
                 /** @default true */
@@ -7055,6 +7131,88 @@ export interface operations {
             };
         };
     };
+    receiveGitHubMarketplaceWebhook: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Hub-Signature-256": string;
+                "X-GitHub-Delivery": string;
+                "X-GitHub-Event": "ping" | "marketplace_purchase";
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Authenticated delivery durably recorded or already accepted. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Receipt"];
+                };
+            };
+            /** @description Invalid signature. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Marketplace receiver disabled. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Delivery ID already identifies a different event. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Body exceeds 128 KiB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Invalid webhook routing or payload. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Marketplace receiver configuration incomplete. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     receiveStripeWebhook: {
         parameters: {
             query?: never;
@@ -9034,6 +9192,99 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authorized. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Resource unavailable in this scope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict or stale revision. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Invalid or unsupported input. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rate/quota/budget limit. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Dependency temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    publishApprovedPagesSite: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Workspace+operation scoped; same key/different request hash returns 409. */
+                "Idempotency-Key": string;
+            };
+            path: {
+                workspaceId: string;
+                repoId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PagesPublishApproval"];
+            };
+        };
+        responses: {
+            /** @description Success. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishingReadiness"];
                 };
             };
             /** @description Authentication required. */

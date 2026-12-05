@@ -1,6 +1,6 @@
 import { inScope, replaceGuideProse, safePath, secretOrVendor } from "@doc-maintain/engine";
 import type { Hono } from "hono";
-import type { HostedFinding } from "./hosted-model";
+import { presentFinding, type HostedFinding } from "./hosted-model";
 import { requireRepo } from "./access";
 import { allowedProposal } from "./authoring";
 import { boundedBlob } from "./documentation";
@@ -38,7 +38,7 @@ export async function retainedGuideEdit(env:Bindings,repo:Repository,run:Run,art
   if(!after)throw ineligible();
   const change={path:doc.path,before,after};
   if(!allowedProposal("maintenance",[change],policy))throw ineligible();
-  return {change, citations: [doc, ref].map(({path, line}) => ({path, line})), proposal_digest:await digest(JSON.stringify(["reader-edit",repo.id,run.id,reviewId,finding.id,repo.policy_digest,head,doc.path,doc.blob_id,await digest(after)]))};
+  return {change, citations: [presentFinding(finding).documentation, ref].map(({path, line}) => ({path, line})), proposal_digest:await digest(JSON.stringify(["reader-edit",repo.id,run.id,reviewId,finding.id,repo.policy_digest,head,doc.path,doc.blob_id,await digest(after)]))};
 }
 export function registerReviewEdits(app:Hono<Service>) {
   app.post(rr+"/inference/reviews/:reviewId/findings/:findingId/proposal",async c=>{

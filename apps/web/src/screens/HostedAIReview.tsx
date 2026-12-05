@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Sparkles } from 'lucide-react'
+import { ArrowUpRight, Copy, Sparkles } from 'lucide-react'
 import { api, date, useResource, type Model } from '../lib/api'
 import { Link, navigate } from '../lib/nav'
 import { Button } from '../components/ui/button'
@@ -12,6 +12,7 @@ type State=Model<'HostedReviewState'>
 type Review=Model<'HostedReview'>
 type Context=Model<'HostedReviewContext'>
 const usd=(micro:number)=>'$'+(micro/1e6).toFixed(6).replace(/0+$/,'').replace(/\.$/,'')
+const codexLogin = 'node ./doc-maintain.mjs codex login\nnode ./doc-maintain.mjs codex status'
 function ProviderCredential({base,item,changed}:{base:string;item:NativeProvider;changed:()=>void}) {
   const [secret,setSecret]=useState(''),[label,setLabel]=useState(item.credential?.label??''),[approved,setApproved]=useState(false)
   const [open,setOpen]=useState(!item.credential),[remove,setRemove]=useState(false)
@@ -81,49 +82,69 @@ function ReviewForm({base, runId, state, published, repository, native, availabl
   </div>
 }
 
-export function HostedAIReview({base,runId:recent,admin,owner,repository,settings,access,inbox,proposalsLink,policyLink,onAssess,pending}: {
-  base:string;runId?:string;admin:boolean;owner:boolean;policyLink:string;repository:string;settings:string;access:string;inbox:string;proposalsLink:string;onAssess:()=>void;pending:boolean}) {
+export function HostedAIReview({base,runId:recent,admin,owner,repository,settings,inbox,proposalsLink,policyLink,onAssess,pending}: {
+  base:string;runId?:string;admin:boolean;owner:boolean;policyLink:string;repository:string;settings:string;inbox:string;proposalsLink:string;onAssess:()=>void;pending:boolean}) {
   const state=useResource<State>(base+'/inference/hosted')
   const providers=useResource<Model<'ReaderProviderList'>>(admin?base+'/inference/providers':null)
-  const proposal=useAction()
+  const proposal=useAction(), copy=useAction()
   const [source,setSource]=useState('included')
-  const budget=useResource<Model<'Budget'>>(source!=='included'&&admin?base.split('/repos/')[0]+'/budget':null)
+  const native=providers.data?.providers.find(p=>p.id===source)
+  const projectOptions=providers.data?.providers ?? []
+  const firstProject=projectOptions.find(p=>p.enabled) ?? projectOptions[0]
+  const local=source==='codex'
+  const budget=useResource<Model<'Budget'>>(native?.enabled&&admin?base.split('/repos/')[0]+'/budget':null)
   const refreshReview=state.refresh
   useEffect(()=>{if(recent)refreshReview()},[recent,refreshReview])
-  if (state.error) return <Fault error={state.error} retry={state.refresh}/>
-  if (!state.data) return <Loading>Loading AI review options…</Loading>
-  const s=state.data,runId=s.assessment_run_id,native=providers.data?.providers.find(p=>p.id===source)
+  const s=state.data,runId=s?.assessment_run_id
   const remaining=budget.data?budget.data.limit_micro_usd-budget.data.settled_micro_usd-budget.data.reserved_micro_usd:0
   return <section className="panel section-body"><div className="inbox-title"><h2>AI guide review</h2><Link href={inbox} className="text-link">Workspace findings</Link></div>
-    <p>Review a guide, its related pages and any supporting source at the assessed revision. Each advisory includes the passages the model used.</p>
-    <p><strong>{s.remaining_units} of {s.monthly_units} units available</strong> on the {s.plan_id} plan.</p>
-    {admin && <label className="field">Review provider<select value={source} onChange={e=>setSource(e.target.value)}>
-      <option value="included">Included AI · Cloudflare</option>
-      {providers.data?.providers.map(p=><option key={p.id} value={p.id}>{p.label} · Your project key</option>)}</select></label>}
-    {providers.error && <Fault error={providers.error} retry={providers.refresh}/>}
-    {native && <><ProviderCredential key={native.id+'/'+native.credential?.revision} base={base} item={native} changed={providers.refresh}/>
-      <p className="help">Your project pays provider charges. <Link href={settings.replace('view=settings','view=usage')}>Manage workspace spending cap</Link></p>
+    <fieldset className="review-provider-options"><legend>Review provider</legend>
+      <label><input type="radio" name="review-provider" checked={source==='included'} onChange={()=>setSource('included')}/>
+        <span><strong>Cloudflare Workers AI</strong><small>Included workspace credits</small></span></label>
+      {admin && <label><input type="radio" name="review-provider" checked={!!native} disabled={!firstProject}
+        onChange={()=>{if(firstProject)setSource(firstProject.id)}}/>
+        <span><strong>Your project API key</strong><small>{projectOptions.length?projectOptions.map(p=>p.label).join(', '):'Provider connections'}</small></span></label>}
+      <label><input type="radio" name="review-provider" checked={local} onChange={()=>setSource('codex')}/>
+        <span><strong>Local Codex</strong><small>Sign in with ChatGPT</small></span></label>
+    </fieldset>
+    {source==='included' && <p>Cloudflare reviews the guide and supporting passages you approve. Each completed review uses one workspace credit.
+      {s && <> <strong>{s.remaining_units} of {s.monthly_units} credits available.</strong></>}</p>}
+    {local && <div className="review-excerpt"><h3>Review a public signature with local Codex</h3>
+      <p>Use your eligible ChatGPT plan or credits to review a supported signature finding from a local checkout. Sign in on your computer with OpenAI’s device code.</p>
+      <p>From the extracted Knowledge Doc CLI directory, run these commands with the supported Codex CLI installed.</p>
+      <pre><code>{codexLogin}</code></pre>
+      <div className="button-row"><Button variant="outline" onClick={()=>void copy.execute(async()=>{
+        await navigator.clipboard.writeText(codexLogin)
+        return 'Sign-in commands copied.'
+      })}><Copy size={15}/>Copy sign-in commands</Button>
+      <a className="text-link" href="/docs/codex#connect-codex">Set up Codex and review a finding <ArrowUpRight size={14}/></a></div>{copy.feedback}</div>}
+    {providers.error && !local && <Fault error={providers.error} retry={providers.refresh}/>}
+    {native && <><label className="field">Project API provider<select value={native.id} onChange={e=>setSource(e.target.value)}>
+      {projectOptions.map(p=><option key={p.id} value={p.id}>{p.label}{p.enabled?'':' · Unavailable'}</option>)}</select></label>
+      <p>{native.label} reviews the approved guide excerpts with your repository’s project key. The provider bills your project for the request.</p>
+      <ProviderCredential key={native.id+'/'+native.credential?.revision} base={base} item={native} changed={providers.refresh}/>
+      {native.enabled && <p className="help"><Link href={settings.replace('view=settings','view=usage')}>Manage workspace spending cap</Link></p>}
       {budget.error && <Fault error={budget.error} retry={budget.refresh}/>}</>}
-    {!admin ? <p>A repository administrator can start a review. Completed reviews appear below.</p> : source==='included'&&!s.enabled ?
-      <p>Included AI is unavailable on this deployment.</p> : !runId ?
+    {!local && (state.error ? <Fault error={state.error} retry={state.refresh}/> : !s ? <Loading>Loading AI review options…</Loading> :
+      !admin ? <p>A repository administrator can start a hosted review.</p> : source==='included'&&!s.enabled ?
+      <p>Included AI is unavailable on this deployment.</p> : native && !native.enabled ? null : !runId ?
       <div><p>Start with a read-only assessment to gather guide evidence. It uses no AI credits.</p>
         <Button onClick={onAssess} disabled={pending}>{pending?'Gathering repository evidence…':'Gather evidence for AI review'}</Button></div> :
       (source==='included'||native?.enabled)&&<ReviewForm key={runId+'/'+source+'/'+native?.credential?.revision} base={base} runId={runId} state={s}
-        native={native} available={remaining} published={()=>{state.refresh();budget.refresh()}} repository={repository}/>}
-    {admin && s.enabled && <ReviewSchedule base={base} owner={owner} models={s.models} policyLink={policyLink}/>}
-    <h3>Completed AI reviews</h3>{proposal.feedback}
+        native={native} available={remaining} published={()=>{state.refresh();budget.refresh()}} repository={repository}/>)}
+    {source==='included' && admin && s?.enabled && <ReviewSchedule base={base} owner={owner} models={s.models} policyLink={policyLink}/>}
+    {s && <><h3>Completed repository reviews</h3>{proposal.feedback}
     {!s.reviews.length && <Empty title="No AI reviews yet">Completed reviews and their cited findings will appear here.</Empty>}
     {s.reviews.map(r=><article className="review-excerpt" key={r.id}><h3>{s.models.find(m=>m.id===r.model_id)?.label ?? r.model_id} · {r.findings.length} {r.findings.length===1?'finding':'findings'}</h3>
-      <p className="help">{date(r.created_at)} · Commit {r.head_sha.slice(0,12)} · {r.billing_mode==='byok'?usd(r.cost_micro_usd??0)+' estimated provider charge':r.units+' included units'}</p>
-      {r.findings.map(f=><div className="inbox-item" key={f.id}><small>{f.kind==='editorial_question'?'Editorial question':'Suggested edit'}</small><h4>{f.summary}</h4><p>{f.recommendation}</p>{f.replacement && <><p>Suggested wording</p><blockquote>{f.replacement}</blockquote></>}
-        {admin && f.kind==='supported_edit' && f.original && f.replacement && <Button variant="outline" disabled={proposal.pending} onClick={()=>void proposal.execute(async()=>{
+      <p className="help">{date(r.created_at)} · Commit {r.head_sha.slice(0,12)} · {r.billing_mode==='byok'?usd(r.cost_micro_usd??0)+' estimated provider charge':r.units+' included '+(r.units===1?'credit':'credits')}</p>
+      {r.findings.map(f=><div className="inbox-item" key={f.id}><small>{f.kind==='editorial_question'?'Editorial question':'Suggested edit'}</small><h4>{f.summary}</h4><p>{f.recommendation}</p>{f.replacement && <>{f.original && <><p>Current wording</p><blockquote>{f.original}</blockquote></>}<p>Suggested wording</p><blockquote>{f.replacement}</blockquote></>}
+        {f.can_prepare_patch===false && f.kind==='supported_edit' && <p className="help">Edit this passage on GitHub. Automatic patches apply to ordinary Markdown prose.</p>}
+        {admin && f.can_prepare_patch!==false && f.kind==='supported_edit' && f.original && f.replacement && <Button variant="outline" disabled={proposal.pending} onClick={()=>void proposal.execute(async()=>{
           const prepared=await api<Model<'Proposal'>>(base+'/inference/reviews/'+encodeURIComponent(r.id)+'/findings/'+encodeURIComponent(f.id)+'/proposal',
             {method:'POST',body:{run_id:r.run_id,expected_head_sha:r.head_sha}})
           navigate(proposalsLink+'&proposal='+encodeURIComponent(prepared.id))
         })}>Prepare patch for review</Button>}
         {[f.documentation,f.source].map((e,i)=><p key={i}><a className="text-link" href={evidenceLink(repository,r.head_sha,e.path,'L'+e.line)} target="_blank" rel="noreferrer">{i===0?'Guide':e.kind==='documentation'?'Related guide':'Source'} · {e.path} · L{e.line}</a></p>)}</div>)}
-    </article>)}
-    {admin && <div className="actions-section"><h3>Reference-signature advice</h3><p>Use a separate OpenAI project for optional reference-signature advice. Your provider bills that project.</p>
-      <Link className="text-link" href={settings}>Manage provider keys</Link> · <Link className="text-link" href={access}>Repository processing consent</Link></div>}
+    </article>)}</>}
   </section>
 }

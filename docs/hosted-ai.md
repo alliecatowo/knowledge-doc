@@ -26,3 +26,25 @@ Set an `AI` binding and `HOSTED_AI_ENABLED=true` on each intended Worker. Use a 
 Keep model credentials, raw excerpts and provider responses out of application logs. Use a controlled synthetic repository for end-to-end verification. A hand-built test response exercises the contract without establishing provider availability. A real hosted verification should record the model, the result status and the usage debit, with private content excluded.
 
 [Cloudflare Agents SDK model provider](https://developers.cloudflare.com/agents/models/ai-sdk/) · [Workers AI data usage](https://developers.cloudflare.com/workers-ai/platform/data-usage/)
+
+## Recurring editorial draft pull requests
+
+A scheduled review normally delivers findings for a maintainer to inspect. A workspace owner with GitHub repository administration rights can authorize a scheduled writer for one qualified category of ordinary Markdown how-to guides. The effective, committed policy must set all three options below. Activate that policy for repository maintenance, then select the draft pull request disclosure in **Recurring AI reviews**. The expiry and attempt limit apply to this authorization. Existing authorizations continue to produce reviews only.
+
+```yaml
+inference:
+  enabled: true
+pull_requests:
+  maintenance: true
+  scheduled_ai_drafts: true
+```
+
+The service considers a draft only when a scheduled review returns exactly one supported edit. It verifies the cited documentation and supporting blob against the assessed commit, re-reads the target guide, validates its original prose, and applies repository path and patch limits. It uses the ordinary proposal outbox and creates at most one open managed PR per repository. Other findings remain available for manual review. The writer checks the owner, grant, deadline, branch, generation, qualification and policy again before changing GitHub. Revoke the recurring authorization from the repository. An existing PR remains under its normal GitHub review rules.
+
+### Qualification for unattended editorial patches
+
+The founder's publication policy requires independent measured evidence before a semantic finding can go directly to a draft PR. The optional `SCHEDULED_DRAFT_QUALIFICATION` Worker binding identifies an operator-approved, held-out evaluation of the deployed release and exact Workers AI model. Shipments have no qualification by default. Changing the release, model, report or approved repository policy requires a fresh draft-specific authorization.
+
+Use a clean frozen release, independently labeled how-to cases, recorded denominators and confidence intervals. Evaluate the actual hosted editorial pipeline and archive the report privately. The qualification object contains the full `release` Git SHA, `model` provider ID, `category: "semantic/how_to"`, the report's `report_sha256`, and `independent_holdout: true`. For `finding_precision` and `introduced_claim_support`, supply integer `numerator` and `denominator` from that evaluation. For `protected_edits`, `tenant_leaks` and `instruction_attacks`, provide integer `cases` and `failures`. The runtime requires at least 95% precision, 98% claim support and zero failures on all three measured boundary suites. A missing or inapplicable qualification leaves the scheduled review and manual proposal flow available. The operator is responsible for the evaluation's provenance and sample adequacy.
+
+The [hosted editorial scorecard](quality-review-format.md#qualify-a-hosted-editorial-release) freezes the case selection and model, joins actual hosted receipts to the independent labels, computes the gate metrics and writes an eligible qualification object for operator review.

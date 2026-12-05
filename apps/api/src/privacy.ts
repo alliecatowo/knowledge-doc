@@ -1,7 +1,7 @@
 import type { Hono } from "hono";
 import { authorizeRepo, requireMember } from "./access";
 import { body } from "./input";
-import { hostedInboxReviews } from "./hosted-inference";
+import { retainedInboxReviews } from "./hosted-inference";
 import { getArtifact } from "./runs";
 import { cancelBillingForDeletion } from "./billing";
 import {
@@ -17,6 +17,7 @@ import {
   type Run,
 } from "./types";
 const ws = "/api/v1/workspaces/:workspaceId";
+const expiredExport = () => new Fault(410, "ARTIFACT_EXPIRED", "Request a fresh export.");
 type DataJob = {
   id: string;
   workspace_id: string;
@@ -56,20 +57,23 @@ export async function exportWorkspace(env: Bindings, jobId: string) {
   ).all<{ id: string }>();
   const included: string[] = [],
     records: unknown[] = [];
+  let expires = Date.now() + 3600000;
   if (j.include_source) {
     for (const row of repos.results) {
       const r = await authorizeRepo(env, j.workspace_id, row.id, j.actor_id);
       const recent = await sql(
         env.DB,
-        "SELECT * FROM run WHERE repository_id=? AND expires_at>? AND artifact_key IS NOT NULL ORDER BY created_at DESC LIMIT 1",
-        r.id,
+        "SELECT * FROM run WHERE workspace_id=? AND repository_id=? AND generation=? AND expires_at>? AND artifact_key IS NOT NULL ORDER BY created_at DESC,id DESC LIMIT 1",
+        r.workspace_id, r.id, r.generation,
         Date.now(),
       ).first<Run>();
+      const ai = await retainedInboxReviews(env, r);
+      expires = Math.min(expires, recent?.expires_at ?? expires, ai.expires ?? expires);
       included.push(r.id);
       records.push({
-        repository: { id: r.id, full_name: r.full_name },
+        repository: { id: r.id, full_name: r.full_name, generation: r.generation },
         latest_assessment: recent ? await getArtifact(env, recent) : null,
-        ai_reviews: await hostedInboxReviews(env,r),
+        ai_reviews: ai.reviews,
       });
       if (JSON.stringify(records).length > 2_000_000)
         throw new Fault(
@@ -79,9 +83,10 @@ export async function exportWorkspace(env: Bindings, jobId: string) {
         );
     }
   }
-  const expires = Date.now() + 3600000;
+  if (expires <= Date.now()) throw expiredExport();
+  const exportKey = j.workspace_id + "/exports/" + j.id;
   await env.ARTIFACTS.put(
-    j.workspace_id + "/exports/" + j.id,
+    exportKey,
     JSON.stringify({
       schema_version: 1,
       created_at: now(),
@@ -91,12 +96,18 @@ export async function exportWorkspace(env: Bindings, jobId: string) {
     }),
     { customMetadata: { expires: String(expires) } },
   );
-  await sql(
+  const saved = await sql(
     env.DB,
-    "UPDATE data_job SET status='succeeded',expires_at=? WHERE id=?",
-    expires,
-    j.id,
+    `UPDATE data_job SET status='succeeded',expires_at=? WHERE id=? AND workspace_id=? AND ?>?
+    AND EXISTS(SELECT 1 FROM workspace w JOIN membership m ON w.id=m.workspace_id WHERE w.id=data_job.workspace_id
+      AND w.status='active' AND m.user_id=data_job.actor_id AND m.role='owner' AND m.status='active'
+      AND NOT EXISTS (SELECT 1 FROM deletion_tombstone t WHERE t.workspace_id=w.id))`,
+    expires, j.id, j.workspace_id, expires, Date.now(),
   ).run();
+  if (!saved.meta.changes) {
+    await env.ARTIFACTS.delete(exportKey);
+    throw expiredExport();
+  }
 }
 export async function purgeWorkspace(env: Bindings, workspace: string) {
   const tombstone = await sql(
@@ -219,13 +230,21 @@ export function registerPrivacy(app: Hono<Service>) {
         c.req.param("jobId"),
       ).first<DataJob>();
     if (!j) throw denied();
-    if (j.status !== "succeeded" || !j.expires_at || j.expires_at < Date.now())
-      throw new Fault(410, "ARTIFACT_EXPIRED", "Request a fresh export.");
+    if (j.status !== "succeeded" || !j.expires_at || j.expires_at <= Date.now()) throw expiredExport();
     const obj = await c.env.ARTIFACTS.get(m.workspace_id + "/exports/" + j.id);
     if (!obj) throw denied();
-    const data = await obj.json<{ repository_ids: string[] }>();
-    for (const repo of data.repository_ids)
-      await authorizeRepo(c.env, m.workspace_id, repo, m.user_id);
+    const data = await obj.json<{
+      repository_ids: string[];
+      repositories: { repository: { id: string; generation?: number } }[];
+    }>();
+    const grants = new Map(data.repositories.map(({ repository }) => [repository.id, repository.generation]));
+    if ((!j.include_source && grants.size > 0) || grants.size !== data.repository_ids.length) throw expiredExport();
+    for (const id of data.repository_ids) {
+      const fresh = await authorizeRepo(c.env, m.workspace_id, id, m.user_id);
+      if (fresh.generation !== grants.get(id)) throw expiredExport();
+    }
+    if (grants.size) await requireMember(c, ["owner"]);
+    if (j.expires_at <= Date.now()) throw expiredExport();
     c.header(
       "Content-Disposition",
       'attachment; filename="workspace-export.json"',

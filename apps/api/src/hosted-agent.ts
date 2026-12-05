@@ -25,6 +25,8 @@ export async function editWithEvidence(
   const provider = createAI({
     binding, collectLog: false, skipCache: true, retries: { maxAttempts: 1 }, requestTimeoutMs: 45000,
   })
+  // Gemma's thinking output shares the short completion budget with the editor's JSON.
+  const languageModel = provider(model.model, model.id === 'gemma' ? {chatTemplateKwargs: {enable_thinking: false}} : undefined)
   const pageIds = [...new Set(passages.filter(p => p.kind === 'documentation').map(p => p.path))]
   const deadline = AbortSignal.timeout(65000)
   let requestedPage: number | undefined
@@ -48,7 +50,7 @@ export async function editWithEvidence(
       .map(({id,line,excerpt}) => ({id,line,excerpt}))
   }
   const editor = new ToolLoopAgent({
-    id: 'documentation-editor', model: provider(model.model),
+    id: 'documentation-editor', model: languageModel,
     instructions: system + ' If reading the guide in order would help, request it with pagePassages. Otherwise return your findings.',
     tools: { pagePassages: tool({
       description: 'Read the approved passages from a guide in page order.',
@@ -77,7 +79,7 @@ export async function editWithEvidence(
   }
   await onBeforeModelCall?.()
   const final = await generateText({
-    model:provider(model.model), system,
+    model:languageModel, system,
     prompt:JSON.stringify({review:JSON.parse(prompt),requested_page:requestedPage ? readPage(requestedPage) : [],...(related.length ? {related_passages:compact(related)} : {})}),
     output:Output.object({schema:findingSchema}), maxOutputTokens:900, maxRetries:0, temperature:0, abortSignal:deadline,
   })

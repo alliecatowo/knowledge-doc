@@ -176,7 +176,9 @@ export function PolicyEditor({base, policy, onQueued}: {
 export function PublicationReadiness({ base, proposal }: { base: string; proposal: Model<'Proposal'> }) {
   const [visibility, setVisibility] = useState('private'),
     [consent, setConsent] = useState(false),
-    [report, setReport] = useState<Model<'PublishingReadiness'>>()
+    [report, setReport] = useState<Model<'PublishingReadiness'>>(),
+    [target, setTarget] = useState(''),
+    [approvedPlan, setApprovedPlan] = useState('')
   const action = useAction()
   return (
     <section className="actions-section">
@@ -193,6 +195,8 @@ export function PublicationReadiness({ base, proposal }: { base: string; proposa
             setVisibility(e.target.value)
             setConsent(false)
             setReport(undefined)
+            setTarget('')
+            setApprovedPlan('')
           }}
         >
           <option value="private">Private site</option>
@@ -200,7 +204,7 @@ export function PublicationReadiness({ base, proposal }: { base: string; proposa
         </select>
       </label>
       <label className="check-field">
-        <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} />I intend
+        <input type="checkbox" checked={consent} onChange={(e) => {setConsent(e.target.checked);setReport(undefined);setApprovedPlan('')}} />I intend
         this site to be {visibility} on GitHub Pages.
       </label>
       <Button
@@ -219,6 +223,8 @@ export function PublicationReadiness({ base, proposal }: { base: string; proposa
               },
             })
             setReport(readiness)
+            setTarget('')
+            setApprovedPlan('')
           })
         }
       >
@@ -229,10 +235,24 @@ export function PublicationReadiness({ base, proposal }: { base: string; proposa
         <div className="side-note">
           <BookOpen size={17} />
           <div>
-            <strong>{report.ready ? 'Publication requirements met' : 'Manual publication steps'}</strong>
+            <strong>{report.public_url ? 'Verified GitHub Pages deployment' : report.plan ? 'Review the public deployment' : 'Publication status and next steps'}</strong>
+            {report.plan && <p>Target <code>{report.plan.url}</code> · Commit <code>{report.plan.commit}</code></p>}
             {report.instructions.map((step, i) => (
               <p key={i}>{step}</p>
             ))}
+            {report.public_url && <a href={report.public_url}>Open the verified site</a>}
+            {report.plan && <>
+              <details><summary>Files to publish ({report.plan.files.length})</summary><ul>{report.plan.files.map(path=><li key={path}><code>{path}</code></li>)}</ul></details>
+              <label className="field">Type {report.plan.repository} to confirm the destination<input value={target} onChange={e=>setTarget(e.target.value)}/></label>
+              <label className="check-field"><input type="checkbox" checked={approvedPlan===report.plan.digest} onChange={e=>setApprovedPlan(e.target.checked ? report.plan!.digest : '')}/>I approve public publication of this branch, future updates and the stated GitHub plan terms.</label>
+              <Button disabled={action.pending || target!==report.plan.repository || approvedPlan!==report.plan.digest} onClick={()=>void action.execute(async()=>{
+                const updated=await api<Model<'PublishingReadiness'>>(base+'/publishing/pages',{method:'POST',body:{
+                  proposal_id:proposal.id,proposal_digest:proposal.proposal_digest,destination:'github_pages',visibility:'public',
+                  explicit_visibility_consent:true,plan_digest:approvedPlan,confirm_repository:target,accept_public_branch_and_cost:true,
+                }})
+                setReport(updated);setTarget('');setApprovedPlan('')
+              })}>Publish public GitHub Pages site</Button>
+            </>}
           </div>
         </div>
       )}

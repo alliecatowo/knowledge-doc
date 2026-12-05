@@ -128,10 +128,10 @@ export const human = (value: string) => value.replaceAll('_', ' ')
 export const date = (iso: string) =>
   new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso))
 
-export async function signInWithGitHub() {
+export async function signInWithGitHub(workspaceSearch = new URLSearchParams()) {
   const result = await api<{ url: string }>('/api/auth/sign-in/social', {
     method: 'POST',
-    body: { provider: 'github', callbackURL: location.origin + '/workspace' },
+    body: { provider: 'github', callbackURL: location.origin + '/workspace' + (workspaceSearch.size ? '?' + workspaceSearch : '') },
   })
   location.assign(safeExternal(result.url, ['github.com']))
 }

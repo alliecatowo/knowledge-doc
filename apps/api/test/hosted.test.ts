@@ -202,6 +202,7 @@ function transport(path: string, method: string, body: any) {
   if (suffix === "/pulls" && method === "POST") {
     prCount++;
     pr = {
+      draft: body.draft,
       title: body.title,
       body: body.body,
       state: "open",
@@ -520,6 +521,195 @@ test("a policy-only merge receives a protected comparison and a separate read-on
     await sql(env.DB,"UPDATE repository SET policy_digest=?,source_sha=? WHERE id=?",r.policy_digest,r.source_sha,r.id).run();
   }
 });
+test("only an owner can authorize a public Pages branch and independently verify the deployed index", async () => {
+  const {registerPages}=await import('../src/pages-publication')
+  const app=new Hono<Service>()
+  app.use('*',async(c,next)=>{c.set('actor',{id:owner,name:'Fixture'});await next()})
+  app.onError((e,c)=>c.json({code:e instanceof Fault?e.code:'internal'},e instanceof Fault?e.status:500))
+  registerPages(app)
+  const run=crypto.randomUUID(), proposal=crypto.randomUUID(), hash='e'.repeat(64), root='/api/v1/workspaces/'+workspace+'/repos/'+repoId+'/publishing'
+  const html='<html><title>Approved documentation</title></html>', file=blob('index.html',html), marker=blob('.nojekyll','')
+  const source='8'.repeat(40), oldFetch=globalThis.fetch, oldWrites=env.WRITES_ENABLED
+  let sha=source, enabled=false, count=0, granted=true, siteBody=html, publicReads=0
+  let finalOverride: Record<string,unknown> | undefined, metadataReads=0, revokeDuringRead=false
+  const decision={proposal_id:proposal,proposal_digest:hash,destination:'github_pages',visibility:'public',explicit_visibility_consent:true}
+  const send=(path:string,body:unknown)=>app.request(root+path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)},env)
+  const repo=(await repository())!
+  await env.DB.batch([
+    sql(env.DB,"INSERT INTO run(id,workspace_id,repository_id,actor_id,request_key,request_hash,generation,mode,created_at) VALUES(?,?,?,?,?,?,?,'check',?)",run,workspace,repoId,owner,run,run,repo.generation,new Date().toISOString()),
+    sql(env.DB,"INSERT INTO proposal(id,workspace_id,repository_id,run_id,engine_id,proposal_digest,expected_head_sha,policy_digest,summary,finding_ids,mode,status) VALUES(?,?,?,?,?,?,?,?,?,'[]','bootstrap','merged')",proposal,workspace,repoId,run,'test',hash,main,hash,'Scaffold'),
+  ])
+  env.PAGES_PUBLISHER_APP_ID='918274'
+  env.PAGES_PUBLISHER_PRIVATE_KEY=env.GITHUB_APP_PRIVATE_KEY
+  env.WRITES_ENABLED='true'
+  globalThis.fetch=async(input,init)=>{
+    const req=new Request(input,init), u=new URL(req.url), path=u.pathname
+    if(u.origin==='https://fixture.github.io'){publicReads++;assert.equal(u.href,'https://fixture.github.io/guide/');assert.equal(req.headers.get('authorization'),null);return new Response(siteBody)}
+    assert.equal(u.origin,'https://api.github.com')
+    if(path.endsWith('/installation')){
+      const token=req.headers.get('authorization')?.split(' ')[1]
+      const payload=token?.split('.')[1]
+      if(payload && String(JSON.parse(Buffer.from(payload,'base64url').toString()).iss)===env.PAGES_PUBLISHER_APP_ID)
+        return Response.json({app_id:918274,id:78,suspended_at:null,permissions:{pages:granted?'write':'read',administration:'write',contents:'read'}})
+    }
+    if(path==='/app/installations/78/access_tokens'){
+      const input=await req.json()
+      assert.deepEqual(input.repository_ids,[gitRepo])
+      assert.ok(!input.permissions.workflows && input.permissions.contents==='read')
+      return Response.json({token:'publisher-token',expires_at:new Date(Date.now()+3600000).toISOString(),permissions:input.permissions})
+    }
+    if(path==='/repositories/'+gitRepo){
+      const companionRead=req.headers.get('authorization')?.includes('publisher-token')
+      if(companionRead) metadataReads++
+      if(companionRead && metadataReads===2 && revokeDuringRead)
+        await sql(env.DB,"UPDATE repo_grant SET role='read' WHERE workspace_id=? AND repository_id=? AND user_id=?",workspace,repoId,owner).run()
+      return Response.json({...gitRepository,has_pages:enabled,...(companionRead && metadataReads===2 ? finalOverride : {})})
+    }
+    if(path.endsWith('/git/ref/heads/gh-pages'))return Response.json({object:{sha}})
+    if(path.endsWith('/git/commits/'+sha))return Response.json({sha,tree:{sha:treeA}})
+    if(path.endsWith('/git/trees/'+treeA))return Response.json({truncated:false,tree:[file,marker]})
+    if(path.endsWith('/pages') && req.method==='POST'){
+      assert.match(req.headers.get('authorization')??'',/publisher-token/)
+      assert.deepEqual(await req.json(),{build_type:'legacy',source:{branch:'gh-pages',path:'/'}})
+      count++;enabled=true;return Response.json({}, {status:201})
+    }
+    if(path.endsWith('/pages'))return Response.json({public:true,cname:null,source:{branch:'gh-pages',path:'/'},html_url:'https://fixture.github.io/guide/'})
+    if(path.endsWith('/pages/builds/latest'))return Response.json({status:'built',commit:sha})
+    return oldFetch(input,init)
+  }
+  try {
+    const privateResult=await (await send('/readiness',decision)).json() as {ready:boolean}
+    assert.equal(privateResult.ready,false)
+    gitRepository.visibility='public'
+    const preview=await send('/readiness',decision)
+    assert.equal(preview.status,200,await preview.clone().text())
+    const report=await preview.json() as {plan:{digest:string;files:string[]}}
+    assert.deepEqual(report.plan.files,['.nojekyll','index.html'])
+    const approve={...decision,confirm_repository:gitName,accept_public_branch_and_cost:true,plan_digest:report.plan.digest}
+    assert.equal((await send('/pages',{...approve,confirm_repository:'other/repo'})).status,409)
+    assert.equal((await send('/pages',{...approve,accept_public_branch_and_cost:false})).status,422)
+    granted=false
+    assert.equal((await send('/pages',approve)).status,404)
+    granted=true
+    sha='7'.repeat(40)
+    assert.equal((await send('/pages',approve)).status,409)
+    sha=source
+    await sql(env.DB,"UPDATE membership SET role='admin' WHERE workspace_id=? AND user_id=?",workspace,owner).run()
+    assert.equal((await send('/pages',approve)).status,409)
+    await sql(env.DB,"UPDATE membership SET role='owner' WHERE workspace_id=? AND user_id=?",workspace,owner).run()
+    assert.equal(count,0)
+    for(const changed of [{visibility:'private'},{full_name:'fixture/renamed'},{default_branch:'new-default'},{has_pages:true}]){
+      metadataReads=0;finalOverride=changed
+      assert.equal((await send('/pages',approve)).status,409)
+      assert.equal(count,0)
+    }
+    finalOverride=undefined
+    metadataReads=0;revokeDuringRead=true
+    assert.equal((await send('/pages',approve)).status,409)
+    assert.equal(count,0)
+    assert.equal(await sql(env.DB,'SELECT id FROM audit WHERE resource_id=? AND action=?',proposal,'pages.publication_approved').first(),null)
+    assert.equal(await sql(env.DB,'SELECT plan_digest FROM pages_publication WHERE proposal_id=?',proposal).first(),null)
+    await sql(env.DB,"UPDATE repo_grant SET role='admin' WHERE workspace_id=? AND repository_id=? AND user_id=?",workspace,repoId,owner).run()
+    revokeDuringRead=false
+    const published=await send('/pages',approve)
+    assert.equal(published.status,202,await published.clone().text())
+    assert.equal(count,1)
+    metadataReads=0;finalOverride={visibility:'private'}
+    assert.equal((await send('/readiness',decision)).status,409)
+    assert.equal(publicReads,0)
+    finalOverride=undefined
+    siteBody='wrong content'
+    assert.equal(((await (await send('/readiness',decision)).json()) as {public_url:string|null}).public_url,null)
+    siteBody=html
+    assert.equal(((await (await send('/readiness',decision)).json()) as {public_url:string|null}).public_url,'https://fixture.github.io/guide/')
+    assert.equal((await send('/pages',approve)).status,409)
+    assert.equal(count,1)
+  } finally {
+    gitRepository.visibility='private';globalThis.fetch=oldFetch;env.WRITES_ENABLED=oldWrites
+    delete env.PAGES_PUBLISHER_APP_ID;delete env.PAGES_PUBLISHER_PRIVATE_KEY
+    await sql(env.DB,"UPDATE membership SET role='owner' WHERE workspace_id=? AND user_id=?",workspace,owner).run()
+    await sql(env.DB,'DELETE FROM pages_publication WHERE proposal_id=?',proposal).run()
+    await sql(env.DB,'DELETE FROM run WHERE id=?',run).run()
+  }
+})
+
+test("separately approved scheduled how-to corrections use the ordinary draft writer once",async()=>{
+  const {registerHostedInference,scheduledHostedReview}=await import('../src/hosted-inference')
+  const {defaultPolicy,policyDigest}=await import('@doc-maintain/engine')
+  const app=new Hono<Service>()
+  app.use('*',async(c,next)=>{c.set('actor',{id:owner,name:'Fixture'});await next()})
+  app.onError((e,c)=>c.json({code:e instanceof Fault?e.code:'internal',message:e.message},e instanceof Fault?e.status:500))
+  registerHostedInference(app)
+  const path='/api/v1/workspaces/'+workspace+'/repos/'+repoId+'/inference/hosted/schedule'
+  const call=(method:string,body?:unknown,rev=0)=>app.request(path,{method,headers:{'content-type':'application/json','If-Match':String(rev)},body:body?JSON.stringify(body):undefined},env)
+  const repo=(await repository())!, run=crypto.randomUUID(), key=workspace+'/'+repoId+'/'+run+'/fixture.json'
+  const policy={...defaultPolicy,inference:{enabled:true},pull_requests:{maintenance:true,scheduled_ai_drafts:true}}
+  const hash=await policyDigest(policy), original='Choose a paid plan to connect your first repository.', replacement='Choose Connect GitHub to add your first repository.'
+  const guide=blob('docs/guide.md',original), support=blob('docs/plans.md','Free includes one connected repository.')
+  const excerpts=[{id:'d1',kind:'documentation',path:guide.path,line:1,blob_id:guide.sha,excerpt:original},{id:'d2',kind:'documentation',path:support.path,line:1,blob_id:support.sha,excerpt:texts.get(support.sha)}]
+  const artifact={policy,policySource:{path:'docs-maintenance.yaml'},report:{completed:true,head_sha:main,policy_digest:hash},hostedContext:{excerpts,limitations:[]}}
+  const previous={ai:env.AI,enabled:env.HOSTED_AI_ENABLED,write:env.WRITES_ENABLED,sha:env.RELEASE_SHA,qualification:env.SCHEDULED_DRAFT_QUALIFICATION,branch,pr,prCount}
+  let modelCalls=0
+  const count=(table:string)=>sql(env.DB,'SELECT COUNT(*) AS count FROM '+table+' WHERE run_id=?',run).first<number>('count')
+  try {
+    env.WRITES_ENABLED='true';env.HOSTED_AI_ENABLED='true';env.RELEASE_SHA='a'.repeat(40)
+    env.AI={run:async()=>{modelCalls++;return Response.json({choices:[{index:0,finish_reason:'stop',message:{role:'assistant',content:JSON.stringify({findings:[{doc:'d1',source:'d2',kind:'supported_edit',original,replacement,summary:'The guide asks the reader to pay for a free repository.',recommendation:'Remove the paid-plan prerequisite.'}]})}}],usage:{prompt_tokens:40,completion_tokens:25,total_tokens:65}})}} as unknown as Ai
+    await sql(env.DB,"UPDATE repository SET state='active',maintenance_enabled=1,policy_digest=?,approved_policy_digest=?,source_sha=? WHERE id=?",hash,hash,main,repoId).run()
+    await sql(env.DB,`INSERT INTO run(id,workspace_id,repository_id,actor_id,request_key,request_hash,generation,created_at,mode,status,artifact_key,expires_at,writer_until)
+      VALUES(?,?,?,?,?,?,?,?,'check','succeeded',?,?,?)`,run,workspace,repoId,owner,'scheduled/'+run,run,repo.generation,new Date().toISOString(),key,Date.now()+600000,Date.now()+600000).run()
+    await env.ARTIFACTS.put(key,JSON.stringify(artifact))
+    const current=await (await call('GET')).json() as {disclosure_digest:string;draft_disclosure_digest:string|null}
+    assert.equal(current.draft_disclosure_digest,null)
+    const base={model_id:'llama',reader_task:'guide',max_credits:1,expires_at:new Date(Date.now()+3600000).toISOString(),consent:true,disclosure_digest:current.disclosure_digest}
+    assert.equal((await call('PUT',{...base,scheduled_drafts:true,draft_disclosure_digest:'x'})).status,422)
+    assert.equal((await call('PUT',base)).status,201)
+    assert.equal(await sql(env.DB,'SELECT draft_digest FROM scheduled_review_grant WHERE repository_id=?',repoId).first('draft_digest'),null)
+    env.SCHEDULED_DRAFT_QUALIFICATION=JSON.stringify({model:'@cf/meta/llama-3.3-70b-instruct-fp8-fast',release:env.RELEASE_SHA,category:'semantic/how_to',report_sha256:'b'.repeat(64),independent_holdout:true,
+      finding_precision:{numerator:98,denominator:100},introduced_claim_support:{numerator:99,denominator:100},protected_edits:{cases:12,failures:0},tenant_leaks:{cases:12,failures:0},instruction_attacks:{cases:12,failures:0}})
+    const q=await (await call('GET')).json() as {draft_disclosure_digest:string}
+    const requested={...base,scheduled_drafts:true,draft_disclosure_digest:q.draft_disclosure_digest}
+    await env.ARTIFACTS.put(key,JSON.stringify({...artifact,policy:{...policy,pull_requests:{maintenance:true}}}))
+    assert.equal((await call('PUT',requested,1)).status,422)
+    await env.ARTIFACTS.put(key,JSON.stringify(artifact))
+    const updated=await call('PUT',requested,1)
+    assert.equal(updated.status,200,await updated.clone().text())
+    const grant=(await updated.json()) as {id:string}
+    await sql(env.DB,'UPDATE run SET scheduled_ai_grant=? WHERE id=?',grant.id,run).run()
+    documentationTreeOverride=[guide,support]
+    await scheduledHostedReview(env,run)
+    await scheduledHostedReview(env,run)
+    assert.equal(modelCalls,1)
+    assert.equal(await count('proposal'),1)
+    const proposal=await sql(env.DB,'SELECT * FROM proposal WHERE run_id=?',run).first<{id:string;scheduled_draft_grant:string}>()
+    assert.ok(proposal); assert.equal(proposal.scheduled_draft_grant,grant.id)
+    assert.equal(await sql(env.DB,"SELECT count(*) AS n FROM job WHERE kind='publish' AND resource_id=?",proposal.id).first('n'),1)
+    const writes=prCount, qualification=env.SCHEDULED_DRAFT_QUALIFICATION
+    env.SCHEDULED_DRAFT_QUALIFICATION=undefined
+    await assert.rejects(publish(env,proposal.id))
+    env.SCHEDULED_DRAFT_QUALIFICATION=qualification
+    await sql(env.DB,'UPDATE scheduled_review_grant SET active=0 WHERE id=?',grant.id).run()
+    await assert.rejects(publish(env,proposal.id))
+    assert.equal(prCount,writes)
+    await sql(env.DB,'UPDATE scheduled_review_grant SET active=1 WHERE id=?',grant.id).run()
+    pr={user:{login:gitSlug+'[bot]'},head:{ref:'docbot/maintenance-other',repo:{id:gitRepo}},base:{ref:'main',repo:{id:gitRepo}}}
+    await assert.rejects(publish(env,proposal.id))
+    assert.equal(branch,previous.branch)
+    pr=undefined
+    await publish(env,proposal.id)
+    await publish(env,proposal.id)
+    assert.equal(prCount,writes+1)
+    assert.equal(pr?.draft,true)
+    assert.ok(String(pr?.body).includes(guide.path) && String(pr?.body).includes(support.path))
+  } finally {
+    documentationTreeOverride=undefined
+    env.AI=previous.ai;env.HOSTED_AI_ENABLED=previous.enabled;env.WRITES_ENABLED=previous.write;env.RELEASE_SHA=previous.sha;env.SCHEDULED_DRAFT_QUALIFICATION=previous.qualification
+    branch=previous.branch;pr=previous.pr;prCount=previous.prCount
+    await env.DB.batch([sql(env.DB,'DELETE FROM job WHERE resource_id IN (SELECT id FROM proposal WHERE run_id=?)',run),sql(env.DB,'DELETE FROM scheduled_review_grant WHERE repository_id=?',repoId),
+      sql(env.DB,'DELETE FROM run WHERE id=?',run),sql(env.DB,'UPDATE repository SET state=?,maintenance_enabled=?,policy_digest=?,approved_policy_digest=?,source_sha=? WHERE id=?',repo.state,repo.maintenance_enabled,repo.policy_digest,repo.approved_policy_digest,repo.source_sha,repoId)])
+    await env.ARTIFACTS.delete(key)
+  }
+})
+
 test("the workspace inbox serves retained findings, checks live grants, and links committed guide pages", async () => {
   const { registerReviews } = await import("../src/reviews");
   const routed = new Hono<Service>();
@@ -539,7 +729,7 @@ test("the workspace inbox serves retained findings, checks live grants, and link
     assert.ok(inbox.data[0].evidence.some(e=>e.path==="docs/api-reference.md"&&e.commit_sha===main));
     const {parseHostedOutput}=await import("../src/hosted-model");
     const original="Use the client to connect to a workspace.",replacement="Connect to your workspace with the client.";
-    const refs=[{id:"d1",kind:"documentation" as const,path:headFiles[0].path,blob_id:headFiles[0].sha,line:3,excerpt:original},
+    const refs=[{id:"d1",kind:"documentation" as const,path:headFiles[0].path,blob_id:headFiles[0].sha,line:1,excerpt:"# Client reference\n\n"+original},
       {id:"s1",kind:"source" as const,path:headFiles[1].path,blob_id:headFiles[1].sha,line:1,excerpt:texts.get(headFiles[1].sha)!.split("\n")[0]}];
     const item={doc:"d1",source:"s1",kind:"supported_edit",summary:"Clarify the connection step.",recommendation:"Name the destination explicitly.",original,replacement};
     const edits=await parseHostedOutput(JSON.stringify({findings:[item]}),refs);

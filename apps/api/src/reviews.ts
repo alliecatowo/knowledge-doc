@@ -1,3 +1,4 @@
+import { registerPages } from "./pages-publication";
 import type { Hono } from "hono";
 import { createTwoFilesPatch, FILE_HEADERS_ONLY } from "diff";
 import { policyDiagnostics, stringifyPolicy } from "@doc-maintain/engine";
@@ -290,30 +291,7 @@ export function registerReviews(app: Hono<Service>) {
       202,
     );
   });
-  app.post(rr + "/publishing/readiness", async (c) => {
-    const r = await requireRepo(c, "admin"),
-      b = await body(c, "PublishingDecision"),
-      p = await findProposal(c.env, r, b.proposal_id);
-    if (p.mode !== "bootstrap" || p.proposal_digest !== b.proposal_digest)
-      throw stale();
-    if (!b.explicit_visibility_consent)
-      throw new Fault(
-        403,
-        "PUBLISHING_NOT_AUTHORIZED",
-        "Confirm the intended site visibility before preparing publication.",
-      );
-    return c.json({
-      ready: false,
-      requires_extra_permissions: ["Pages", "Administration", "Workflows"],
-      public_url: null,
-      instructions: [
-        "Review and merge the scaffold PR.",
-        "Confirm the repository and the hosting plan support the selected site visibility.",
-        "Install a reviewed workflow for the selected site generator and configure GitHub Pages in repository Settings.",
-        "Verify the deployed URL and its access controls.",
-      ],
-    });
-  });
+  registerPages(app);
   app.get(rr + "/activation", async (c) => {
     const r = await requireRepo(c);
     return c.json(activation(r, await defaultScheduleFor(c.env, r.workspace_id), c.env.DEPLOYMENT_MODE === "selfhost"));

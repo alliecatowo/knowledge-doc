@@ -6692,6 +6692,130 @@
         }
       }
     },
+    "/webhooks/github-marketplace": {
+      "post": {
+        "operationId": "receiveGitHubMarketplaceWebhook",
+        "summary": "Receive a signed GitHub Marketplace Free-plan delivery",
+        "description": "Uses a dedicated signing secret to record Free-listing lifecycle metadata. This endpoint cannot change workspace billing or repository authorization.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "X-Hub-Signature-256",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^sha256=[0-9a-f]{64}$"
+            }
+          },
+          {
+            "name": "X-GitHub-Delivery",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 100
+            }
+          },
+          {
+            "name": "X-GitHub-Event",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ping",
+                "marketplace_purchase"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "description": "GitHub event verified over its exact request bytes."
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Authenticated delivery durably recorded or already accepted.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid signature.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Marketplace receiver disabled.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Delivery ID already identifies a different event.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Body exceeds 128 KiB.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid webhook routing or payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Marketplace receiver configuration incomplete.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/webhooks/stripe": {
       "post": {
         "operationId": "receiveStripeWebhook",
@@ -9504,6 +9628,137 @@
           }
         }
       }
+    },
+    "/api/v1/workspaces/{workspaceId}/repos/{repoId}/publishing/pages": {
+      "post": {
+        "operationId": "publishApprovedPagesSite",
+        "summary": "Enable a separately authorized Pages site on the approved public repository",
+        "description": "Enforce current workspace, repository, installation and capability authorization. No cross-tenant existence disclosure.",
+        "x-required-capability": "workspace.owner + repo.admin",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "repoId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 200
+            },
+            "description": "Workspace+operation scoped; same key/different request hash returns 409."
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not authorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable in this scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or stale revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid or unsupported input.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate/quota/budget limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency temporarily unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishingReadiness"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PagesPublishApproval"
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -11374,6 +11629,40 @@
               "null"
             ],
             "maxLength": 2000
+          },
+          "plan": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "digest",
+              "repository",
+              "commit",
+              "files",
+              "url"
+            ],
+            "properties": {
+              "digest": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "repository": {
+                "type": "string"
+              },
+              "commit": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{40}$"
+              },
+              "files": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 200
+              },
+              "url": {
+                "type": "string"
+              }
+            }
           }
         },
         "required": [
@@ -12229,6 +12518,10 @@
             ],
             "maxLength": 480,
             "description": "Exact guide preimage. Older advisory results have no quoted original and cannot prepare a proposal."
+          },
+          "can_prepare_patch": {
+            "type": "boolean",
+            "description": "The quoted passage can be edited as ordinary Markdown prose. Preparing a patch also validates the current full file, policy and repository access."
           }
         },
         "required": [
@@ -13017,6 +13310,9 @@
           "expires_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "scheduled_drafts": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -13051,6 +13347,21 @@
               {
                 "$ref": "#/components/schemas/HostedScheduleGrant"
               }
+            ]
+          },
+          "draft_model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "draft_disclosure": {
+            "type": "string"
+          },
+          "draft_disclosure_digest": {
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -13096,6 +13407,14 @@
           "expires_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "scheduled_drafts": {
+            "type": "boolean",
+            "const": true
+          },
+          "draft_disclosure_digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
           }
         },
         "required": [
@@ -13105,6 +13424,53 @@
           "reader_task",
           "max_credits",
           "expires_at"
+        ],
+        "additionalProperties": false
+      },
+      "PagesPublishApproval": {
+        "type": "object",
+        "properties": {
+          "proposal_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "proposal_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "destination": {
+            "type": "string",
+            "enum": [
+              "github_pages"
+            ]
+          },
+          "visibility": {
+            "const": "public"
+          },
+          "explicit_visibility_consent": {
+            "const": true
+          },
+          "plan_digest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "confirm_repository": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "accept_public_branch_and_cost": {
+            "const": true
+          }
+        },
+        "required": [
+          "proposal_id",
+          "proposal_digest",
+          "destination",
+          "visibility",
+          "explicit_visibility_consent",
+          "plan_digest",
+          "confirm_repository",
+          "accept_public_branch_and_cost"
         ],
         "additionalProperties": false
       }

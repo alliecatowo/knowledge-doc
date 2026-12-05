@@ -18,10 +18,11 @@ const approved = [
 type Payload = {
   messages: { role: string; content: string }[]
   tools?: { function: { name: string } }[]
+  chat_template_kwargs?: {enable_thinking?: boolean}
   max_tokens?: number
   max_completion_tokens?: number
 }
-function transport(first: string) {
+function transport(first: string, expectedModel: string = hostedModels[0].model) {
   const calls: Payload[] = []
   const binding = {
     run: async (
@@ -30,7 +31,7 @@ function transport(first: string) {
       options: { gateway: { collectLog: boolean; skipCache: boolean } },
     ) => {
       calls.push(input)
-      assert.equal(model, hostedModels[0].model)
+      assert.equal(model, expectedModel)
       assert.equal(options.gateway.collectLog, false)
       assert.equal(options.gateway.skipCache, true)
       assert.ok(calls.length <= 2)
@@ -119,4 +120,11 @@ test('a grounded correction survives alongside suggestions which misquote the so
   assert.equal(findings.length,1)
   assert.equal(findings[0].original,edit.original)
   await assert.rejects(parseHostedOutput(JSON.stringify({findings:[misquoted]}),approved),InvalidReviewOutput)
+})
+
+test('the paid Gemma editor reserves its completion budget for the review', async () => {
+  const model = hostedModels[1]
+  const {binding, calls} = transport(JSON.stringify({findings:[]}), model.model)
+  assert.deepEqual(await runHostedModel(binding, model, approved, 'setup'), [])
+  assert.deepEqual(calls[0].chat_template_kwargs, {enable_thinking:false})
 })

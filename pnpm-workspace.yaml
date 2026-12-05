@@ -36,3 +36,4 @@ minimumReleaseAgeExclude:
   - ai@7.1.1
 overrides:
   'ws@8.21.0': 8.23.1
+  'vitepress@1.6.4>vite': 6.4.6

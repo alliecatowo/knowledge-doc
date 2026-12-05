@@ -22,10 +22,12 @@ export function PolicyOutline({policy, activation}:{policy:Model<'EffectivePolic
       <Row title="Gate checks">Local links {gates?.checks?.links===false?'off':'on'} · protected documents {gates?.checks?.policy===false?'off':'on'} · generated boundaries {gates?.checks?.generated_boundaries===false?'off':'on'} · public API coverage {gates?.checks?.public_api_docs?'required':'advisory'}</Row>
       <Row title="Incomplete coverage">{gates?.on_incomplete==='fail'?'Fail the hosted check':'Report the limitation'} · baseline {human(gates?.baseline.strategy??'merge_base')}</Row>
       <Row title="Manual AI review">{c.inference?.enabled===false?'Disabled by repository policy':c.inference?.profile_ref?'Profile '+c.inference.profile_ref:'Included review requires administrator consent for each request'}{c.inference?.max_units_per_run!==undefined && ' · '+c.inference.max_units_per_run+' units per run'}</Row>
+      <Row title="Repository index">{c.inference?.enabled===false || c.inference?.repository_index===false?'Disabled by repository policy':'An administrator can approve a private index for the current assessment'}</Row>
     </dl></section>
     <section className="policy-group"><h3>Maintenance and publication</h3><dl>
       <Row title="Repository permissions">Maintenance PRs {pr?.maintenance===false?'disabled':'permitted with approval'} · PR checks {pr?.review===false?'disabled':'permitted with approval'}</Row>
       <Row title="Approved activity">{activation ? 'Scheduled writes '+(activation.maintenance_enabled?'on':'off')+' · PR checks '+(activation.review_enabled?'on':'off') : 'Reading repository activation…'}</Row>
+      <Row title="Scheduled AI drafts">{pr?.maintenance===true && pr?.scheduled_ai_drafts===true?'Permitted with a separate owner grant and a qualified model release':'Off'}</Row>
       <Row title="Change limits">Up to {pr?.max_files??10} files and {pr?.max_changed_lines??400} changed lines per proposal</Row>
       <Row title="Schedule">{schedule ? schedule.enabled===false?'Disabled':schedule.cron+' · '+schedule.timezone : 'Reading plan schedule…'}</Row>
       <Row title="Source docstrings">{c.source_docstrings?.enabled?'Enabled for owner review':'Disabled'}</Row>

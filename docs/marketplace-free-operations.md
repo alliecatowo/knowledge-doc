@@ -1,0 +1,30 @@
+# GitHub Marketplace Free lifecycle
+
+The receiver records the state of one explicitly configured Free listing. GitHub's Free plan has a purchase and cancellation lifecycle. Knowledge Doc's own Free workspace access continues through the normal GitHub sign-in and repository grant flow. The Marketplace receiver has no workspace binding, checkout, repository, or paid entitlement operation. [GitHub purchase lifecycle](https://docs.github.com/en/apps/github-marketplace/using-the-github-marketplace-api-in-your-app/handling-new-purchases-and-free-trials)
+
+## Verify a draft in staging
+
+1. Apply the reviewed Worker migrations using `wrangler.stage.json`. The owner creates a draft on the separate staging GitHub App. Configure only a Free plan and record the numeric plan ID from GitHub, rather than the displayed plan number.
+2. In the staging deployment, set `GITHUB_MARKETPLACE_MODE=draft` and `GITHUB_MARKETPLACE_FREE_PLAN_ID` to that ID. Bind a fresh `GITHUB_MARKETPLACE_WEBHOOK_SECRET` using `pnpm exec wrangler secret put GITHUB_MARKETPLACE_WEBHOOK_SECRET -c wrangler.stage.json`. Keep it distinct from the ordinary GitHub App webhook secret, Stripe secrets, and any production secret. Omit the Marketplace mode to disable the receiver.
+3. In the draft listing's **Webhook** tab, set the payload URL to `https://knowledge-doc-staging.alliecatowo.workers.dev/webhooks/github-marketplace`, choose JSON, enter the same dedicated secret, and enable deliveries. Confirm a signed ping. Then use the owner-only draft workflow to exercise a Free purchase, pending change if GitHub exposes one, and cancellation. For deferred events use GitHub's draft-only **Apply Pending Change** control. Do not make test purchases on a live listing. [Configure Marketplace webhook](https://docs.github.com/en/apps/github-marketplace/listing-an-app-on-github-marketplace/configuring-a-webhook-to-notify-you-of-plan-changes) · [GitHub draft testing](https://docs.github.com/en/apps/github-marketplace/using-the-github-marketplace-api-in-your-app/testing-your-app)
+4. In the draft's delivery log, check that the receiver returned HTTP 202 and the same delivery ID. Redeliver it to verify deduplication. Draft receipts show as `observed` and do not create live account snapshots. GitHub's `/marketplace_listing/stubbed/...` endpoints return fixed sample data and can be used separately to probe a client contract. They do not reflect the actual draft purchase or cancellation.
+
+## Production criteria and operation
+
+- The owner resolves the public release gates in [the listing packet](marketplace.md). Confirm the published listing contains exactly the approved Free plan, paid checkout remains closed, and independent direct-install behavior and Marketplace cancellation handling satisfy GitHub's review. No seller data, annual pricing, paid Marketplace entitlements, or Stripe migration are part of this integration.
+- Once GitHub and the owner approve the intended release, set `GITHUB_MARKETPLACE_MODE=live` and the exact production Free plan ID on the production deployment. Use the live listing webhook with its own signed secret and the production GitHub App JWT credential. Use the equivalent production URL `https://knowledge-doc.alliecatowo.workers.dev/webhooks/github-marketplace`. The implementation does not activate a listing or transfer the App.
+- A valid new delivery records its normalized action, effective time and body hash atomically. Exact redeliveries return the original acknowledgment and do not mark accounts dirty twice. A conflicting body under the same delivery ID is rejected. In live mode, the periodic Worker checks that GitHub reports exactly one published zero-cost Free plan, then obtains current state for previously observed accounts. Pending actions bring the next check forward without applying a proposed plan early. Authorization failures and outages preserve the last snapshot, and the account check retries. Marketplace account IDs are used only for GitHub's subscription API and never give access to private repositories or identify a billable workspace.
+- The signed webhook is the intake for new accounts. The periodic reconciliation covers accounts already observed. GitHub does not automatically retry unsuccessful deliveries. Review the listing delivery log and redeliver failed initial events. After a prolonged outage or a restore, compare the listing account inventory using GitHub's **List accounts for a plan** endpoint before resuming. GitHub Free cancellations may involve deletion or token revocation obligations for any Marketplace-linked data. The current receiver stores no Marketplace-linked user token or workspace, and ages out cancelled snapshots and receipts after 14 days under normal scheduled retention. Review the applicable account and data policy before submitting. [Marketplace API](https://docs.github.com/en/rest/apps/marketplace) · [Cancellation guidance](https://docs.github.com/en/apps/github-marketplace/using-the-github-marketplace-api-in-your-app/handling-plan-cancellations)
+
+Operators can inspect aggregate receipts and reconciliation health without printing identifiers or payloads.
+
+```sql
+SELECT action, disposition, count(*) FROM marketplace_delivery GROUP BY action, disposition;
+SELECT state, count(*), sum(attempt_count > 0), min(next_check_at) FROM marketplace_account GROUP BY state;
+```
+
+Treat `unsupported`, persistent retries, and unknown actions as an operator investigation. Resolve incorrect GitHub App credentials, plan selection, or unexpected catalog changes before clearing the incident. A new webhook does not switch a Workspace's billing channel or restore access.
+
+When retiring a listing or disabling this receiver, close the GitHub webhook and remove the remaining Marketplace audit and subscription snapshot data on the owner’s retention schedule. The disabled receiver does not run Marketplace cleanup.
+
+On a recovery restore, leave the Marketplace receiver disabled until the owner checks the listing and redelivers required events. Offline recovery clears both Marketplace tables to avoid reviving old customer state.

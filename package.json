@@ -15,6 +15,7 @@
     "build": "pnpm -r --if-present run build",
     "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "billing:setup": "node scripts/stripe-setup.mjs",
+    "github:pages-config": "node scripts/pages-publisher-setup.mjs",
     "github:setup": "node scripts/github-app-setup.mjs",
     "verify:deploy": "node scripts/verify-deploy.mjs"
   },

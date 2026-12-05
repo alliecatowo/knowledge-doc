@@ -22,3 +22,23 @@ Use HTTPS on the app origin. A change of origin requires updating GitHub OAuth c
 - **Queue health.** Inspect due jobs with `SELECT kind,state,count(*),min(next_at) FROM job GROUP BY kind,state` and billing backlog with `SELECT count(*),min(received_at) FROM stripe_receipt WHERE completed_at IS NULL`. Investigate an increasing oldest age or a repeated failed operation. Keep source, private filenames, signatures, tokens and provider payloads out of incident artifacts.
 - **Undo a deployment.** In Workers Deployments, restore the last compatible Worker version after checking its D1 schema requirements. Pause writes before a database restore. Preserve tombstones and all post-backup installation revocations, then reapply them before resuming jobs. Reconcile current GitHub and Stripe authority and uncertain effects. The isolated [restore drill](recovery.md) verifies quarantined recovery from a stale SQLite backup. A hosted Cloudflare cutover remains an outstanding release gate.
 - **Privacy.** Owner exports expire after one hour. R2 assessments expire in the application after 24 hours. Bucket lifecycle cleanup is asynchronous. D1 metadata and disaster-recovery backups follow distinct lifecycles. See the public data-handling page and authorize each export download against current permissions.
+
+### Optional GitHub Pages publisher
+
+The assisted public-site path requires a separately installed GitHub App. Assign the companion repository permissions **Administration: write**, **Pages: write** and **Contents: read**. The installation owner selects the specific target repository. Configure its numeric ID in `PAGES_PUBLISHER_APP_ID` and its PEM key as the secret `PAGES_PUBLISHER_PRIVATE_KEY`. Regular repository writes must also be enabled on the deployment. The publisher uses short-lived, single-repository installation tokens. The core App retains its existing permissions.
+
+The service previews the contents of a public repository's dedicated prebuilt branch, records a single owner approval and asks GitHub to create a branch-based Pages site. It never modifies an existing site or workflow. If a setup call has an uncertain outcome, inspect repository settings and build history. A repeated request cannot start another publication. A successful build and the expected index file at the canonical public URL are both required for a verified result.
+
+[GitHub Pages REST permissions and endpoints](https://docs.github.com/en/rest/pages/pages)
+
+Generate the companion registration locally with the following command. Substitute your own organization, deployment and unique App name. Omit `--org` for a personal account. Add `--manifest` to print the JSON permission configuration for inspection. These commands neither contact GitHub nor create credentials.
+
+```sh
+pnpm github:pages-config --name "Example Docs Publisher" --origin https://docs.example.org --org example
+```
+
+Open the printed GitHub registration URL as the intended App owner. Review the three repository permissions, leave webhooks and user OAuth disabled, and select **Only on this account** for a single-owner deployment. After creation, copy the numeric App ID and generate a private key under the App's **General** settings. Bind the ID and PEM to the deployment using the two variable names above. In **Install App**, or at `https://github.com/apps/APP-SLUG/installations/new`, select **Only select repositories** and choose the intended public site repository. A multi-customer operator must explicitly choose whether to make its companion installable by other owners.
+
+Immediately before requesting site creation, the service uses the companion token to re-read GitHub's repository ID, name, visibility, default branch and Pages status. The branch revision is checked against the preview. GitHub's create-site API takes a branch name and has no atomic precondition on visibility, repository metadata or branch SHA. A change made after the last successful read can therefore race GitHub's processing of the request. Coordinate visibility, branch and Pages configuration changes with the owner during publication. Verification also checks live public repository metadata before requesting the public URL.
+
+[GitHub App registration parameters](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-using-url-parameters) · [GitHub App manifest fields](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest)

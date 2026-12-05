@@ -68,6 +68,10 @@ async function fixture(t) {
       INSERT INTO usage_reservation(workspace_id,effect_id,run_id,period,max_cost,units,status,billing_kind)
         SELECT workspace_id,id,run_id,'2026-01',cost_micro_usd,1,'reserved','byok' FROM hosted_review WHERE state='dispatched';
       INSERT INTO stripe_receipt VALUES('account',0,'pending','customer',1,NULL,0,0);
+      INSERT INTO marketplace_delivery(scope,delivery_id,body_hash,ingest_token,action,account_id,account_type,disposition,received_at)
+        VALUES('17:live:42','fixture-marketplace-delivery','digest','ingest','purchased','123','Organization','reconcile',1);
+      INSERT INTO marketplace_account(scope,account_id,account_type,state,next_check_at)
+        VALUES('17:live:42','123','Organization','free',1);
       INSERT INTO audit VALUES('key-history','survivor','owner','credential.created','key','fixture');
     `)
     await backup(source, current)
@@ -134,7 +138,7 @@ test('an old backup cannot serve purged evidence or resume queued effects after 
   assert.deepEqual(db.prepare('SELECT id,state FROM repository').all().map((r) => [r.id,r.state]), [['kept','paused']])
   assert.equal(db.prepare('SELECT count(*) n FROM inference_credential').get().n, 0)
   assert.equal(db.prepare('SELECT count(*) n FROM inference_consent').get().n, 0)
-  for (const table of ['reader_credential','scheduled_review_grant','hosted_review','proposal']) {
+  for (const table of ['reader_credential','scheduled_review_grant','hosted_review','proposal','marketplace_delivery','marketplace_account']) {
     assert.equal(db.prepare('SELECT count(*) n FROM ' + table).get().n, 0, table)
   }
   assert.equal(db.prepare("SELECT status FROM usage_reservation WHERE effect_id='dispatch-kept'").get().status, 'reserved')

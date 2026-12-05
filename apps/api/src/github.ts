@@ -25,7 +25,7 @@ export type Git = <T>(
   method?: "GET" | "POST",
   body?: unknown,
 ) => Promise<T>;
-export function client(token: string): Git {
+export function client(token: string, options?: { exposeTrueNotFound: boolean }): Git {
   return async <T>(
     path: string,
     method: "GET" | "POST" = "GET",
@@ -56,6 +56,8 @@ export function client(token: string): Git {
         "GitHub rate limited this request. Retry after the rate limit resets.",
       );
     }
+    if (options?.exposeTrueNotFound && [401, 403].includes(response.status))
+      throw unavailable("GitHub rejected application authentication.");
     if ([401, 403, 404].includes(response.status)) throw denied();
     if (response.status === 409 || response.status === 422)
       throw new Fault(
@@ -105,7 +107,7 @@ function appAuth(env: Bindings) {
     );
   }
 }
-export async function appClient(env: Bindings) {
+export async function appClient(env: Bindings, options?: { exposeTrueNotFound: boolean }) {
   let creds;
   try {
     creds = await appAuth(env)({ type: "app" });
@@ -115,7 +117,7 @@ export async function appClient(env: Bindings) {
       "GitHub App JWT creation failed. Verify the App ID and RSA private key.",
     );
   }
-  return client(creds.token);
+  return client(creds.token, options);
 }
 export async function repositoryClient(
   env: Bindings,
@@ -146,6 +148,23 @@ export async function repositoryClient(
   });
   return client(creds.token);
 }
+// A distinct App signs this token. The core installation can never supply Pages permissions.
+export async function pagesPublisher(env: Bindings, repo: string, name: string, write = false) {
+  if (!env.PAGES_PUBLISHER_APP_ID || !env.PAGES_PUBLISHER_PRIVATE_KEY ||
+      env.PAGES_PUBLISHER_APP_ID === env.GITHUB_APP_ID) throw denied()
+  const companion = {...env, GITHUB_APP_ID: env.PAGES_PUBLISHER_APP_ID, GITHUB_APP_PRIVATE_KEY: env.PAGES_PUBLISHER_PRIVATE_KEY}
+  const app = await appClient(companion)
+  const installation = await app<Installation>(ghRepoPath(name) + "/installation")
+  if (installation.suspended_at || String(installation.app_id) !== companion.GITHUB_APP_ID ||
+      installation.permissions?.pages !== "write" || installation.permissions?.administration !== "write" ||
+      !installation.permissions?.contents) throw denied()
+  const token = await appAuth(companion)({
+    type: "installation", installationId: installation.id, repositoryIds: [Number(repo)],
+    permissions: write ? {pages:"write",administration:"write",contents:"read"} : {pages:"read",contents:"read"},
+  }).catch(() => { throw denied() })
+  return {git:client(token.token), installation:String(installation.id)}
+}
+
 export async function verifyInstallation(
   env: Bindings,
   userId: string,

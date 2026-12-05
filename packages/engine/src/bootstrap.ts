@@ -13,6 +13,7 @@ const vitePackage = JSON.stringify({
   name: "project-documentation", private: true, type: "module",
   scripts: { dev: "vitepress dev .", build: "vitepress build .", preview: "vitepress preview ." },
   devDependencies: { vitepress: "1.6.4" },
+  overrides: { vitepress: { vite: "6.4.6" } },
 }, null, 2) + "\n";
 const viteConfig = `export default {
   title: "Developer documentation",

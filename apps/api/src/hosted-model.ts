@@ -2,7 +2,7 @@ import { evidenceGraph, indexEvidence, type EvidenceEdge, type IndexCache } from
 import { editWithEvidence } from './hosted-agent'
 import {
   declarations, selectedSourceLanguage, inScope,
-  reservedWritePath,
+  replaceGuideProse, reservedWritePath,
   safePath,
   secretOrVendor,
   type Policy,
@@ -42,6 +42,18 @@ export type HostedFinding = {
   replacement: string | null
   documentation: Excerpt
   source: Excerpt
+}
+// The model cites a passage. Take maintainers directly to the line containing its
+// exact quote. The writer still checks the complete document against GitHub.
+export function presentFinding(finding: HostedFinding) {
+  const { documentation, original, replacement } = finding
+  const lines = documentation.excerpt.split('\n')
+  const offset = original ? lines.findIndex(line => line.includes(original)) : -1
+  const passage = offset < 0 ? documentation : {...documentation, line: documentation.line + offset, excerpt: lines[offset]!}
+  const canPreparePatch = Boolean(finding.kind === 'supported_edit' && original && replacement &&
+    /\.md$/i.test(documentation.path) &&
+    replaceGuideProse(documentation.excerpt, 1, documentation.excerpt, original, replacement))
+  return {...finding, documentation: passage, can_prepare_patch: canPreparePatch}
 }
 export type ReviewContext = { excerpts: Excerpt[]; limitations: string[]; graph?: EvidenceEdge[] }
 const utf8 = new TextEncoder()

@@ -76,23 +76,23 @@ export function Landing() {
       <section className="market-width market-hero">
         <div className="hero-editorial">
           <h1>Keep your guides<br /><em>worth following.</em></h1>
-          <p>An AI maintainer for your GitHub guides. Find the setup step a newcomer can’t follow, catch conflicting advice across pages, and get documentation pull requests on the schedule you approve.</p>
+          <p>An AI maintainer for the docs you publish from GitHub. It catches conflicting instructions across guides, checks the evidence, and proposes a fix your team can review.</p>
           <div className="editorial-actions">
             <Signup />
             <Link href="/pricing" className="market-text-link">Compare plans <ArrowRight size={15}/></Link>
           </div>
-          <p className="hero-fineprint">Free for one repository · 20 AI review units each month</p>
+          <p className="hero-fineprint">Free for one repository · 20 hosted AI reviews a month</p>
         </div>
         <figure className="hero-manual"><img src="/reference-manual.jpg" alt="" width={1400} height={1120} fetchPriority="high" /></figure>
       </section>
       <section className="market-process" id="workflow" aria-labelledby="workflow-title">
         <div className="market-width">
-          <div className="process-head"><h2 id="workflow-title">From source changes to documentation pull requests.</h2>
+          <div className="process-head"><h2 id="workflow-title">How a fix reaches your docs.</h2>
             <Link href="/product" className="market-text-link">See how it works <ArrowRight size={15}/></Link>
           </div>
           <div className="process-columns">
             <article><FileCode2/><h3>Choose what to maintain</h3><p>Connect the repository behind your guides, VitePress site, or wiki. Set the documentation paths, sources, and schedule in repository policy.</p></article>
-            <article><BookOpen/><h3>Review the evidence</h3><p>See which source or guide passage supports a finding. Run a focused reader review to spot missing steps, confusing prerequisites, or examples that need clarification.</p></article>
+            <article><BookOpen/><h3>Review the evidence</h3><p>Follow a reader task, such as connecting a first project. When the editor finds a problem, it shows the instruction and the passage that supports a change.</p></article>
             <article><GitPullRequest/><h3>Get a documentation PR</h3><p>Approve a schedule for recurring maintenance. When a check finds a supported correction, your team can review and merge the documentation pull request on GitHub.</p></article>
           </div>
         </div>
@@ -102,7 +102,7 @@ export function Landing() {
         <div>{[
           ['Which docs can I bring?', 'Connect the GitHub repository that holds your Markdown or MDX. That includes VitePress guide pages and wiki pages kept as files in the repository. For a Zola site, connect the repository containing its content.'],
           ['What does the GitHub App read?', 'You choose the repositories during installation. The first assessment reads source and documentation within your configured scope. Recurring writes require separate approval.'],
-          ['What comes with a free workspace?', 'Free includes one active repository and 20 monthly AI review units. You can run documentation checks without supplying a model key.'],
+          ['What comes with a free workspace?', 'Connect one repository and run 20 hosted AI reviews each month. Knowledge Doc supplies the model.'],
           ['Who sees the text I review?', 'The included AI review sends approved repository excerpts to Cloudflare Workers AI. If you connect your own provider, the review preview identifies the provider and the excerpts it will receive.'],
         ].map(([question, answer]) => <details key={question}><summary>{question}<ChevronDown size={18}/></summary><p>{answer}</p></details>)}</div>
       </section>
