@@ -161,6 +161,51 @@ test('invalid installation callback cannot claim a repository', async ({ page })
   await expect(page.getByText(/no matching installation request/)).toBeVisible()
   expect(writes).toEqual([])
 })
+test('an installation started on GitHub requires an explicit, authorized workspace confirmation', async ({ page }) => {
+  const requests = await account(page)
+  const base = '/api/v1/workspaces/' + workspace
+  const flow = 'a465c164-96fd-4a0d-ba7e-111f81a0c15c'
+  let connected = false
+  await page.route('**' + base + '/installation-flows', route => {
+    expect(route.request().method()).toBe('POST')
+    return route.fulfill({ status: 201, json: { flow_id: flow } })
+  })
+  await page.route('**' + base + '/installations', route => {
+    if (route.request().method() === 'POST') {
+      expect(route.request().postDataJSON()).toEqual({ flow_id: flow, github_installation_id: '12345' })
+      expect(route.request().headers()['idempotency-key']).toBe(flow)
+      connected = true
+    }
+    return route.fulfill({ json: { data: connected ? [{ github_installation_id: '12345', account_name: 'Example', status: 'active' }] : [] } })
+  })
+  await page.route('**/installations/12345/repositories?*', route => route.fulfill({ json: {
+    data: [{ github_repo_id: '1054', full_name: 'example/library', default_branch: 'main', visibility: 'private' }],
+    next_cursor: null,
+  } }))
+  await page.goto('/connect?installation_id=12345&setup_action=install')
+  expect(requests).toEqual([])
+  await page.getByRole('link', { name: 'Continue setup' }).click()
+  const confirm = page.getByRole('button', { name: 'Connect this GitHub App installation' })
+  await expect(confirm).toBeVisible()
+  expect(connected).toBe(false)
+  await confirm.click()
+  await expect(page.getByRole('button', { name: 'Select example/library' })).toBeVisible()
+  await expect(page).not.toHaveURL(/installation=12345/)
+})
+
+test('GitHub sign-in returns to the same site with the selected installation setup', async ({ page }) => {
+  await guest(page)
+  await page.route('**/api/auth/sign-in/social', route => {
+    const callback = new URL('/workspace?view=connect&installation=12345', page.url())
+    expect(route.request().postDataJSON()).toEqual({ provider: 'github', callbackURL: callback.href })
+    return route.fulfill({ json: { url: 'https://github.com/login/oauth/authorize' } })
+  })
+  await page.route('https://github.com/login/oauth/authorize', route => route.fulfill({ body: 'GitHub authorization' }))
+  await page.goto('/connect?installation_id=12345')
+  await page.getByRole('link', { name: 'Continue setup' }).click()
+  await page.getByRole('button', { name: 'Continue with GitHub' }).click()
+  await expect(page).toHaveURL('https://github.com/login/oauth/authorize')
+})
 for (const [route, theme] of [
   ['/', 'light'],
   ['/pricing', 'dark'],

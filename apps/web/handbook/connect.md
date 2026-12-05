@@ -10,11 +10,13 @@ Sign in with GitHub and create a workspace. When you already belong to a workspa
 
 If the guide lives in a separate docs repository, select that repository. An organization that restricts installations may ask its administrator to approve your request.
 
+If you installed the App on GitHub first, choose **Continue setup** on the post-installation page. Sign in with the GitHub account that owns the installation, then select or create a workspace you administer. Choose **Connect this GitHub App installation** to verify access and open the repository picker.
+
 ## Open a documentation site
 
-Open **Documentation sites** and choose **Browse pages** beside a connected repository. The outline is built from committed Markdown. Select a page to see its headings and the local links that lead to other guides.
+Open **Documentation sources** and choose **Browse pages** beside a connected repository. The outline is built from committed Markdown. Select a page to see its headings and the local links that lead to other guides.
 
-If the repository has no site yet, an administrator on an eligible plan can choose **Start a site** to prepare a scaffold. Review the proposed files and their destination before publishing.
+If the repository has no site yet, an administrator on an eligible plan can choose **Prepare a site proposal** to prepare a scaffold. Review the proposed files and their destination before publishing.
 
 ## Stop access
 

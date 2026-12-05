@@ -24,7 +24,7 @@ import { Button } from '../components/ui/button'
 import { Badge, Dialog, Empty, Fault, GitHub, Loading, Logo, useAction } from '../components/common'
 import { api, RequestError, useResource, wsPath, type List, type Model } from '../lib/api'
 import { closeAfterNavigation, Link, navigate, noteDialogOpen, usePageTitle, useRoute } from '../lib/nav'
-import { Connection, CreateWorkspace, SignIn } from './Connect'
+import { Connection, CreateWorkspace, installationHint, SignIn } from './Connect'
 import { Activity, Billing, Settings, Usage } from './Settings'
 import { Invitations } from './Team'
 import { DocumentationSources } from './DocumentationSources'
@@ -103,7 +103,8 @@ export function Workspace() {
           <CreateWorkspace
             onDone={(id) => {
               list.refresh()
-              navigate(links(id, 'connect'))
+              const hint = installationHint(route.searchParams.get('installation'))
+              navigate(links(id, 'connect') + (hint ? '&installation=' + encodeURIComponent(hint) : ''))
             }}
           />
         </div>
@@ -280,18 +281,14 @@ function WorkspaceShell({
         <select
           aria-label="Current workspace"
           value={w.id}
-          onChange={(e) =>
-            navigate(
-              e.target.value === 'new'
-                ? '/workspace?view=new'
-                : links(
-                    e.target.value,
-                    workspaces.find((x) => x.id === e.target.value)?.role === 'billing'
-                      ? 'billing'
-                      : 'overview',
-                  ),
-            )
-          }
+          onChange={(e) => {
+            const target = workspaces.find(item => item.id === e.target.value)
+            const hint = view === 'connect' ? installationHint(q.get('installation')) : null
+            const setup = target && hint && ['owner', 'admin'].includes(target.role)
+            const next = e.target.value === 'new' ? '/workspace?view=new' :
+              links(e.target.value, setup ? 'connect' : target?.role === 'billing' ? 'billing' : 'overview')
+            navigate(next + (hint && (setup || !target) ? '&installation=' + encodeURIComponent(hint) : ''))
+          }}
         >
           {workspaces.map((item) => (
             <option key={item.id} value={item.id}>
