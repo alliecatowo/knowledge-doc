@@ -1850,6 +1850,8 @@ export interface components {
             source: components["schemas"]["HostedExcerpt"];
             /** @description Exact guide preimage. Older advisory results have no quoted original and cannot prepare a proposal. */
             original?: string | null;
+            /** @description The quoted passage can be edited as ordinary Markdown prose. Preparing a patch also validates the current full file, policy and repository access. */
+            can_prepare_patch?: boolean;
         };
         HostedReview: {
             /** Format: uuid */

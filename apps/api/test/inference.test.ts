@@ -7,7 +7,7 @@ import { Hono } from 'hono'
 import { symmetricEncrypt } from 'better-auth/crypto'
 import { nativeModels, nativeMax } from '../src/reader-providers'
 import { registerHostedInference, scheduledHostedReview } from '../src/hosted-inference'
-import { hostedContext, hostedModels, hostedPrompt, parseHostedOutput } from '../src/hosted-model'
+import { hostedContext, hostedModels, hostedPrompt, parseHostedOutput, presentFinding } from '../src/hosted-model'
 import { defaultPolicy, policyDigest } from '@doc-maintain/engine'
 import { registerInference, runAdvisory } from '../src/inference'
 import { approvedSnippets } from '../src/inference-provider'
@@ -349,6 +349,17 @@ test('uncertain generation retains its reservation, redacts provider text and ca
   assert.equal(modelCalls, before + 1)
   assert.equal((await readBudget(env, workspace)).budget.reserved_micro_usd, maxCost)
   modelFail = false
+})
+
+test('editorial findings locate the quoted line and identify manual code edits', () => {
+  const doc = {id:'d1', kind:'documentation' as const, path:'docs/start.md', line:8, excerpt:'# Start\n\nOpen Billing.', blob_id:'a'.repeat(40)}
+  const finding = {id:'example', kind:'supported_edit' as const, summary:'Update first steps', recommendation:'Connect the repository.', original:'Open Billing.', replacement:'Connect your repository.', documentation:doc, source:doc}
+  const prose = presentFinding(finding)
+  assert.equal(prose.documentation.line,10)
+  assert.equal(prose.documentation.excerpt,'Open Billing.')
+  assert.equal(prose.can_prepare_patch,true)
+  const inline = presentFinding({...finding, documentation:{...doc,excerpt:'Use `--port` to start.'}, original:'`--port`',replacement:'`--listen`'})
+  assert.equal(inline.can_prepare_patch,false)
 })
 
 test('review a guide with no implementation or deterministic findings, enforce evidence, credit and retained access', async () => {

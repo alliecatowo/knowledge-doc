@@ -136,9 +136,10 @@ export function HostedAIReview({base,runId:recent,admin,owner,repository,setting
     {s && <><h3>Completed repository reviews</h3>{proposal.feedback}
     {!s.reviews.length && <Empty title="No AI reviews yet">Completed reviews and their cited findings will appear here.</Empty>}
     {s.reviews.map(r=><article className="review-excerpt" key={r.id}><h3>{s.models.find(m=>m.id===r.model_id)?.label ?? r.model_id} · {r.findings.length} {r.findings.length===1?'finding':'findings'}</h3>
-      <p className="help">{date(r.created_at)} · Commit {r.head_sha.slice(0,12)} · {r.billing_mode==='byok'?usd(r.cost_micro_usd??0)+' estimated provider charge':r.units+' included units'}</p>
-      {r.findings.map(f=><div className="inbox-item" key={f.id}><small>{f.kind==='editorial_question'?'Editorial question':'Suggested edit'}</small><h4>{f.summary}</h4><p>{f.recommendation}</p>{f.replacement && <><p>Suggested wording</p><blockquote>{f.replacement}</blockquote></>}
-        {admin && f.kind==='supported_edit' && f.original && f.replacement && <Button variant="outline" disabled={proposal.pending} onClick={()=>void proposal.execute(async()=>{
+      <p className="help">{date(r.created_at)} · Commit {r.head_sha.slice(0,12)} · {r.billing_mode==='byok'?usd(r.cost_micro_usd??0)+' estimated provider charge':r.units+' included '+(r.units===1?'credit':'credits')}</p>
+      {r.findings.map(f=><div className="inbox-item" key={f.id}><small>{f.kind==='editorial_question'?'Editorial question':'Suggested edit'}</small><h4>{f.summary}</h4><p>{f.recommendation}</p>{f.replacement && <>{f.original && <><p>Current wording</p><blockquote>{f.original}</blockquote></>}<p>Suggested wording</p><blockquote>{f.replacement}</blockquote></>}
+        {f.can_prepare_patch===false && f.kind==='supported_edit' && <p className="help">Edit this passage on GitHub. Automatic patches apply to ordinary Markdown prose.</p>}
+        {admin && f.can_prepare_patch!==false && f.kind==='supported_edit' && f.original && f.replacement && <Button variant="outline" disabled={proposal.pending} onClick={()=>void proposal.execute(async()=>{
           const prepared=await api<Model<'Proposal'>>(base+'/inference/reviews/'+encodeURIComponent(r.id)+'/findings/'+encodeURIComponent(f.id)+'/proposal',
             {method:'POST',body:{run_id:r.run_id,expected_head_sha:r.head_sha}})
           navigate(proposalsLink+'&proposal='+encodeURIComponent(prepared.id))

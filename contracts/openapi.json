@@ -12394,6 +12394,10 @@
             ],
             "maxLength": 480,
             "description": "Exact guide preimage. Older advisory results have no quoted original and cannot prepare a proposal."
+          },
+          "can_prepare_patch": {
+            "type": "boolean",
+            "description": "The quoted passage can be edited as ordinary Markdown prose. Preparing a patch also validates the current full file, policy and repository access."
           }
         },
         "required": [

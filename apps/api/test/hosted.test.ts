@@ -642,7 +642,7 @@ test("the workspace inbox serves retained findings, checks live grants, and link
     assert.ok(inbox.data[0].evidence.some(e=>e.path==="docs/api-reference.md"&&e.commit_sha===main));
     const {parseHostedOutput}=await import("../src/hosted-model");
     const original="Use the client to connect to a workspace.",replacement="Connect to your workspace with the client.";
-    const refs=[{id:"d1",kind:"documentation" as const,path:headFiles[0].path,blob_id:headFiles[0].sha,line:3,excerpt:original},
+    const refs=[{id:"d1",kind:"documentation" as const,path:headFiles[0].path,blob_id:headFiles[0].sha,line:1,excerpt:"# Client reference\n\n"+original},
       {id:"s1",kind:"source" as const,path:headFiles[1].path,blob_id:headFiles[1].sha,line:1,excerpt:texts.get(headFiles[1].sha)!.split("\n")[0]}];
     const item={doc:"d1",source:"s1",kind:"supported_edit",summary:"Clarify the connection step.",recommendation:"Name the destination explicitly.",original,replacement};
     const edits=await parseHostedOutput(JSON.stringify({findings:[item]}),refs);

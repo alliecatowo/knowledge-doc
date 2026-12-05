@@ -6,6 +6,7 @@ import {
   hostedDisclosure,
   InvalidReviewOutput,
   hostedModels,
+  presentFinding,
   readerTasks,
   runHostedModel,
   type ReaderTask,
@@ -110,7 +111,7 @@ function reviewFields(row: Receipt): HostedReview {
     status: 'completed',
     created_at: row.created_at,
     units: row.provider === 'cloudflare' ? 1 : 0,
-    findings: JSON.parse(row.findings_json),
+    findings: (JSON.parse(row.findings_json) as HostedFinding[]).map(presentFinding),
   }
 }
 // Callers must already hold current repository read access. Join the immutable run and both tenant keys.
@@ -517,7 +518,7 @@ async function performReview(
         status: 'completed',
         created_at: time,
         units: native ? 0 : 1,
-        findings,
+        findings: findings.map(presentFinding),
       } satisfies HostedReview,
       status: 201 as const,
     }
