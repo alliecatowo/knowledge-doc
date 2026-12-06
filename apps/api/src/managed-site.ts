@@ -218,16 +218,18 @@ export function sitePush(
   githubRepo: string,
   ref: string,
   after: string,
+  defaultBranch?: string,
 ) {
   return sql(
     env.DB,
     `UPDATE managed_site SET dirty=1,retry_at=0,version=lower(hex(randomblob(16))),bundle_json=NULL
     WHERE published_at IS NOT NULL AND head_sha!=? AND (workspace_id,repository_id,generation) IN
     (SELECT workspace_id,id,generation FROM repository WHERE installation_id=? AND github_repo_id=?
-     AND 'refs/heads/'||default_branch=? AND state IN ('active','preview')) RETURNING id`,
+     AND 'refs/heads/'||coalesce(?,default_branch)=? AND state IN ('active','preview')) RETURNING id`,
     after,
     installation,
     githubRepo,
+    defaultBranch ?? null,
     ref,
   )
 }

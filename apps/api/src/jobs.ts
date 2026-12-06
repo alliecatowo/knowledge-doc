@@ -1,6 +1,6 @@
 import { ReviewDispositionChanged } from "./review-dispositions";
 import { reviewHistoryCutoff, scheduledHostedReview } from "./hosted-inference";
-import { assess, requestRun } from "./runs";
+import { assess, preparationJobPrefix, requestRun } from "./runs";
 import { publish } from "./writer";
 import { exportWorkspace, purgeWorkspace } from "./privacy";
 import { nextWindow, planIntervalHours, type Schedule } from "./schedule";
@@ -41,10 +41,12 @@ export async function consume(env: Bindings, jobId: string) {
     Date.now(),
   ).first<Job>();
   if (!j) return;
+  const prepareOnly = j.kind === "assessment" && j.resource_id.startsWith(preparationJobPrefix);
+  const runId = prepareOnly ? j.resource_id.slice(preparationJobPrefix.length) : j.resource_id;
   try {
     if (j.kind === "assessment") {
-      await assess(env, j.resource_id);
-      await scheduledHostedReview(env, j.resource_id);
+      await assess(env, runId, prepareOnly);
+      if (!prepareOnly) await scheduledHostedReview(env, runId);
     }
     if (j.kind === "publish") await publish(env, j.resource_id);
     if (j.kind === "export") await exportWorkspace(env, j.resource_id);
@@ -74,7 +76,7 @@ export async function consume(env: Bindings, jobId: string) {
           code === "ANALYSIS_INCOMPLETE" ? "incomplete" : "failed",
           code,
           now(),
-          j.resource_id,
+          runId,
           j.id,
           lease,
         ),

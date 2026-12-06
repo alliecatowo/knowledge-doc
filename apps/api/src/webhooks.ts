@@ -213,8 +213,11 @@ export async function githubHook(c: Ctx) {
     /^[0-9a-f]{40}$/.test(data.after) &&
     typeof data.ref === "string"
   ) {
-    siteUpdateIndex = statements.length;
-    statements.push(sitePush(env, install, repo, data.ref, data.after));
+    const defaultBranch = data.repository?.default_branch;
+    if (defaultBranch === undefined || (typeof defaultBranch === "string" && defaultBranch.length > 0)) {
+      siteUpdateIndex = statements.length;
+      statements.push(sitePush(env, install, repo, data.ref, data.after, defaultBranch));
+    }
     const runId = id(),
       key = "push/" + data.after;
     statements.push(

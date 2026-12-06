@@ -1105,6 +1105,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspaceId}/repos/{repoId}/inference/hosted/prepare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Prepare a current read-only assessment without invoking a model or writing to GitHub */
+        post: operations["prepareHostedReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspaceId}/repos/{repoId}/inference/hosted/context": {
         parameters: {
             query?: never;
@@ -2073,6 +2090,22 @@ export interface components {
             reviews: components["schemas"]["HostedReview"][];
             /** @description Retained default-branch assessment matching this repository revision and policy. */
             assessment_run_id: string | null;
+        };
+        HostedReviewPreparationRequest: {
+            /** @description The selected revision. If the default branch changes, select the new revision. */
+            expected_head?: string;
+            /**
+             * Format: uuid
+             * @description An explicit request to prepare fresh evidence after this assessment reached its retry limit or produced an eligible undelivered review. Repeated requests reuse the same recovery.
+             */
+            retry_run_id?: string;
+        };
+        HostedReviewPreparation: {
+            /** @enum {string} */
+            state: "ready" | "pending";
+            /** Format: uuid */
+            run_id: string;
+            head_sha: string;
         };
         HostedReviewContext: {
             /** Format: uuid */
@@ -8395,6 +8428,105 @@ export interface operations {
             };
             /** @description Assessment expired. */
             410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unsupported input or policy. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Capacity reached. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Provider unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    prepareHostedReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspaceId: string;
+                repoId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostedReviewPreparationRequest"];
+            };
+        };
+        responses: {
+            /** @description Passages can be previewed for this revision. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostedReviewPreparation"];
+                };
+            };
+            /** @description Preparing a read-only assessment. Repeat the request with the same expected head. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostedReviewPreparation"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Capability or plan required. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unavailable. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The requested commit is no longer the default-branch head. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

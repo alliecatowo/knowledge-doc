@@ -511,6 +511,27 @@ test("managed sites publish privately, pin public approval, refresh merged guide
     assert.deepEqual(next.paths,['docs/index.md','docs/new.md'])
     const republished=(await data(await create('public',{public_consent:true,expected_head:next.head_sha,plan_digest:next.plan_digest}))).site
     assert.equal(republished.page_count,2)
+    // The installation still remembers the old default. GitHub's signed push identifies the live one.
+    const renamedEvent = {...event, repository: {id:gitRepo, default_branch:'main'}}
+    const beforeRename = await registry(), oldSiteJobs = queued.filter(key => key === 'site:' + first.id).length
+    await sql(env.DB,"UPDATE repository SET default_branch='former-main' WHERE id=?",repoId).run()
+    try {
+      assert.equal((await hook('managed-site-former-default','push',{...renamedEvent,ref:'refs/heads/former-main',after:previous})).status,202)
+      assert.deepEqual(await registry(),beforeRename)
+      assert.equal(queued.filter(key => key === 'site:' + first.id).length,oldSiteJobs)
+      changeMain('managed-site-renamed-branch')
+      assert.equal((await hook('managed-site-current-default','push',{...renamedEvent,after:main})).status,202)
+      const pending = await registry()
+      assert.equal(pending.dirty,1);assert.equal(pending.bundle_json,null)
+      assert.equal(queued.filter(key => key === 'site:' + first.id).length,oldSiteJobs+1)
+      changeMain('managed-site-advanced-before-refresh')
+      await refreshManagedSites(env, first.id)
+      const refreshed = await registry()
+      assert.equal(refreshed.dirty,0);assert.equal(refreshed.head_sha,main)
+      assert.match(await (await publicRead(first.url)).text(),/New revision published by merge/)
+    } finally {
+      await sql(env.DB,"UPDATE repository SET default_branch=? WHERE id=?",gitRepository.default_branch,repoId).run()
+    }
     changeMain('managed-site-policy-change')
     documentationTreeOverride=[...documentationTreeOverride,changedConfig]
     assert.equal((await hook('managed-policy-push','push',{...event,after:main})).status,202)
@@ -597,6 +618,170 @@ test("repository content needs current GitHub access, membership AND a matching 
   userHasAccess = false;
   await assert.rejects(authorizeRepo(env, workspace, repoId, owner));
   userHasAccess = true;
+});
+test("opening a review prepares current evidence once with current GitHub authority and no inference or writes",async()=>{
+  const {readPolicy,policyDigest}=await import('@doc-maintain/engine')
+  const {preparationJobPrefix,preparationPrefix}=await import('../src/runs')
+  const repo=(await repository())!, alt=crypto.randomUUID(), db=env.DB, initialAI=env.AI
+  const initialHead=main, policyFile=blob('docs-maintenance.yaml',JSON.stringify({schema_version:'1',
+    docs:{include:['docs/**']},source:{include:['src/**']},dashboard:{enabled:true},inference:{enabled:true,max_units_per_run:1}}))
+  const hash=await policyDigest(readPolicy([{path:policyFile.path,text:texts.get(policyFile.sha)!}]))
+  const encrypted=await symmetricEncrypt({key:env.AUTH_SECRET!,data:'fixture-co-owner-token'}),stamp=Date.now()
+  await db.batch([
+    sql(db,"INSERT INTO user(id,name,email,createdAt,updatedAt) VALUES(?,'Co-admin','co-admin@example.invalid',?,?)",alt,stamp,stamp),
+    sql(db,"INSERT INTO account(id,accountId,providerId,userId,accessToken,createdAt,updatedAt) VALUES(?,'77','github',?,?,?,?)",crypto.randomUUID(),alt,encrypted,stamp,stamp),
+    sql(db,"INSERT INTO membership(workspace_id,user_id,role) VALUES(?,?,'admin')",workspace,alt),
+    sql(db,"INSERT INTO repo_grant(workspace_id,repository_id,user_id,role) VALUES(?,?,?,'admin')",workspace,repoId,alt),
+    sql(db,"UPDATE repository SET state='active',maintenance_enabled=1,source_sha=?,policy_digest=?,approved_policy_digest=? WHERE id=?",previous,hash,hash,repoId)])
+  const authContext=await auth(env).$context
+  const cookieFor=async(user:string)=>{
+    const s=await authContext.internalAdapter.createSession(user)
+    return authContext.authCookies.sessionToken.name+'='+encodeURIComponent(s.token+'.'+createHmac('sha256',env.AUTH_SECRET!).update(s.token).digest('base64'))
+  }
+  const [cookie,otherCookie]=await Promise.all([cookieFor(owner),cookieFor(alt)])
+  const url=env.APP_ORIGIN+'/api/v1/workspaces/'+workspace+'/repos/'+repoId+'/inference/hosted'
+  const dispatches:Promise<unknown>[] = [], initialQueueLength=queued.length
+  const post=(data:unknown={},as=cookie)=>workerApp.request(url+'/prepare',{method:'POST',headers:{cookie:as,Origin:env.APP_ORIGIN!,'Content-Type':'application/json'},body:JSON.stringify(data)},env,{waitUntil:(task:Promise<unknown>)=>dispatches.push(task)} as never)
+  const expect=async(r:Response,status:number)=>{const value=await r.json() as any;assert.equal(r.status,status,JSON.stringify(value));return value}
+  const jobFor=(runId:string)=>sql(db,"SELECT id FROM job WHERE kind='assessment' AND resource_id=?",preparationJobPrefix+runId).first<string>('id')
+  const runFor=(runId:string)=>sql(db,"SELECT * FROM run WHERE id=?",runId).first<Run>()
+  const reservations=()=>sql(db,"SELECT count(*) AS n FROM usage_reservation WHERE workspace_id=?",workspace).first<number>('n')
+  const holds=await reservations(), oldSwitch=env.HOSTED_AI_ENABLED
+  let calls=0
+  env.HOSTED_AI_ENABLED='true'
+  env.AI={run:()=>{calls++;throw new Error('Preparation must never call inference')}} as unknown as Ai
+  headFiles.push(policyFile);baseFiles.push(policyFile)
+  try{
+    assert.equal((await post({expected_head:previous})).status,409)
+    assert.equal((await post({expected_head:'bad'})).status,422)
+    assert.equal((await post({force:true})).status,422)
+    assert.equal((await post({retry_run_id:crypto.randomUUID()})).status,422)
+    userHasAccess=false;assert.equal((await post()).status,404);userHasAccess=true
+    await sql(db,"UPDATE repo_grant SET role='maintain' WHERE repository_id=? AND user_id=?",repoId,alt).run()
+    assert.equal((await post({},otherCookie)).status,404)
+    await sql(db,"UPDATE repo_grant SET role='admin' WHERE repository_id=? AND user_id=?",repoId,alt).run()
+    await sql(db,"UPDATE repository SET state='paused' WHERE id=?",repoId).run()
+    assert.equal((await post()).status,422)
+    await sql(db,"UPDATE repository SET state='active' WHERE id=?",repoId).run()
+    const [first,second]=await Promise.all([post({expected_head:main}).then(r=>expect(r,202)),post({},otherCookie).then(r=>expect(r,202))])
+    assert.deepEqual(first,second)
+    assert.deepEqual(Object.keys(first).sort(),['head_sha','run_id','state'])
+    assert.equal(first.state,'pending');assert.equal(first.head_sha,main)
+    const runId=first.run_id, job=(await jobFor(runId))!, initial=(await runFor(runId))!
+    assert.equal(initial.scheduled_ai_grant,null);assert.equal(initial.writer_until,null)
+    assert.equal(initial.expected_head,main);assert.equal(initial.generation,repo.generation)
+    assert.equal(await sql(db,"SELECT count(*) n FROM run WHERE repository_id=? AND instr(request_key,?)=1",repoId,preparationPrefix).first<number>('n'),1)
+    // A previous Worker can only have acknowledged the opaque resource. Polling recovers the original job.
+    await sql(db,"UPDATE job SET state='done',attempts=attempts+1 WHERE id=?",job).run()
+    assert.deepEqual(await expect(await post(),202),first)
+    await consume(env,job)
+    const completed=(await runFor(runId))!
+    assert.ok(completed.artifact_key);assert.equal(completed.status,'succeeded')
+    const artifact=await getArtifact(env,completed)
+    assert.deepEqual(artifact.proposals,[]);assert.deepEqual(artifact.authored,[]);assert.ok(artifact.findings.length>0)
+    assert.equal(await sql(db,"SELECT count(*) n FROM proposal WHERE run_id=?",runId).first<number>('n'),0)
+    assert.equal(await sql(db,"SELECT count(*) n FROM github_feedback WHERE run_id=?",runId).first<number>('n'),0)
+    assert.equal(await sql(db,"SELECT count(*) n FROM hosted_review WHERE run_id=?",runId).first<number>('n'),0)
+    assert.equal(await reservations(),holds);assert.equal(calls,0)
+    assert.deepEqual(await expect(await post(),200),{...first,state:'ready'})
+    const context=await workerApp.request(url+'/context?'+new URLSearchParams({run_id:runId,page_path:'docs/api-reference.md',page_revision:main}),{headers:{cookie}},env)
+    const preview=await expect(context,200);assert.equal(preview.run_id,runId);assert.equal(preview.head_sha,main);assert.equal(preview.page_path,'docs/api-reference.md')
+    assert.equal(calls,0)
+    const retry={expected_head:main,retry_run_id:runId}
+    assert.equal((await post(retry)).status,422)
+    const failedReceipt=crypto.randomUUID()
+    await sql(db,`INSERT INTO hosted_review(id,workspace_id,repository_id,run_id,actor_id,model_id,provider,reader_task,generation,head_sha,policy_digest,context_digest,disclosure_digest,request_key,state,created_at,expires_at)
+      VALUES(?,?,?,?,?,'llama','cloudflare','guide',?,?,?,'test-context','test-disclosure',?,'failed',?,?)`,
+      failedReceipt,workspace,repoId,runId,owner,repo.generation,main,hash,failedReceipt,new Date().toISOString(),Date.now()+60000).run()
+    await sql(db,"INSERT INTO usage_reservation(workspace_id,effect_id,run_id,period,max_cost,units,status,billing_kind) VALUES(?,?,?,'test',0,1,'released','hosted')",workspace,failedReceipt,runId).run()
+    assert.equal((await post(retry,otherCookie)).status,422)
+    const fromFailure=await expect(await post(retry),202)
+    assert.equal((await expect(await post(),200)).run_id,runId)
+    const bill='prep-fixture-'+runId
+    await sql(db,"INSERT INTO usage_reservation(workspace_id,effect_id,run_id,period,max_cost,units,status,billing_kind) VALUES(?,?,?,'test',0,1,'reserved','hosted')",workspace,bill,runId).run()
+    assert.equal((await post(retry)).status,422)
+    await sql(db,"UPDATE usage_reservation SET status='settled' WHERE effect_id=?",bill).run()
+    assert.equal((await expect(await post(),200)).run_id,runId)
+    const attempts=await Promise.all([post(retry),post(retry,otherCookie)])
+    const fresh=await expect(attempts[0],202)
+    assert.deepEqual(await expect(attempts[1],202),fresh)
+    assert.deepEqual(fresh,fromFailure)
+    assert.notEqual(fresh.run_id,runId)
+    const freshJob=(await jobFor(fresh.run_id))!
+    await consume(env,freshJob)
+    assert.deepEqual(await expect(await post(retry),200),{...fresh,state:'ready'})
+    assert.equal(calls,0)
+    // An absent object at the same live commit may be recaptured, but replacements have a durable hourly cap.
+    await env.ARTIFACTS.delete(completed.artifact_key!)
+    await env.ARTIFACTS.delete((await runFor(fresh.run_id))!.artifact_key!)
+    assert.equal((await post()).status,429)
+    await sql(db,"UPDATE run SET created_at=? WHERE repository_id=? AND instr(request_key,?)=1",new Date(Date.now()-7200000).toISOString(),repoId,preparationPrefix).run()
+    const afterExpiry=await expect(await post(),202)
+    assert.ok(afterExpiry.run_id!==fresh.run_id && afterExpiry.run_id!==runId)
+    // Reauthorization at execution blocks a revoked actor even though the run and Git SHA still exist.
+    await sql(db,"UPDATE repo_grant SET role='read' WHERE repository_id=? AND user_id=?",repoId,owner).run()
+    await consume(env,(await jobFor(afterExpiry.run_id))!)
+    assert.equal((await runFor(afterExpiry.run_id))?.status,'failed')
+    assert.equal(calls,0)
+  }finally{
+    await Promise.all(dispatches); queued.length=initialQueueLength
+    headFiles.pop();baseFiles.pop();userHasAccess=true;main=initialHead;env.AI=initialAI;env.HOSTED_AI_ENABLED=oldSwitch
+    const rows=await sql(db,"SELECT id,artifact_key FROM run WHERE repository_id=? AND instr(request_key,?)=1",repoId,preparationPrefix).all<{id:string;artifact_key:string|null}>()
+    for(const row of rows.results){
+      if(row.artifact_key) await env.ARTIFACTS.delete(row.artifact_key)
+      await db.batch([sql(db,"DELETE FROM usage_reservation WHERE run_id=?",row.id),sql(db,"DELETE FROM job WHERE resource_id=?",preparationJobPrefix+row.id),sql(db,"DELETE FROM run WHERE id=?",row.id)])
+    }
+    await db.batch([sql(db,"DELETE FROM repo_grant WHERE user_id=?",alt),sql(db,"DELETE FROM membership WHERE user_id=?",alt),sql(db,"DELETE FROM user WHERE id=?",alt),
+      sql(db,"UPDATE repo_grant SET role='admin' WHERE repository_id=? AND user_id=?",repoId,owner),
+      sql(db,"UPDATE repository SET state=?,maintenance_enabled=?,approved_policy_digest=?,source_sha=?,policy_digest=? WHERE id=?",repo.state,repo.maintenance_enabled,repo.approved_policy_digest,repo.source_sha,repo.policy_digest,repoId)])
+  }
+});
+test("a delayed preparation cannot overwrite a newer completed default-branch assessment", async () => {
+  const {prepareReview} = await import('../src/review-preparation')
+  const {preparationJobPrefix} = await import('../src/runs')
+  const repo=(await repository())!, originalHead=main, bucket=env.ARTIFACTS
+  const started=Promise.withResolvers<void>(), resume=Promise.withResolvers<void>()
+  const delayedEnv = {...env,ARTIFACTS:{
+    async put(path:string, body:string, options:R2PutOptions) {
+      const object=await bucket.put(path,body,options)
+      started.resolve()
+      await resume.promise
+      return object
+    },
+    delete:(path:string)=>bucket.delete(path),
+  } as R2Bucket}
+  const runs:string[]=[]
+  const consumePrepare = async (bindings: Bindings,runId:string) => {
+    const job=await sql(env.DB,"SELECT id FROM job WHERE resource_id=?",preparationJobPrefix+runId).first<string>('id')
+    assert.ok(job)
+    await consume(bindings,job)
+  }
+  try {
+    const older=await prepareReview(env,repo,owner,main)
+    runs.push(older.run_id)
+    const delayed=consumePrepare(delayedEnv,older.run_id)
+    await started.promise
+    main=newer
+    const current=await prepareReview(env,repo,owner,main)
+    runs.push(current.run_id)
+    await consumePrepare(env,current.run_id)
+    assert.equal((await repository())?.source_sha,newer)
+    // Even if the ref swings back, the earlier capture cannot replace the newer D1 pointer.
+    main=originalHead
+    resume.resolve();await delayed
+    assert.equal((await repository())?.source_sha,newer)
+    const superseded=await sql(env.DB,"SELECT status,error_code,artifact_key FROM run WHERE id=?",older.run_id).first()
+    assert.deepEqual(superseded,{status:'failed',error_code:'STALE_REVISION',artifact_key:null})
+    assert.equal((await bucket.list({prefix:workspace+'/'+repoId+'/'+older.run_id+'/'})).objects.length,0)
+  } finally {
+    resume.resolve();main=originalHead
+    for(const runId of runs) {
+      const path=await sql(env.DB,"SELECT artifact_key FROM run WHERE id=?",runId).first<string>('artifact_key')
+      if (path) await bucket.delete(path)
+      await env.DB.batch([sql(env.DB,"DELETE FROM job WHERE resource_id=?",preparationJobPrefix+runId),sql(env.DB,"DELETE FROM run WHERE id=?",runId)])
+    }
+    await sql(env.DB,"UPDATE repository SET source_sha=?,policy_digest=? WHERE id=?",repo.source_sha,repo.policy_digest,repoId).run()
+  }
 });
 test("repository details and lists expose only capabilities authorized for this user and repository", async () => {
   const ctx = await auth(env).$context;
@@ -957,16 +1142,61 @@ test("separately approved scheduled how-to corrections use the ordinary draft wr
   }
 })
 
+test("review preparation follows the current GitHub default branch after a rename", async () => {
+  const { prepareReview } = await import("../src/review-preparation");
+  const stored = (await repository())!;
+  let runId: string | undefined;
+  try {
+    await sql(env.DB,"UPDATE repository SET default_branch='former-default',source_sha=NULL WHERE id=?",stored.id).run();
+    const live = await authorizeRepo(env, workspace, stored.id, owner, "admin");
+    assert.equal(live.default_branch, "main");
+    const prepared = await prepareReview(env, live, owner, main);
+    runId = prepared.run_id;
+    assert.equal(prepared.state, "pending");
+    const job = await sql(env.DB,"SELECT id FROM job WHERE kind='assessment' AND resource_id=?","review-preparation:"+runId).first<string>("id");
+    assert.ok(job);
+    await consume(env, job);
+    const run = await sql(env.DB,"SELECT * FROM run WHERE id=?",runId).first<Run>();
+    assert.equal(run?.status, "succeeded", run?.error_code ?? undefined);
+    assert.deepEqual(await prepareReview(env, live, owner, main), {...prepared, state:"ready"});
+  } finally {
+    if (runId) {
+      const artifact = await sql(env.DB,"SELECT artifact_key FROM run WHERE id=?",runId).first<string>("artifact_key");
+      if (artifact) await env.ARTIFACTS.delete(artifact);
+      await env.DB.batch([sql(env.DB,"DELETE FROM job WHERE resource_id=?","review-preparation:"+runId), sql(env.DB,"DELETE FROM run WHERE id=?",runId)]);
+    }
+    await sql(env.DB,"UPDATE repository SET default_branch=?,source_sha=?,policy_digest=? WHERE id=?",
+      stored.default_branch,stored.source_sha,stored.policy_digest,stored.id).run();
+  }
+});
 test("the workspace inbox serves retained findings, checks live grants, and links committed guide pages", async () => {
   const { registerReviews } = await import("../src/reviews");
+  const { prepareReview } = await import("../src/review-preparation");
+  const { scheduledHostedReview } = await import("../src/hosted-inference");
   const routed = new Hono<Service>();
   routed.use("*", async (c,next)=>{c.set("actor",{id:owner,name:"Fixture"});await next()});
   routed.onError((e,c)=>c.json({code:e instanceof Fault?e.code:"internal"},e instanceof Fault?e.status:500));
   registerReviews(routed);
   const root="/api/v1/workspaces/"+workspace, repo=(await repository())!;
-  const run=await requestRun(env,repo,owner,"review-inbox-close",""+main,"inbox-test");
+  const preparation=await prepareReview(env,repo,owner,main);
+  assert.equal(preparation.state,"pending");
+  const run=(await sql(env.DB,"SELECT * FROM run WHERE id=?",preparation.run_id).first<Run>())!;
+  const jobResource="review-preparation:"+run.id;
+  const assessmentJob=await sql(env.DB,"SELECT id FROM job WHERE kind='assessment' AND resource_id=?",jobResource).first<string>("id");
+  assert.ok(assessmentJob);
   try {
-    await assess(env,run.id);
+    // The previous queue consumer passes its opaque resource unmodified to both handlers.
+    await assess(env,jobResource);
+    await scheduledHostedReview({...env,HOSTED_AI_ENABLED:"true",AI:{run:assert.fail} as unknown as Ai},jobResource);
+    await sql(env.DB,"UPDATE job SET state='done',attempts=1 WHERE id=?",assessmentJob).run();
+    assert.equal(await sql(env.DB,"SELECT status FROM run WHERE id=?",run.id).first("status"),"queued");
+    assert.deepEqual(await prepareReview(env,repo,owner,main),preparation);
+    assert.equal(await sql(env.DB,"SELECT state FROM job WHERE id=?",assessmentJob).first("state"),"pending");
+    await consume(env,assessmentJob);
+    assert.deepEqual(await prepareReview(env,repo,owner,main),{...preparation,state:"ready"});
+    assert.equal(await sql(env.DB,"SELECT count(*) AS n FROM job WHERE resource_id=?",run.id).first("n"),0);
+    for (const table of ["proposal","github_feedback","hosted_review","usage_reservation"])
+      assert.equal(await sql(env.DB,"SELECT count(*) AS n FROM "+table+" WHERE run_id=?",run.id).first("n"),0,table);
     let res=await routed.request(root+"/findings",{},env);
     assert.equal(res.status,200);
     const inbox=await res.json() as {data:{id:string;origin:string;repository_id:string;evidence:{path:string;commit_sha:string}[]}[]};
@@ -1112,7 +1342,7 @@ test("the workspace inbox serves retained findings, checks live grants, and link
   } finally {
     userHasAccess=true;
     await env.DB.batch([sql(env.DB,"DELETE FROM finding_decision WHERE workspace_id=? AND reason='test'",workspace),
-      sql(env.DB,"DELETE FROM proposal WHERE run_id=?",run.id),sql(env.DB,"DELETE FROM job WHERE resource_id=?",run.id),sql(env.DB,"DELETE FROM run WHERE id=?",run.id),
+      sql(env.DB,"DELETE FROM proposal WHERE run_id=?",run.id),sql(env.DB,"DELETE FROM job WHERE id=?",assessmentJob),sql(env.DB,"DELETE FROM run WHERE id=?",run.id),
       sql(env.DB,"UPDATE repository SET state=?,maintenance_enabled=?,approved_policy_digest=?,policy_digest=?,source_sha=? WHERE id=?",repo.state,repo.maintenance_enabled,repo.approved_policy_digest,repo.policy_digest,repo.source_sha,repo.id)]);
   }
 });

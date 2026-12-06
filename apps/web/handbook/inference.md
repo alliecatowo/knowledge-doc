@@ -6,7 +6,7 @@ Each workspace starts with included hosted inference. One completed hosted revie
 
 Open a repository and choose **Reviews → New review**. You can expand the selected passages before choosing **Run review**. The result links each finding to its evidence. The History tab lists manual and scheduled attempts.
 
-For a single guide, select **Choose a page to review**. In the documentation map, select the page and choose **Review this page**. Check its path and commit above the passages. You can change the page before sending. Opening the map and previewing passages uses no included credit.
+For a single guide, select **Choose a page to review**. In the documentation map, select the page and choose **Review this page**. Check its path and commit above the passages. You can change the page before sending. The app prepares passages automatically when this commit needs a new assessment. Preparation uses no credits. If the branch moves after you select a page, open the newer revision to review it. Choosing **Run review** sends the displayed passages to the saved model.
 
 Under **Review options**, choose **Navigation** to check whether links lead to the instructions readers expect. The result shows how many supplied links the model could assess. If it could assess one of two links, “No findings in the assessed links” applies to that one link. An attempt that ends with **Review could not finish** uses zero included credits. Select **Gather fresh passages** to retry.
 
