@@ -26,7 +26,7 @@ function DirectoryTree({tree,selected,href,prefix='',filtering=false}:{tree:Dire
       <summary><ChevronRight className="directory-disclosure" size={15} aria-hidden /><Folder size={16} aria-hidden /><span>{label}</span></summary><DirectoryTree tree={folder} selected={selected} href={href} filtering={filtering} prefix={prefix+label+'/'}/></details></li>)}
   </ul>
 }
-export function DocumentationMap({base,repository,tabLink,reviewLink}:{base:string;repository:string;tabLink:string;reviewLink?:string}) {
+export function DocumentationMap({base,repository,tabLink,reviewLink,siteLink}:{base:string;repository:string;tabLink:string;reviewLink?:string;siteLink:string}) {
   const route=useRoute(),target=route.searchParams.get('page'),rev=route.searchParams.get('revision'),anchor=route.searchParams.get('heading')
   const q=new URLSearchParams();if(target)q.set('page',target);if(rev)q.set('revision',rev)
   const map=useResource<Model<'DocumentationMap'>>(base+'/documentation'+(q.size?'?'+q:''))
@@ -39,7 +39,9 @@ export function DocumentationMap({base,repository,tabLink,reviewLink}:{base:stri
   if(map.error)return <section className="panel section-body"><h2>Documentation map</h2><Fault error={map.error} retry={stalePage ? undefined : map.refresh}/><Link className="text-link" href={stalePage ? tabLink+'&page='+encodeURIComponent(target!) : tabLink}>{stalePage ? 'Open this page at its current revision' : 'Open the current default branch'}</Link></section>
   if(!map.data)return <Loading>Reading the committed documentation tree…</Loading>
   const m=map.data
-  if(!selected)return <Empty title="No Markdown pages in scope">Add a guide or adjust the documentation include paths in your repository policy.</Empty>
+  if(!selected)return <Empty title="No Markdown pages in scope" action={<Link className="text-link" href={siteLink}>Documentation site</Link>}>
+    You can create a starter site from the repository, or include existing guides in its documentation policy.
+  </Empty>
   const pageLink=(path:string,fragment?:string|null)=>tabLink+'&page='+encodeURIComponent(path)+'&revision='+m.revision+(fragment?'&heading='+encodeURIComponent(fragment):'')
   const paths=m.pages.filter(p=>p.toLowerCase().includes(search.toLowerCase()))
   return <section className="documentation-view" aria-label="Repository documentation">

@@ -31,6 +31,31 @@ async function marketing(c: Ctx) {
     .transform(asset);
 }
 
+// Only reopen a reader page on this deployment. GitHub sign-in carries the
+// approved documentation URL through the existing Better Auth state flow.
+function siteReturn(raw: string, origin: string): string | null {
+  if (raw.length > 2048 || !raw.startsWith("/sites/") || raw.includes("\\") || /[\p{Cc}\p{Cf}]/u.test(raw)) return null;
+  const url = new URL(raw, origin);
+  if (url.origin !== origin || !/^\/sites\/[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}(?:\/|$)/.test(url.pathname)) return null;
+  return url.pathname + url.search;
+}
+
+export function readerNotice(title: string, detail: string, action = "") {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
+<style>:root{color-scheme:light dark;font:100%/1.55 system-ui,sans-serif}body{margin:0}main{max-width:33rem;margin:clamp(4rem,16vh,12rem) auto;padding:1.5rem}h1{font-size:clamp(1.8rem,5vw,2.4rem);line-height:1.15;letter-spacing:-.035em}button,a{display:inline-block;font:inherit;font-weight:600;padding:.55rem 1rem;color:ButtonText;background:ButtonFace;border:1px solid ButtonText;border-radius:.4rem;cursor:pointer}a{text-decoration:none}a:hover{text-decoration:underline}:is(button,a):focus-visible{outline:3px solid Highlight;outline-offset:3px}</style>
+</head><body><main><h1>${title}</h1><p>${detail}</p>${action}</main></body></html>`;
+}
+
+export function protectedSiteSignIn(c: Ctx) {
+  const current = new URL(c.req.url);
+  const target = siteReturn(current.pathname + current.search, current.origin);
+  if (!target) throw denied();
+  c.header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://github.com; base-uri 'none'; frame-ancestors 'none'");
+  c.header("X-Robots-Tag", "noindex, nofollow");
+  return c.html(readerNotice("Sign in to read this site", "Use a GitHub account with access to this repository in the workspace.",
+    `<form method="post" action="/sign-in/github?return=${encodeURIComponent(target)}"><button type="submit">Sign in with GitHub</button></form>`), 401);
+}
+
 async function startSignIn(c: Ctx) {
   const origin = c.env.APP_ORIGIN;
   const submittedOrigin = c.req.header("Origin");
@@ -38,6 +63,9 @@ async function startSignIn(c: Ctx) {
     c.req.header("Sec-Fetch-Site") === "same-origin" && c.req.header("Sec-Fetch-Mode") === "navigate";
   if (!origin || new URL(c.req.url).origin !== origin || (submittedOrigin !== origin && !sameOriginNavigation))
     throw new Fault(403, "FORBIDDEN", "Start GitHub sign-in from this website.");
+  const returnTo = c.req.query("return");
+  const destination = returnTo === undefined ? "/workspace" : siteReturn(returnTo, origin);
+  if (!destination) throw new Fault(422, "INVALID_CONFIG", "Choose a documentation site on this deployment.");
 
   const headers = new Headers({ "Content-Type": "application/json", Origin: origin });
   const cookie = c.req.header("Cookie");
@@ -45,7 +73,7 @@ async function startSignIn(c: Ctx) {
   const signIn = await auth(c.env).handler(new Request(new URL("/api/auth/sign-in/social", origin), {
     method: "POST",
     headers,
-    body: JSON.stringify({ provider: "github", callbackURL: origin + "/workspace", disableRedirect: true }),
+    body: JSON.stringify({ provider: "github", callbackURL: origin + destination, disableRedirect: true }),
   }));
   if (!signIn.ok) return signIn;
   const result = await signIn.json<{ url?: string }>();

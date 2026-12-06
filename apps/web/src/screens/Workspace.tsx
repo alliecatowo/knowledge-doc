@@ -39,7 +39,7 @@ const navigationGroups = [
   ] },
   { label: 'Content', sections: [
     { id: 'repos', label: 'Repositories', Icon: FolderGit2 },
-    { id: 'sites', label: 'Documentation sources', Icon: BookOpen },
+    { id: 'sites', label: 'Sites', Icon: BookOpen },
   ] },
   { label: 'Workspace', sections: [
     { id: 'settings', label: 'Settings', Icon: Settings2 },
@@ -208,7 +208,7 @@ function WorkspaceShell({
           }
         >
           Select a repository to preview its documentation assessment. An owner can connect your workspace to
-          GitHub. For guides and wiki pages from connected repositories, <Link href={go('sites')} className="text-link">open Documentation sources</Link>.
+          GitHub. For guides and wiki pages from connected repositories, <Link href={go('sites')} className="text-link">open Sites</Link>.
         </Empty>
       )
     const rows = list.data.data.filter(

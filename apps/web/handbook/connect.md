@@ -14,9 +14,9 @@ If you installed the App on GitHub first, choose **Continue setup** on the post-
 
 ## Open a documentation site
 
-Open **Documentation sources** and choose **Browse pages** beside a connected repository. The outline is built from committed Markdown. Select a page to see its headings and the local links that lead to other guides.
+Open **Sites** and expand the repository’s source details to browse its committed pages. The documentation map shows each page’s headings and links to other guides.
 
-If the repository has no site yet, an administrator on an eligible plan can choose **Prepare a site proposal** to prepare a scaffold. Review the proposed files and their destination before publishing.
+To give the team a site, open the connected repository and choose **Documentation → Site → Create and deploy**. The installed GitHub App reads the default branch. Open the resulting URL to read the private site. [Site publishing and access](./publications#create-and-deploy-a-site)
 
 ## Stop access
 

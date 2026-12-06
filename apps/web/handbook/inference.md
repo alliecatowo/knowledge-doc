@@ -4,11 +4,11 @@ Each workspace starts with included hosted inference. One completed hosted revie
 
 ## Run a hosted review
 
-Open a repository and choose **Reviews → New review**. Inspect the passages from the current revision, then select **Send passages and run review**. The result links each finding to the documentation or code that supports it. The History tab lists manual and scheduled attempts.
+Open a repository and choose **Reviews → New review**. You can expand the selected passages before choosing **Run review**. The result links each finding to its evidence. The History tab lists manual and scheduled attempts.
 
 For a single guide, select **Choose a page to review**. In the documentation map, select the page and choose **Review this page**. Check its path and commit above the passages. You can change the page before sending. Opening the map and previewing passages uses no included credit.
 
-Choose **Review focus → Navigation** to check whether links lead to the instructions readers expect. The result shows how many supplied links the model could assess. If it could assess one of two links, “No findings in the assessed links” applies to that one link. An attempt that ends with **Review could not finish** uses zero included credits. Select **Gather fresh passages** to retry.
+Under **Review options**, choose **Navigation** to check whether links lead to the instructions readers expect. The result shows how many supplied links the model could assess. If it could assess one of two links, “No findings in the assessed links” applies to that one link. An attempt that ends with **Review could not finish** uses zero included credits. Select **Gather fresh passages** to retry.
 
 Every new repository starts with the included Llama model. Administrators can save a different model in **Settings → AI and scheduling**. New reviews use that choice automatically. A committed inference policy can restrict which models the repository may use.
 

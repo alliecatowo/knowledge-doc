@@ -31,21 +31,23 @@ export async function pinnedDocumentationTree(git:Git, root:string, sha:string) 
   if (tree.truncated !== false) throw new Fault(422,"ANALYSIS_INCOMPLETE","GitHub returned a partial repository tree, so its page and policy boundaries could not be confirmed.");
   return tree;
 }
-async function documentationTree(env: Bindings, repo: Repository, expected?: string) {
-  const git = await repositoryClient(env, repo.installation_id, repo.github_repo_id);
+export async function documentationTree(env: Bindings, repo: Repository, expected?: string, client?: Git) {
+  const git = client ?? await repositoryClient(env, repo.installation_id, repo.github_repo_id);
   const root = ghRepoPath(repo.full_name) + "/git";
   const sha = await headSha(git, repo.full_name, repo.default_branch);
   if (expected && expected !== sha) throw stale();
   const tree = await pinnedDocumentationTree(git,root,sha);
   const config = tree.tree.filter(e => POLICY_PATHS.includes(e.path));
   if (config.length > 1) throw invalid("Keep exactly one repository policy file to browse documentation.");
-  const policy = readPolicy(await Promise.all(config.map(async e => ({path:e.path,text:await boundedBlob(git,root,e,65536)}))));
+  const policyFiles = await Promise.all(config.map(async e => ({path:e.path,text:await boundedBlob(git,root,e,65536)})));
+  let policy:ReturnType<typeof readPolicy>;
+  try { policy=readPolicy(policyFiles); } catch { throw invalid("The current default branch has an invalid documentation policy. Validate the policy and try again."); }
   const entries = tree.tree.filter(entry => entry.type !== "tree" && safePath(entry.path) && !secretOrVendor(entry.path));
   const files = entries.filter(e => e.type === "blob" && ["100644","100755"].includes(e.mode));
   const allowedPage = (path:string) => inScope(path,policy.docs) &&
     (!policy.docs.formats || policy.docs.formats.includes(/\.mdx$/i.test(path) ? "mdx" : "markdown"));
   const allPages = files.filter(entry => /\.mdx?$/i.test(entry.path) && allowedPage(entry.path));
-  return {git, root, sha, policy, files, allPages, entries, allowedPage};
+  return {git, root, sha, policy, files, allPages, entries, allowedPage, policyBytes:config.reduce((sum,e)=>sum+e.size,0)};
 }
 
 export function registerDocumentation(app:Hono<Service>) {
@@ -84,10 +86,18 @@ export function registerDocumentation(app:Hono<Service>) {
         const {sources, limited, has_site} = documentationSources(files.map(file => file.path),allPages.map(page => page.path));
         const outputDir = policy.bootstrap?.output_dir;
         const occupied = outputDir && files.some(file => file.path === outputDir || file.path.startsWith(outputDir+"/"));
+        const active = repo.state === 'active' || repo.state === 'preview';
+        const hosted = await sql(c.env.DB,
+          'SELECT id, visibility, head_sha, dirty FROM managed_site WHERE workspace_id=? AND repository_id=? AND generation=? AND published_at IS NOT NULL',
+          repo.workspace_id,repo.id,repo.generation).first<{id:string;visibility:'private'|'public';head_sha:string;dirty:number}>();
+        const audienceChanged = hosted?.visibility === 'public' && repo.visibility !== 'public';
         data.push({...repoInfo, revision:sha, assessment, sources, limited,
+          can_deploy_site:active && repo.can_administer && policy.enabled !== false,
+          hosted_site:hosted ? {id:hosted.id,visibility:audienceChanged ? 'private' : hosted.visibility,
+            state:active && policy.enabled !== false && !audienceChanged && !hosted.dirty && hosted.head_sha === sha ? 'published' : 'refresh_pending'} : null,
           can_prepare_site:authoringAllowed && repo.can_administer && policy.enabled !== false && !has_site && !occupied});
       } catch {
-        data.push({...repoInfo, revision:null, assessment, sources:[], limited:false, can_prepare_site:false});
+        data.push({...repoInfo, revision:null, assessment, sources:[], limited:false, can_prepare_site:false, can_deploy_site:false, hosted_site:null});
       }
     }
     return c.json({data,next_cursor:grants.results.length>pageSize ? String(offset+pageSize) : null});

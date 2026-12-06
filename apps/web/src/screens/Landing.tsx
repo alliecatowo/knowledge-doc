@@ -99,7 +99,7 @@ export function Landing() {
         <div>{[
           ['Which docs can I bring?', 'Connect the GitHub repository that holds your Markdown or MDX. That includes VitePress guide pages and wiki pages kept as files in the repository. For a Zola site, connect the repository containing its content.'],
           ['What does the GitHub App read?', 'You choose the repositories during installation. The first assessment reads source and documentation within your configured scope. Recurring writes require separate approval.'],
-          ['What comes with a free workspace?', `Connect one repository and run ${monthlyAIReviews.free} hosted AI reviews each month. Knowledge Doc supplies the model.`],
+          ['What comes with a free workspace?', `Connect one repository, deploy a private documentation site, and run ${monthlyAIReviews.free} AI reviews each month with the included model.`],
           ['Who sees the text I review?', 'The included AI review sends approved repository excerpts to Cloudflare Workers AI. If you connect your own provider, the review preview identifies the provider and the excerpts it will receive.'],
         ].map(([question, answer]) => <details key={question}><summary>{question}<ChevronDown size={18}/></summary><p>{answer}</p></details>)}</div>
       </section>
