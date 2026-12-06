@@ -129,9 +129,12 @@ export const date = (iso: string) =>
   new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso))
 
 export async function signInWithGitHub(workspaceSearch = new URLSearchParams()) {
+  const callback = new URL('/workspace', location.origin)
+  callback.search = workspaceSearch.toString()
+  if (workspaceSearch.has('review') && /^#finding-[0-9a-f]{64}$/i.test(location.hash)) callback.hash = location.hash
   const result = await api<{ url: string }>('/api/auth/sign-in/social', {
     method: 'POST',
-    body: { provider: 'github', callbackURL: location.origin + '/workspace' + (workspaceSearch.size ? '?' + workspaceSearch : '') },
+    body: { provider: 'github', callbackURL: callback.href },
   })
   location.assign(safeExternal(result.url, ['github.com']))
 }

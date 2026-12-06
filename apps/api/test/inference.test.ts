@@ -6,6 +6,7 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { Hono } from 'hono'
 import { symmetricEncrypt } from 'better-auth/crypto'
 import { nativeModels, nativeMax } from '../src/reader-providers'
+import { registerReviewDispositions } from '../src/review-dispositions'
 import { registerHostedInference, scheduledHostedReview } from '../src/hosted-inference'
 import { hostedContext, hostedModels, hostedPrompt, parseHostedOutput, presentFinding } from '../src/hosted-model'
 import { defaultPolicy, policyDigest } from '@doc-maintain/engine'
@@ -62,6 +63,7 @@ app.onError((e, c) =>
 )
 registerInference(app)
 registerHostedInference(app)
+registerReviewDispositions(app)
 registerPrivacy(app)
 const base = 'https://service.invalid/api/v1/workspaces/' + workspace
 const send = (
@@ -907,4 +909,84 @@ test('manual review defaults persist across sessions, respect committed policy a
     assert.notEqual(connection.id,key)
     assert.equal(connection.revision,1)
   } finally {globalThis.fetch=previousFetch}
+})
+
+test('finding triage binds the retained review, current grant and revision, and expires without retaining source text', async () => {
+  const base = '/repos/' + repo + '/inference'
+  const original = await sql(env.DB,'SELECT generation,source_sha,policy_digest FROM repository WHERE id=?',repo)
+    .first<{generation:number;source_sha:string;policy_digest:string}>()
+  assert.ok(original)
+  const expiry = Date.now()+600000, time = new Date().toISOString()
+  const findingId = 'a'.repeat(64)
+  const excerpt = {id:'d1',kind:'documentation',path:'docs/setup.md',line:3,excerpt:'Read the setup guide.',blob_id:'c'.repeat(40)}
+  const finding = {id:findingId,kind:'editorial_question',summary:'Which setup guide?',recommendation:'Identify the setup guide.',replacement:null,documentation:excerpt,source:excerpt}
+  const create = async () => {
+    const run = crypto.randomUUID(), review = crypto.randomUUID()
+    await sql(env.DB,`INSERT INTO run(id,workspace_id,repository_id,actor_id,request_key,request_hash,mode,status,created_at,artifact_key,expires_at,generation)
+      VALUES(?,?,?,?,?,?,'check','succeeded',?,?,?,?)`,run,workspace,repo,owner,run,run,time,run+'/test.json',expiry,original.generation).run()
+    await sql(env.DB,`INSERT INTO hosted_review(id,workspace_id,repository_id,run_id,actor_id,model_id,reader_task,generation,head_sha,policy_digest,
+      context_digest,disclosure_digest,request_key,state,created_at,expires_at,findings_json)
+      VALUES(?,?,?,?,?,'llama','setup',?,?,?,?,?,?,'completed',?,?,?)`,review,workspace,repo,run,owner,original.generation,original.source_sha,
+      original.policy_digest,review,review,review,time,expiry,JSON.stringify([finding])).run()
+    return {run,review}
+  }
+  const a = await create(), b = await create()
+  const action = (review:string) => base+'/reviews/'+review+'/findings/'+findingId+'/disposition'
+  const get = async (review:string) => {
+    const response = await send(base+'/hosted/history/'+review)
+    assert.equal(response.status,200,await response.clone().text())
+    const {findings} = await response.json() as {findings:{id:string;disposition:{status:string;revision:number};can_prepare_patch:boolean}[]}
+    return findings.find(f => f.id===findingId)!
+  }
+  const put = (review:string,status:string,rev:number) => send(action(review),'PUT',{status},rev)
+  const active = {status:'open',revision:0}
+  try {
+    assert.deepEqual((await get(a.review)).disposition,active)
+    assert.equal((await send(action(a.review),'PUT',{status:'dismissed'},0,viewer)).status,404)
+    assert.equal((await send(action(a.review),'PUT',{status:'dismissed',reason:excerpt.excerpt},0)).status,422)
+    assert.equal((await send(action(a.review),'PUT',{status:'dismissed'})).status,409)
+    assert.equal((await send(action(a.review).replace(findingId,'0'.repeat(64)),'PUT',{status:'dismissed'},0)).status,404)
+    assert.equal((await put(crypto.randomUUID(),'dismissed',0)).status,404)
+    await sql(env.DB,"UPDATE repo_grant SET role='read' WHERE workspace_id=? AND repository_id=? AND user_id=?",workspace,repo,owner).run()
+    assert.equal((await put(a.review,'dismissed',0)).status,404)
+    await sql(env.DB,"UPDATE repo_grant SET role='maintain' WHERE workspace_id=? AND repository_id=? AND user_id=?",workspace,repo,owner).run()
+    await sql(env.DB,"UPDATE membership SET role='maintainer' WHERE workspace_id=? AND user_id=?",workspace,owner).run()
+    assert.deepEqual(await (await put(a.review,'open',0)).json(),active)
+    const writes = await Promise.all([put(a.review,'dismissed',0),put(a.review,'dismissed',0)])
+    for (const response of writes) {
+      assert.equal(response.status,200,await response.clone().text())
+      assert.deepEqual(await response.json(),{status:'dismissed',revision:1})
+    }
+    assert.equal(await sql(env.DB,"SELECT count(*) AS n FROM audit WHERE action='reader_finding.dismissed' AND resource_id=?",a.review).first('n'),1)
+    const visible = await get(a.review)
+    assert.deepEqual(visible.disposition,{status:'dismissed',revision:1})
+    assert.equal(visible.can_prepare_patch,false)
+    assert.deepEqual((await get(b.review)).disposition,active)
+    assert.equal((await put(a.review,'open',0)).status,409)
+    await sql(env.DB,'UPDATE repository SET source_sha=? WHERE id=?','2'.repeat(40),repo).run()
+    assert.equal((await put(a.review,'open',1)).status,404)
+    await sql(env.DB,'UPDATE repository SET source_sha=?,policy_digest=? WHERE id=?',original.source_sha,'outdated',repo).run()
+    assert.equal((await put(a.review,'open',1)).status,404)
+    await sql(env.DB,'UPDATE repository SET policy_digest=?,generation=generation+1 WHERE id=?',original.policy_digest,repo).run()
+    assert.equal((await put(a.review,'open',1)).status,404)
+    await sql(env.DB,'UPDATE repository SET generation=? WHERE id=?',original.generation,repo).run()
+    const reopened = await put(a.review,'open',1)
+    assert.equal(reopened.status,200,await reopened.clone().text())
+    assert.deepEqual(await reopened.json(),{status:'open',revision:2})
+    assert.equal((await put(a.review,'dismissed',0)).status,409)
+    const stored = await sql(env.DB,'SELECT * FROM hosted_finding_disposition WHERE review_id=?',a.review).first()
+    assert.ok(stored)
+    assert.doesNotMatch(JSON.stringify(stored),/docs\/setup|Read the setup guide|Which setup guide/)
+    await sql(env.DB,'UPDATE run SET expires_at=? WHERE id=?',Date.now()-1,a.run).run()
+    assert.equal((await put(a.review,'dismissed',2)).status,404)
+    await retention(env)
+    assert.equal(await sql(env.DB,'SELECT 1 FROM hosted_finding_disposition WHERE review_id=?',a.review).first(),null)
+  } finally {
+    await env.DB.batch([
+      sql(env.DB,'UPDATE repository SET generation=?,source_sha=?,policy_digest=? WHERE id=?',original.generation,original.source_sha,original.policy_digest,repo),
+      sql(env.DB,"UPDATE membership SET role='owner' WHERE workspace_id=? AND user_id=?",workspace,owner),
+      sql(env.DB,"UPDATE repo_grant SET role='admin' WHERE workspace_id=? AND repository_id=? AND user_id=?",workspace,repo,owner),
+      sql(env.DB,'DELETE FROM run WHERE id IN (?,?)',a.run,b.run),
+    ])
+  }
 })

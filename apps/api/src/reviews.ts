@@ -1,3 +1,4 @@
+import { proposalDispositionRevision, proposalFindingOpen } from "./review-dispositions";
 import { registerPages } from "./pages-publication";
 import type { Hono } from "hono";
 import { createTwoFilesPatch, FILE_HEADERS_ONLY } from "diff";
@@ -7,7 +8,7 @@ import { repositoryClient } from "./github";
 import { snapshots } from "./snapshot";
 import { registerReviewEdits } from "./review-edits";
 import { registerDocumentation } from "./documentation";
-import { workspaceInbox } from "./inbox";
+import { repositoryInbox, workspaceInbox } from "./inbox";
 import { requireRepo } from "./access";
 import { page, slicePage } from "./pagination";
 import { body } from "./input";
@@ -44,6 +45,7 @@ import {
 } from "./types";
 export function registerReviews(app: Hono<Service>) {
   app.get("/api/v1/workspaces/:workspaceId/findings", workspaceInbox);
+  app.get(rr + "/inbox", repositoryInbox);
   registerDocumentation(app);
   registerReviewEdits(app);
   app.get(rr + "/runs", async (c) => {
@@ -476,7 +478,8 @@ export function registerReviews(app: Hono<Service>) {
     await proposedChanges(c.env, r, p);
     const updated = await sql(
       c.env.DB,
-      "UPDATE proposal SET status=?,revision=revision+1,actor_id=? WHERE id=? AND revision=? RETURNING *",
+      `UPDATE proposal SET status=?,revision=revision+1,actor_id=?,review_disposition_revision=${proposalDispositionRevision}
+        WHERE id=? AND revision=? AND ${proposalFindingOpen} RETURNING *`,
       b.action === "approve" ? "approved" : "rejected",
       c.get("actor").id,
       p.id,
@@ -513,6 +516,7 @@ export function registerReviews(app: Hono<Service>) {
       sql(
         c.env.DB,
         `UPDATE proposal SET status='publishing',revision=revision+1,actor_id=? WHERE id=? AND revision=? AND status='approved'
+      AND ${proposalFindingOpen} AND review_disposition_revision=${proposalDispositionRevision}
       AND NOT EXISTS(SELECT 1 FROM proposal WHERE repository_id=? AND status IN ('open','publishing'))`,
         c.get("actor").id,
         p.id,
@@ -521,7 +525,9 @@ export function registerReviews(app: Hono<Service>) {
       ),
       sql(
         c.env.DB,
-        "INSERT OR IGNORE INTO job(id,kind,workspace_id,resource_id) SELECT ?,'publish',workspace_id,id FROM proposal WHERE id=? AND status='publishing'",
+        `INSERT INTO job(id,kind,workspace_id,resource_id) SELECT ?,'publish',workspace_id,id FROM proposal WHERE id=? AND status='publishing'
+        ON CONFLICT(kind,resource_id) DO UPDATE SET state='pending',attempts=0,lease_id=NULL,next_at=0
+        WHERE job.state='failed' AND EXISTS(SELECT 1 FROM proposal p WHERE p.id=job.resource_id AND p.hosted_review_id IS NOT NULL)`,
         id(),
         p.id,
       ),

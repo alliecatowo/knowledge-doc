@@ -7740,11 +7740,143 @@
       "get": {
         "operationId": "getWorkspaceFindings",
         "summary": "Read current findings and immutable evidence across accessible repositories",
-        "description": "Each page covers up to three fully authorized repositories. Includes the latest retained default-branch assessment, current unsuppressed findings and its completed AI advisories. Expired or missing evidence is explicitly reported.",
+        "description": "Returns open findings from the current default-branch assessment and retained AI reviews at the current revision and policy. Pages cover up to three accessible repositories and twelve AI reviews per repository. Follow next_cursor until null. Each repository’s coverage is returned on its first page.",
         "x-required-capability": "workspace.member",
         "parameters": [
           {
             "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 2000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceInbox"
+                }
+              }
+            },
+            "headers": {
+              "ETag": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "Resource revision where applicable."
+              },
+              "Cache-Control": {
+                "schema": {
+                  "type": "string"
+                },
+                "description": "no-store for private/authenticated data."
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not authorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable in this scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or stale revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid or unsupported input.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate/quota/budget limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency temporarily unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/repos/{repoId}/inbox": {
+      "get": {
+        "operationId": "getRepositoryFindingsInbox",
+        "summary": "Read current findings and evidence for one accessible repository",
+        "description": "Returns open deterministic and AI findings at the current revision and policy. Each page includes up to twelve retained AI reviews. Follow next_cursor until null. Deterministic findings and assessment coverage are returned on the first page.",
+        "x-required-capability": "repo.read",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "repoId",
             "in": "path",
             "required": true,
             "schema": {
@@ -9667,6 +9799,16 @@
           }
         ],
         "responses": {
+          "202": {
+            "description": "Success.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublishingReadiness"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Authentication required.",
             "content": {
@@ -9733,16 +9875,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Error"
-                }
-              }
-            }
-          },
-          "202": {
-            "description": "Success.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PublishingReadiness"
                 }
               }
             }
@@ -10277,6 +10409,150 @@
           }
         },
         "description": "Repository administrators can manage review preferences. The committed policy, current project key and plan govern model access. Per-review consent is required before any excerpts are sent."
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/repos/{repoId}/inference/reviews/{reviewId}/findings/{findingId}/disposition": {
+      "put": {
+        "operationId": "setHostedFindingDisposition",
+        "summary": "Dismiss or reopen one finding on its retained AI review",
+        "description": "Require a current repository maintenance grant and the retained source revision. A repeated transition returns the current disposition. Conflicting changes return 409.",
+        "x-required-capability": "repo.maintain",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "repoId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reviewId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "findingId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current disposition of this finding in this review.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostedFindingDisposition"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not authorized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable in this scope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or stale revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid or unsupported input.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate/quota/budget limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Dependency temporarily unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostedFindingDispositionRequest"
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -13057,6 +13333,9 @@
           "can_prepare_patch": {
             "type": "boolean",
             "description": "The quoted passage can be edited as ordinary Markdown prose. Preparing a patch also validates the current full file, policy and repository access."
+          },
+          "disposition": {
+            "$ref": "#/components/schemas/HostedFindingDisposition"
           }
         },
         "required": [
@@ -14208,6 +14487,43 @@
           "available",
           "reason",
           "options"
+        ]
+      },
+      "HostedFindingDisposition": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "dismissed"
+            ]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "status",
+          "revision"
+        ]
+      },
+      "HostedFindingDispositionRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "dismissed"
+            ]
+          }
+        },
+        "required": [
+          "status"
         ]
       }
     }

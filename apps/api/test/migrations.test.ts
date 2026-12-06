@@ -76,3 +76,32 @@ test("review preferences migrate existing keys only into their proven repository
     db.close();
   }
 });
+
+test("existing reader and deterministic proposals keep their identities when reviews share a passage",()=>{
+  const db=new DatabaseSync(":memory:");
+  try {
+    const directory=new URL("../migrations/",import.meta.url);
+    for (const file of readdirSync(directory).filter(name=>name.endsWith(".sql") && name<"0026").sort())
+      db.exec(readFileSync(new URL(file,directory),"utf8"));
+    db.exec(`INSERT INTO user(id,name,email,createdAt,updatedAt) VALUES('u','Fixture','u@example.test',0,0);
+      INSERT INTO workspace(id,display_name) VALUES('w','Fixture');
+      INSERT INTO installation VALUES('i','w','1','fixture','active');
+      INSERT INTO repository(id,workspace_id,installation_id,github_repo_id,full_name,visibility,default_branch)
+        VALUES('repo','w','i','1','fixture/repo','private','main');
+      INSERT INTO run(id,workspace_id,repository_id,actor_id,request_key,request_hash,created_at)
+        VALUES('run','w','repo','u','request','hash','2026-01-01T00:00:00.000Z');`);
+    const insert = db.prepare(`INSERT INTO proposal(id,workspace_id,repository_id,run_id,engine_id,hosted_review_id,proposal_digest,
+      expected_head_sha,policy_digest,summary,finding_ids,status) VALUES(?,'w','repo','run',?,?,?,'head','policy','patch','[]',?)`);
+    insert.run("existing-check","deterministic",null,"check-digest","validated");
+    insert.run("existing-reader","passage","review-a","first-digest","open");
+    db.exec(migration("0026_review_proposal_identity"));
+    insert.run("other-reader","passage","review-b","second-digest","validated");
+    assert.throws(()=>insert.run("duplicate","passage","review-a","duplicate-digest","validated"),/UNIQUE constraint/);
+    assert.throws(()=>insert.run("duplicate-check","deterministic",null,"duplicate-check-digest","validated"),/UNIQUE constraint/);
+    assert.throws(()=>db.exec("UPDATE proposal SET status='publishing' WHERE id='other-reader'"),/UNIQUE constraint/);
+    assert.deepEqual(db.prepare("SELECT id,proposal_digest,status FROM proposal ORDER BY id").all()
+      .map(r=>[r.id,r.proposal_digest,r.status]),[["existing-check","check-digest","validated"],
+        ["existing-reader","first-digest","open"],["other-reader","second-digest","validated"]]);
+    assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  } finally {db.close();}
+});

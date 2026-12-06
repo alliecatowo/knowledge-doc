@@ -159,6 +159,33 @@ export async function getArtifact(env: Bindings, run: Run) {
     );
   return obj.json<Artifact>();
 }
+export async function currentAssessment(env: Bindings, r: Repository) {
+  if (!r.source_sha || !r.policy_digest) return null
+  const candidates = await sql(
+    env.DB,
+    `SELECT * FROM run WHERE workspace_id=? AND repository_id=? AND generation=? AND mode='check'
+    AND (expected_head IS NULL OR expected_head=?) AND status IN ('succeeded','incomplete') AND artifact_key IS NOT NULL AND expires_at>? ORDER BY completed_at DESC,created_at DESC,id DESC LIMIT 5`,
+    r.workspace_id,
+    r.id,
+    r.generation,
+    r.source_sha,
+    Date.now(),
+  ).all<Run>()
+  for (const run of candidates.results) {
+    try {
+      const artifact = await getArtifact(env, run)
+      if (
+        !artifact.policyComparisonOnly &&
+        artifact.report.head_sha === r.source_sha &&
+        artifact.report.policy_digest === r.policy_digest
+      )
+        return { run, artifact }
+    } catch (error) {
+      if (!(error instanceof Fault && error.status === 410)) throw error
+    }
+  }
+  return null
+}
 export async function assess(env: Bindings, runId: string) {
   const run = await sql(
     env.DB,

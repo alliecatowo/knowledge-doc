@@ -1,3 +1,4 @@
+import { ReviewDispositionChanged } from "./review-dispositions";
 import { reviewHistoryCutoff, scheduledHostedReview } from "./hosted-inference";
 import { assess, requestRun } from "./runs";
 import { publish } from "./writer";
@@ -82,7 +83,9 @@ export async function consume(env: Bindings, jobId: string) {
       updates.push(
         sql(
           env.DB,
-          "UPDATE proposal SET status='superseded',revision=revision+1 WHERE id=? AND status='publishing'" +
+          (fault instanceof ReviewDispositionChanged
+            ? "UPDATE proposal SET status='validated',revision=revision+1,actor_id=NULL,writer_until=NULL,scheduled_draft_grant=NULL WHERE id=? AND status='publishing'"
+            : "UPDATE proposal SET status='superseded',revision=revision+1 WHERE id=? AND status='publishing'") +
             owned,
           j.resource_id,
           j.id,
@@ -172,6 +175,10 @@ export async function retention(env: Bindings) {
         LIMIT 500)`, current, current),
     // Older Workers can deliver a review between the migration and deployment.
     // Preserve only the count when those valid, previously uncounted results expire.
+    sql(env.DB, `DELETE FROM hosted_finding_disposition WHERE (workspace_id,repository_id,review_id) IN (
+      SELECT h.workspace_id,h.repository_id,h.id FROM hosted_review h JOIN run a ON (h.workspace_id,h.repository_id,h.run_id)=(a.workspace_id,a.repository_id,a.id)
+      JOIN repository r ON (h.workspace_id,h.repository_id)=(r.workspace_id,r.id)
+      WHERE h.expires_at<=? OR a.expires_at<=? OR a.artifact_key IS NULL OR h.generation!=r.generation OR r.state IN ('revoked','deleting'))`,current,current),
     sql(env.DB, `UPDATE hosted_review SET finding_count=coalesce(finding_count, CASE
       WHEN state='completed' AND json_valid(findings_json) THEN CASE WHEN json_type(findings_json)='array'
       AND json_array_length(findings_json) BETWEEN 0 AND 3 THEN json_array_length(findings_json) END END),

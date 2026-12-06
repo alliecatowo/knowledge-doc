@@ -1057,9 +1057,29 @@ export interface paths {
         };
         /**
          * Read current findings and immutable evidence across accessible repositories
-         * @description Each page covers up to three fully authorized repositories. Includes the latest retained default-branch assessment, current unsuppressed findings and its completed AI advisories. Expired or missing evidence is explicitly reported.
+         * @description Returns open findings from the current default-branch assessment and retained AI reviews at the current revision and policy. Pages cover up to three accessible repositories and twelve AI reviews per repository. Follow next_cursor until null. Each repository’s coverage is returned on its first page.
          */
         get: operations["getWorkspaceFindings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/repos/{repoId}/inbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read current findings and evidence for one accessible repository
+         * @description Returns open deterministic and AI findings at the current revision and policy. Each page includes up to twelve retained AI reviews. Follow next_cursor until null. Deterministic findings and assessment coverage are returned on the first page.
+         */
+        get: operations["getRepositoryFindingsInbox"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1321,6 +1341,26 @@ export interface paths {
          * @description Repository administrators can manage review preferences. The committed policy, current project key and plan govern model access. Per-review consent is required before any excerpts are sent.
          */
         put: operations["updateHostedReviewDefaults"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspaceId}/repos/{repoId}/inference/reviews/{reviewId}/findings/{findingId}/disposition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Dismiss or reopen one finding on its retained AI review
+         * @description Require a current repository maintenance grant and the retained source revision. A repeated transition returns the current disposition. Conflicting changes return 409.
+         */
+        put: operations["setHostedFindingDisposition"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1936,6 +1976,7 @@ export interface components {
             original?: string | null;
             /** @description The quoted passage can be edited as ordinary Markdown prose. Preparing a patch also validates the current full file, policy and repository access. */
             can_prepare_patch?: boolean;
+            disposition?: components["schemas"]["HostedFindingDisposition"];
         };
         HostedReview: {
             /** Format: uuid */
@@ -2198,6 +2239,15 @@ export interface components {
                 available: boolean;
                 reason: string | null;
             }[];
+        };
+        HostedFindingDisposition: {
+            /** @enum {string} */
+            status: "open" | "dismissed";
+            revision: number;
+        };
+        HostedFindingDispositionRequest: {
+            /** @enum {string} */
+            status: "open" | "dismissed";
         };
         /**
          * Repository documentation maintenance policy
@@ -8088,6 +8138,98 @@ export interface operations {
             };
         };
     };
+    getRepositoryFindingsInbox: {
+        parameters: {
+            query?: {
+                cursor?: string;
+            };
+            header?: never;
+            path: {
+                workspaceId: string;
+                repoId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success. */
+            200: {
+                headers: {
+                    /** @description Resource revision where applicable. */
+                    ETag?: string;
+                    /** @description no-store for private/authenticated data. */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceInbox"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authorized. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Resource unavailable in this scope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict or stale revision. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Invalid or unsupported input. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rate/quota/budget limit. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Dependency temporarily unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getHostedReviewState: {
         parameters: {
             query?: never;
@@ -9840,6 +9982,100 @@ export interface operations {
                 };
             };
             /** @description Provider unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    setHostedFindingDisposition: {
+        parameters: {
+            query?: never;
+            header: {
+                "If-Match": string;
+            };
+            path: {
+                workspaceId: string;
+                repoId: string;
+                reviewId: string;
+                findingId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HostedFindingDispositionRequest"];
+            };
+        };
+        responses: {
+            /** @description Current disposition of this finding in this review. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostedFindingDisposition"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not authorized. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Resource unavailable in this scope. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict or stale revision. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Invalid or unsupported input. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Rate/quota/budget limit. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Dependency temporarily unavailable. */
             503: {
                 headers: {
                     [name: string]: unknown;

@@ -796,6 +796,7 @@ test("the workspace inbox serves retained findings, checks live grants, and link
     let res=await routed.request(root+"/findings",{},env);
     assert.equal(res.status,200);
     const inbox=await res.json() as {data:{id:string;origin:string;repository_id:string;evidence:{path:string;commit_sha:string}[]}[]};
+    assert.deepEqual(await (await routed.request(root+"/repos/"+repo.id+"/inbox",{},env)).json(),inbox);
     assert.equal(inbox.data.length,1);
     assert.equal(inbox.data[0].origin,"deterministic");
     assert.equal(inbox.data[0].repository_id,repo.id);
@@ -811,8 +812,18 @@ test("the workspace inbox serves retained findings, checks live grants, and link
     await sql(env.DB,`INSERT INTO hosted_review(id,workspace_id,repository_id,run_id,actor_id,model_id,reader_task,generation,head_sha,policy_digest,context_digest,disclosure_digest,request_key,state,created_at,expires_at,findings_json)
       VALUES(?,?,?,?,?,'llama','guide',?,?,?,?,?,?,'completed',?,?,?)`,reviewId,workspace,repoId,run.id,owner,repo.generation,main,current.policy_digest,"context","disclosure","edit-review",new Date().toISOString(),Date.now()+60000,JSON.stringify(edits)).run();
     const editUrl=root+"/repos/"+repo.id+"/inference/reviews/"+reviewId+"/findings/"+edits[0].id+"/proposal";
-    const callEdit=()=>routed.request(editUrl,{method:"POST",headers:{"Idempotency-Key":"review-proposal-test","Content-Type":"application/json"},
+    const callEdit=(id=reviewId)=>routed.request(editUrl.replace(reviewId,id),{method:"POST",headers:{"Idempotency-Key":"prepare-"+id,"Content-Type":"application/json"},
       body:JSON.stringify({run_id:run.id,expected_head_sha:main})},env);
+    const setDisposition=async (status:"open"|"dismissed",revision:number) => {
+      const response=await routed.request(editUrl.replace(/proposal$/,"disposition"),{method:"PUT",
+        headers:{"Content-Type":"application/json","If-Match":String(revision)},body:JSON.stringify({status})},env);
+      assert.equal(response.status,200,await response.clone().text());
+    };
+    await setDisposition("dismissed",0);
+    assert.equal((await callEdit()).status,409);
+    const withoutDismissed = await (await routed.request(root+"/findings",{},env)).json() as {data:{id:string}[]};
+    assert.ok(!withoutDismissed.data.some(f=>f.id===edits[0].id));
+    await setDisposition("open",1);
     const draft=await callEdit();
     assert.equal(draft.status,201,await draft.clone().text());
     const proposed=await draft.json() as {id:string;status:string;proposal_digest:string;expected_head_sha:string;policy_digest:string};
@@ -830,20 +841,72 @@ test("the workspace inbox serves retained findings, checks live grants, and link
       headers:{"Content-Type":"application/json","If-Match":'"'+revision+'"',"Idempotency-Key":"explicit-human-review-"+revision},
       body:JSON.stringify(payload)},env);
     await sql(env.DB,"UPDATE repository SET state='active',maintenance_enabled=1,approved_policy_digest=policy_digest WHERE id=?",repo.id).run();
-    const decision=await typedAction("/decisions",{action:"approve",expected_head_sha:main,proposal_digest:proposed.proposal_digest},0);
+    const revision=async()=> (await sql(env.DB,"SELECT revision FROM proposal WHERE id=?",proposed.id).first<number>("revision"))!;
+    const approve=async()=>typedAction("/decisions",{action:"approve",expected_head_sha:main,proposal_digest:proposed.proposal_digest},await revision());
+    const publishDraft=async()=>typedAction("/publish",{expected_head_sha:main,proposal_digest:proposed.proposal_digest,policy_digest:proposed.policy_digest},await revision());
+    await setDisposition("dismissed",2);
+    assert.equal((await approve()).status,409);
+    assert.equal((await callEdit()).status,409);
+    await setDisposition("open",3);
+    const decision = await approve();
     assert.equal(decision.status,200,await decision.clone().text());
-    const publication=await typedAction("/publish",{expected_head_sha:main,proposal_digest:proposed.proposal_digest,policy_digest:proposed.policy_digest},1);
+    await setDisposition("dismissed",4);
+    assert.equal((await publishDraft()).status,409);
+    await setDisposition("open",5);
+    assert.equal((await publishDraft()).status,409); // Reopening does not restore earlier approval.
+    assert.equal((await approve()).status,200);
+    const publication=await publishDraft();
     assert.equal(publication.status,202,await publication.clone().text());
     const job=await sql(env.DB,"SELECT id FROM job WHERE resource_id=? AND kind='publish'",proposed.id).first<string>("id");
     assert.ok(job);
     const previousPr=pr,previousCount=prCount,previousBranch=branch;
     try {
+      await setDisposition("dismissed",6);
+      await setDisposition("open",7);
+      await consume(env,job);
+      assert.equal(prCount,previousCount);
+      assert.equal(await sql(env.DB,"SELECT status FROM proposal WHERE id=?",proposed.id).first("status"),"validated");
+      assert.equal((await approve()).status,200);
+      assert.equal((await publishDraft()).status,202);
       await consume(env,job);
       assert.equal(prCount,previousCount+1);
       assert.equal(pr?.title, "docs: update api-reference.md");
       assert.ok(String(pr?.body).includes("/blob/" + main + "/docs/api-reference.md#L3"));
       assert.ok(String(pr?.body).includes("/blob/" + main + "/src/client.ts#L1"));
       assert.equal((await sql(env.DB,"SELECT status FROM proposal WHERE id=?",proposed.id).first<string>("status")),"open");
+      await setDisposition("dismissed",8);
+      assert.equal(await sql(env.DB,"SELECT status FROM proposal WHERE id=?",proposed.id).first("status"),"open");
+      assert.equal(prCount,previousCount+1);
+      const sibling=crypto.randomUUID(), siblingText="Use the client to connect to this workspace.";
+      const secondEdits=await parseHostedOutput(JSON.stringify({findings:[{...item,replacement:siblingText}]}),refs);
+      assert.equal(secondEdits[0].id,edits[0].id);
+      await sql(env.DB,`INSERT INTO hosted_review(id,workspace_id,repository_id,run_id,actor_id,model_id,provider,reader_task,
+          generation,head_sha,policy_digest,context_digest,disclosure_digest,request_key,state,created_at,expires_at,findings_json)
+        SELECT ?,workspace_id,repository_id,run_id,actor_id,'openai','openai',reader_task,generation,head_sha,policy_digest,
+          context_digest,disclosure_digest,?,state,created_at,expires_at,? FROM hosted_review WHERE id=?`,
+        sibling,sibling,JSON.stringify(secondEdits),reviewId).run();
+      const siblingResponse=await callEdit(sibling);
+      assert.equal(siblingResponse.status,201,await siblingResponse.clone().text());
+      const second=await siblingResponse.json() as {id:string;proposal_digest:string};
+      assert.notEqual(second.id,proposed.id);
+      assert.notEqual(second.proposal_digest,proposed.proposal_digest);
+      assert.equal((await (await callEdit(sibling)).json() as {id:string}).id,second.id);
+      const secondRoute=root+"/repos/"+repo.id+"/proposals/"+second.id;
+      const secondPatch=await (await routed.request(secondRoute+"/patch",{},env)).text();
+      assert.ok(secondPatch.includes("+"+siblingText));
+      assert.ok(!secondPatch.includes("+"+replacement));
+      const secondDecision=await routed.request(secondRoute+"/decisions",{method:"POST",headers:{"Content-Type":"application/json","If-Match":"0"},
+        body:JSON.stringify({action:"approve",expected_head_sha:main,proposal_digest:second.proposal_digest})},env);
+      assert.equal(secondDecision.status,200,await secondDecision.clone().text());
+      const secondPublication=await routed.request(secondRoute+"/publish",{method:"POST",headers:{"Content-Type":"application/json","If-Match":"1","Idempotency-Key":"sibling-publication"},
+        body:JSON.stringify({expected_head_sha:main,policy_digest:proposed.policy_digest,proposal_digest:second.proposal_digest})},env);
+      assert.equal(secondPublication.status,409,await secondPublication.clone().text());
+      assert.equal(await sql(env.DB,"SELECT count(*) n FROM job WHERE kind='publish' AND resource_id=?",second.id).first("n"),0);
+      assert.equal(prCount,previousCount+1);
+      await setDisposition("open",9);
+      const existing=await (await callEdit()).json() as {id:string;status:string};
+      assert.deepEqual([existing.id,existing.status],[proposed.id,"open"]);
+      await sql(env.DB,"DELETE FROM hosted_review WHERE id=?",sibling).run();
       assert.match(String(pr?.body),/evidence pinned/);
     } finally {pr=previousPr;prCount=previousCount;branch=previousBranch}
     await sql(env.DB,"DELETE FROM job WHERE id=?",job).run();
@@ -867,12 +930,103 @@ test("the workspace inbox serves retained findings, checks live grants, and link
     userHasAccess=false;
     const deniedInbox=await (await routed.request(root+"/findings",{},env)).json() as {repositories:unknown[]};
     assert.deepEqual(deniedInbox.repositories,[]);
+    assert.equal((await routed.request(root+"/repos/"+repo.id+"/inbox",{},env)).status,404);
     assert.equal((await routed.request(mapRoute,{},env)).status,404);
   } finally {
     userHasAccess=true;
     await env.DB.batch([sql(env.DB,"DELETE FROM finding_decision WHERE workspace_id=? AND reason='test'",workspace),
       sql(env.DB,"DELETE FROM proposal WHERE run_id=?",run.id),sql(env.DB,"DELETE FROM job WHERE resource_id=?",run.id),sql(env.DB,"DELETE FROM run WHERE id=?",run.id),
       sql(env.DB,"UPDATE repository SET state=?,maintenance_enabled=?,approved_policy_digest=?,policy_digest=?,source_sha=? WHERE id=?",repo.state,repo.maintenance_enabled,repo.approved_policy_digest,repo.policy_digest,repo.source_sha,repo.id)]);
+  }
+});
+test("repository and workspace inboxes page exact current reader findings without a retained deterministic report", async () => {
+  const {registerReviews} = await import("../src/reviews");
+  const {parseHostedOutput} = await import("../src/hosted-model");
+  const routed = new Hono<Service>();
+  routed.use("*", async (c,next) => { c.set("actor",{id:owner,name:"Fixture"}); await next(); });
+  routed.onError((e,c)=>c.json({code:e instanceof Fault ? e.code : "internal"}, e instanceof Fault ? e.status : 500));
+  registerReviews(routed);
+  const base="/api/v1/workspaces/"+workspace, local=base+"/repos/"+repoId+"/inbox", global=base+"/findings";
+  const repo=(await repository())!, run=crypto.randomUUID(), revision="d".repeat(40), policy="e".repeat(64);
+  const at=new Date().toISOString(), expiry=Date.now()+60000;
+  const ids=Array.from({length:13},()=>crypto.randomUUID());
+  const docs="# Guide\nRead the handbook.", source="export function create() {}";
+  const findings=await parseHostedOutput(JSON.stringify({findings:[{doc:"d1",source:"s1",kind:"editorial_question",
+    summary:"Clarify the initial setup step.", recommendation:"Which settings should a reader enter first?",original:null,replacement:null}]}),
+    [{id:"d1",kind:"documentation",path:"docs/guide.md",blob_id:headFiles[0].sha,line:1,excerpt:docs},
+     {id:"s1",kind:"source",path:"src/init.ts",blob_id:headFiles[1].sha,line:1,excerpt:source}]);
+  type Page = {data:{id:string;run_id:string;review_id:string;origin:string;evidence:{path:string;commit_sha:string}[]}[];
+    repositories:{id:string;assessment:string}[];next_cursor:string|null};
+  async function read(path:string,cursor?:string) {
+    const res=await routed.request(path+(cursor ? "?cursor="+encodeURIComponent(cursor) : ""),{},env);
+    assert.equal(res.status,200,await res.clone().text());
+    return res.json() as Promise<Page>;
+  }
+  try {
+    await env.DB.batch([
+      sql(env.DB,"UPDATE repository SET source_sha=?, policy_digest=? WHERE id=?",revision,policy,repoId),
+      sql(env.DB,`INSERT INTO run(id,workspace_id,repository_id,actor_id,request_key,request_hash,expected_head,status,
+        created_at,completed_at,artifact_key,expires_at,generation) VALUES(?,?,?,?,?,?,?,'succeeded',?,?,?,?,?)`,
+        run,workspace,repoId,owner,run,"inbox",revision,at,at,"inbox-fixture/unavailable-report",expiry,repo.generation),
+      ...ids.map((id,i)=>sql(env.DB,`INSERT INTO hosted_review(id,workspace_id,repository_id,run_id,actor_id,model_id,provider,
+        reader_task,generation,head_sha,policy_digest,context_digest,disclosure_digest,request_key,state,created_at,expires_at,findings_json)
+        VALUES(?,?,?,?,?,?,?,'guide',?,?,?,?,?,?,'completed',?,?,?)`,id,workspace,repoId,run,owner,i ? "openai" : "llama",
+        i ? "openai" : "cloudflare",repo.generation,revision,policy,id,"disclosure",id,at,expiry,JSON.stringify(findings)))
+    ]);
+    for (const path of [local,global]) {
+      const first=await read(path);
+      assert.equal(first.data.length,12);
+      assert.deepEqual(first.repositories,[{id:repoId,full_name:repo.full_name,assessment:"unavailable",incomplete:false}]);
+      assert.ok(first.next_cursor);
+      const remaining=await read(path,first.next_cursor);
+      assert.equal(remaining.next_cursor,null);
+      assert.deepEqual(remaining.repositories,[]);
+      const rows=[...first.data,...remaining.data];
+      assert.deepEqual(rows.map(f=>f.review_id).sort(),[...ids].sort());
+      assert.ok(rows.every(f=>f.run_id===run && f.id===findings[0].id && f.evidence.every(e=>e.commit_sha===revision)));
+      assert.equal(rows.filter(f=>f.origin==="provider_ai").length,12);
+      assert.equal(rows.filter(f=>f.origin==="hosted_ai").length,1);
+      assert.ok(!JSON.stringify(rows).includes(source));
+      assert.ok(!JSON.stringify(rows).includes("Read the handbook."));
+    }
+    const revoked=[1,2,3,4].map(i=>"00000000-0000-4000-8000-00000000000"+i);
+    try {
+      await env.DB.batch(revoked.flatMap((id,i)=>[
+        sql(env.DB,`INSERT INTO repository(id,workspace_id,installation_id,github_repo_id,full_name,visibility,default_branch,state)
+          VALUES(?,?,?,?,?,'private','main','revoked')`,id,workspace,install,"inbox-"+i,"unavailable/"+i),
+        sql(env.DB,"INSERT INTO repo_grant(workspace_id,repository_id,user_id,role) VALUES(?,?,?,'read')",workspace,id,owner)
+      ]));
+      const hidden=await read(global);
+      assert.deepEqual(hidden.data,[]);
+      assert.deepEqual(hidden.repositories,[]);
+      assert.ok(hidden.next_cursor);
+      assert.ok(revoked.every(id=>!JSON.stringify(hidden).includes(id)));
+      const visible=await read(global,hidden.next_cursor);
+      assert.equal(visible.data.length,12);
+      assert.equal(visible.repositories[0].id,repoId);
+    } finally {
+      await env.DB.batch(revoked.map(id=>sql(env.DB,"DELETE FROM repository WHERE id=?",id)));
+    }
+    assert.equal((await routed.request(local+"?cursor=invalid",{},env)).status,422);
+    assert.equal((await routed.request(base+"/repos/"+crypto.randomUUID()+"/inbox",{},env)).status,404);
+    for (const [field,stale,current] of [["generation",repo.generation+1,repo.generation],["source_sha",main,revision],
+      ["policy_digest","f".repeat(64),policy]] as const) {
+      await sql(env.DB,"UPDATE repository SET "+field+"=? WHERE id=?",stale,repoId).run();
+      assert.equal((await read(local)).data.some(row=>ids.includes(row.review_id as typeof ids[number])),false);
+      await sql(env.DB,"UPDATE repository SET "+field+"=? WHERE id=?",current,repoId).run();
+    }
+    await sql(env.DB,"UPDATE hosted_review SET expires_at=? WHERE id=?",Date.now()-1000,ids[0]).run();
+    assert.equal((await read(global)).next_cursor,null);
+    assert.equal((await read(local)).data.length,12);
+    await sql(env.DB,"UPDATE run SET expires_at=? WHERE id=?",Date.now()-1000,run).run();
+    assert.deepEqual((await read(local)).data,[]);
+    await sql(env.DB,"UPDATE membership SET role='billing' WHERE workspace_id=? AND user_id=?",workspace,owner).run();
+    assert.equal((await routed.request(local,{},env)).status,404);
+    assert.equal((await routed.request(global,{},env)).status,404);
+  } finally {
+    await env.DB.batch([sql(env.DB,"DELETE FROM run WHERE id=?",run),
+      sql(env.DB,"UPDATE repository SET generation=?,source_sha=?,policy_digest=? WHERE id=?",repo.generation,repo.source_sha,repo.policy_digest,repoId),
+      sql(env.DB,"UPDATE membership SET role='owner' WHERE workspace_id=? AND user_id=?",workspace,owner)]);
   }
 });
 test("repository flags independently prevent activation of PR writes and PR checks", async () => {

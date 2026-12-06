@@ -5,7 +5,6 @@ import {
   Check,
   ChevronRight,
   FileCode2,
-  FileText,
   GitBranch,
   GitPullRequest,
   Pause,
@@ -18,6 +17,7 @@ import { Button } from '../components/ui/button'
 import { Link, navigate, usePageTitle, useRoute } from '../lib/nav'
 import { DocumentationMap } from './DocumentationMap'
 import { PolicyOutline } from './PolicyOutline'
+import { FindingsInbox } from './FindingsInbox'
 import { HostedAIReview } from './HostedAIReview'
 import { taskNames } from './review-labels'
 import { ReviewSettings } from './ReviewSettings'
@@ -310,10 +310,7 @@ export function Repository({
 }) {
   const base = wsPath(workspace.id) + '/repos/' + enc(repo.id)
   const runs = useResource<List<Run>>(base + '/runs', runPoll)
-  const finding = useResource<List<F>>(
-    tab === 'findings' ? base + '/findings' : null,
-    60000,
-  )
+  const [inboxVersion, refreshInbox] = useState(0)
   const proposals = useResource<List<P>>(
     tab === 'proposals' ? base + '/proposals' : null,
     60000,
@@ -404,37 +401,6 @@ export function Repository({
   const currentArea = areas.find(area => area.tabs.includes(tab)) ?? areas[0]
   const section = newReview ? 'New review' : tab === 'ai' ? 'Reviews' : allTabs[tab] || 'Repository'
   usePageTitle(section + ' · ' + repo.full_name)
-  const findingList = finding.error ? (
-    <Fault error={finding.error} retry={finding.refresh} />
-  ) : !finding.data ? (
-    <Loading>Loading findings…</Loading>
-  ) : !finding.data.data.length ? (
-    <Empty title="No findings to review">
-      {latest
-        ? 'Read the run report for its precise coverage.'
-        : 'Start an assessment to check the selected repository.'}
-    </Empty>
-  ) : (
-    finding.data.data.map((f) => (
-      <button
-        className="item-button"
-        key={f.id}
-        onClick={() => setDetail({ kind: 'finding', id: f.id, run: f.run_id })}
-      >
-        <span className="item-icon">
-          <FileText />
-        </span>
-        <span className="grow">
-          <strong>{f.summary}</strong>
-          <small>
-            {f.rule_id === 'api.signature' ? 'API signature' : human(f.rule_id.replaceAll('.', ' '))} · {human(f.doc_kind)}
-          </small>
-        </span>
-        <Badge value={f.status} />
-        <ChevronRight size={16} />
-      </button>
-    ))
-  )
   const proposalList = proposals.error ? (
     <Fault error={proposals.error} retry={proposals.refresh} />
   ) : !proposals.data ? (
@@ -540,10 +506,10 @@ export function Repository({
         canStart={canStartReview} pending={!!pending || act.pending} onAssess={() => void act.execute(() => check(true))}
         recent={runs.data?.data.find(run => run.mode === 'check' && ['succeeded', 'incomplete'].includes(run.status))?.id}/>}
       {tab === 'ai' && !newReview && <HostedAIReview base={base} repository={repo.full_name} historyLink={href('ai')}
-        proposalsLink={href('proposals')} admin={canStartReview} canStart={canStartReview}/>}
+        proposalsLink={href('proposals')} canMaintain={writable && (reviewable || repo.status === 'paused')} canPrepare={writable && reviewable} canStart={canStartReview}/>}
       {tab === 'review-settings' && (admin ? <ReviewSettings base={base} owner={workspace.role === 'owner'} policyLink={href('policy')}
         usageLink={'/workspace?workspace=' + enc(workspace.id) + '&view=usage'}/> : <p>Repository administrators can manage review settings.</p>)}
-      {tab === 'findings' && <div className="panel">{findingList}</div>}
+      {tab === 'findings' && <FindingsInbox key={base + '/' + inboxVersion} path={base + '/inbox'} repository repoLink={(_, t) => href(t)}/>}
       {tab === 'proposals' && <div className="panel">{proposalList}</div>}
       {tab === 'map' && <DocumentationMap base={base} repository={repo.full_name} tabLink={href('map')}/>}
       {tab === 'runs' && (
@@ -718,7 +684,7 @@ export function Repository({
               repository={repo.full_name}
               writable={writable}
               onDone={() => {
-                finding.refresh()
+                refreshInbox(version => version + 1)
                 closeDetail()
               }}
             />
