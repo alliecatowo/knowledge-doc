@@ -27,7 +27,7 @@ Use HTTPS on the app origin. A change of origin requires updating GitHub OAuth c
 
 The application serves deployed documentation at `/sites/{id}/`. Both Wrangler environments route these paths to the Worker before static assets. A deployment reads Git blobs through the existing GitHub App and replaces the complete rendered site in one D1 update. Managed hosting needs the application's normal GitHub access and D1 binding. Repository files, templates, workflows and package scripts are never executed.
 
-Private readers sign in and pass the same repository access checks as the workspace. Public publication requires an owner with current GitHub admin access to a public repository and approval of the source plan. A default-branch change invalidates the earlier build. The scheduler refreshes the site from the current branch head. The reader URL withholds pages when the deployed revision or access cannot be confirmed. Unpublishing clears the rendered pages. Recovery into a quarantined database discards existing publications.
+Private readers sign in and pass the same repository access checks as the workspace. Public publication requires an owner with current GitHub admin access to a public repository and approval of the source plan. A signed default-branch push invalidates the earlier build and queues a refresh for that site. The worker reads the current branch head. A five-minute scheduled task recovers pending builds after a queue or GitHub outage. The reader URL withholds pages when the deployed revision or access cannot be confirmed. Unpublishing clears the rendered pages. Recovery into a quarantined database discards existing publications.
 
 ### Optional GitHub Pages publisher
 

@@ -5,6 +5,18 @@ type Node = ReturnType<typeof publicationMarkdown>['tree']['topNode']
 type Description = ReturnType<typeof documentPage>
 const html = (text:string) => text.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]!)
 const natural = (path:string) => path.split('/').at(-1)!.replace(/\.mdx?$/i,'').replace(/[-_]+/g,' ').trim()
+function pagePriority(page:{path:string;title?:string}) {
+  const name=natural(page.path).toLowerCase().replace(/^\d+[ .-]*/,'')
+  if (/^(?:index|readme|home)$/.test(name)) return 0
+  const intro=/^(?:get(?:ting)? started|introduction|intro|quick ?start|overview)$/
+  if (intro.test(name) || intro.test(page.title?.trim().toLowerCase()??'')) return 1
+  return /(?:^| )reference(?:$| )/.test(name) || /(?:^|\/)reference\//i.test(page.path) ? 3 : 2
+}
+export function orderSitePages(a:{path:string;title?:string},b:{path:string;title?:string}) {
+  const first=pagePriority(a), second=pagePriority(b)
+  return first-second || (first<=1 ? a.path.split('/').length-b.path.split('/').length : 0) ||
+    (a.path<b.path?-1:a.path>b.path?1:0)
+}
 const slugText = (value:string) => value.normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-+|-+$/g,'')
 const headingId = (anchor:string) => 'h-'+anchor
 function entities(text:string) {
@@ -66,22 +78,34 @@ export function renderSiteBundle(title:string, pages:PageInput[], options:{paths
     while(used.has(slug)) slug=stem+'-'+n++
     used.add(slug);entry.slug=slug
   }
-  const rank=(p:string)=>/(?:^|\/)(?:_?index|readme|home)\.mdx?$/i.test(p) ? p.split('/').length : 1000
-  entries.sort((a,b)=>rank(a.path)-rank(b.path) || a.path.localeCompare(b.path))
+  entries.sort(orderSitePages)
   const byFile=new Map(entries.map(entry=>[entry.path,entry]))
   const home=entries[0]!.slug
   const siteTitle=title.trim().slice(0,180) || 'Documentation'
   return {home,pages:entries.map((entry,index)=>{
     const wiki=navigation.rootFor(entry.path)?.format==='wiki'
     const {body,tree,destination}=publicationMarkdown(entry.text,wiki,true)
+    // Keep the skip link and previously published heading URLs unambiguous.
+    const reservedIds=new Set(['article', ...entry.page.headings.map(h=>headingId(h.anchor))])
     let heading=0
     function href(target:string) {
       const raw=target.replace(/^<([^<>]*)>$/,'$1')
       const external=externalHref(raw)
       if (external) return external
-      let local=raw
-      if (options.generated && /^@\/[a-z-]+\.md(?:#.*)?$/.test(raw)) local='./'+raw.slice(2)
-      const result=navigation.resolve(entry.path,local)
+      let local=raw, source=entry.path
+      const site=navigation.rootFor(source)
+      if (site?.format==='zola' && raw.startsWith('@/')) {
+        const match=/^@\/([^?#]+\.md)(#.*)?$/i.exec(raw)
+        const contentRoot=(site.root?site.root+'/':'')+'content/'
+        if (!match || !source.startsWith(contentRoot) || /%(?:2f|5c|25)/i.test(match[1]!)) return
+        let file:string
+        try {file=decodeURIComponent(match[1]!)}catch{return}
+        if (!safePath(file)) return
+        source=contentRoot+file
+        if (!byFile.has(source) || navigation.rootFor(source)!==site) return
+        local=match[2] || '#'
+      } else if (options.generated && /^@\/[a-z-]+\.md(?:#.*)?$/.test(raw)) local='./'+raw.slice(2)
+      const result=navigation.resolve(source,local)
       const page=result.path && byFile.get(result.path)
       if (result.status!=='page' || !page) return
       if (result.anchor && !page.page.headings.some(h=>h.anchor===result.anchor)) return
@@ -154,7 +178,11 @@ export function renderSiteBundle(title:string, pages:PageInput[], options:{paths
       }
       if (/^(?:ATX|Setext)Heading[1-6]$/.test(n.name)) {
         const h:Description['headings'][number]|undefined=entry.page.headings[heading++]
-        return h ? '<h'+h.level+' id="'+html(headingId(h.anchor))+'">'+html(h.title)+'</h'+h.level+'>' : ''
+        if (!h) return ''
+        const label=h.anchor && !reservedIds.has(h.anchor)
+          ? '<span id="'+html(h.anchor)+'">'+html(h.title)+'</span>'
+          : html(h.title)
+        return '<h'+h.level+' id="'+html(headingId(h.anchor))+'">'+label+'</h'+h.level+'>'
       }
       return html(raw)
     }

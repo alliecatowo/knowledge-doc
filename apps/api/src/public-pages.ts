@@ -40,15 +40,20 @@ function siteReturn(raw: string, origin: string): string | null {
   return url.pathname + url.search;
 }
 
+export function readerNotice(title: string, detail: string, action = "") {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title>
+<style>:root{color-scheme:light dark;font:100%/1.55 system-ui,sans-serif}body{margin:0}main{max-width:33rem;margin:clamp(4rem,16vh,12rem) auto;padding:1.5rem}h1{font-size:clamp(1.8rem,5vw,2.4rem);line-height:1.15;letter-spacing:-.035em}button,a{display:inline-block;font:inherit;font-weight:600;padding:.55rem 1rem;color:ButtonText;background:ButtonFace;border:1px solid ButtonText;border-radius:.4rem;cursor:pointer}a{text-decoration:none}a:hover{text-decoration:underline}:is(button,a):focus-visible{outline:3px solid Highlight;outline-offset:3px}</style>
+</head><body><main><h1>${title}</h1><p>${detail}</p>${action}</main></body></html>`;
+}
+
 export function protectedSiteSignIn(c: Ctx) {
   const current = new URL(c.req.url);
   const target = siteReturn(current.pathname + current.search, current.origin);
   if (!target) throw denied();
   c.header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self' https://github.com; base-uri 'none'; frame-ancestors 'none'");
   c.header("X-Robots-Tag", "noindex, nofollow");
-  return c.html(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Sign in to read this site</title>
-<style>:root{color-scheme:light dark;font:100%/1.55 system-ui,sans-serif}body{margin:0}main{max-width:33rem;margin:clamp(4rem,16vh,12rem) auto;padding:1.5rem}h1{font-size:clamp(1.8rem,5vw,2.4rem);line-height:1.15;letter-spacing:-.035em}button{font:inherit;font-weight:600;padding:.55rem 1rem;border:1px solid ButtonText;border-radius:.4rem;cursor:pointer}button:focus-visible{outline:3px solid Highlight;outline-offset:3px}</style>
-</head><body><main><h1>Sign in to read this site</h1><p>Use a GitHub account with access to this repository in the workspace.</p><form method="post" action="/sign-in/github?return=${encodeURIComponent(target)}"><button type="submit">Sign in with GitHub</button></form></main></body></html>`, 401);
+  return c.html(readerNotice("Sign in to read this site", "Use a GitHub account with access to this repository in the workspace.",
+    `<form method="post" action="/sign-in/github?return=${encodeURIComponent(target)}"><button type="submit">Sign in with GitHub</button></form>`), 401);
 }
 
 async function startSignIn(c: Ctx) {

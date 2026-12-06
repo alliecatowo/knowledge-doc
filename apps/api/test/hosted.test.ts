@@ -452,6 +452,7 @@ test("managed sites publish privately, pin public approval, refresh merged guide
   const publicRead=(url:string)=>workerApp.request(url,{},env)
   const changeMain=(name:string)=>{ main=createHash('sha1').update(name).digest('hex') }
   const initialSha=main, initialVisibility=gitRepository.visibility
+  const initialQueueLength = queued.length
   const registry=()=>sql(env.DB,"SELECT * FROM managed_site WHERE workspace_id=? AND repository_id=?",workspace,repoId).first<any>()
   try {
     const guide=blob('docs/index.md','# Launch guide\n\nA sentence visible only to the fixture audience.')
@@ -498,7 +499,10 @@ test("managed sites publish privately, pin public approval, refresh merged guide
     const event={ref:'refs/heads/main',after:main,repository:{id:gitRepo},installation:{id:install}}
     assert.equal((await hook('managed-site-push-v2','push',event)).status,202)
     assert.equal((await hook('managed-site-push-v2','push',event)).status,202)
-    await refreshManagedSites(env)
+    assert.equal(queued.filter(key => key === 'site:' + first.id).length, 1)
+    await refreshManagedSites(env, 'unrelated-site')
+    assert.equal((await registry()).dirty, 1)
+    await refreshManagedSites(env, first.id)
     const updated=(await data(await request(base))).site
     assert.deepEqual([updated.id,updated.head_sha,updated.page_count,updated.state],[first.id,main,1,'published'])
     assert.match(await (await publicRead(first.url)).text(),/New revision published by merge/)
@@ -568,6 +572,7 @@ test("managed sites publish privately, pin public approval, refresh merged guide
     assert.equal((await hook('managed-remove-repository','installation_repositories',removed)).status,202)
     assert.equal(await registry(),null);assert.equal((await publicRead(beforeRemove.url)).status,404)
   } finally {
+    queued.splice(initialQueueLength)
     gitRepository.visibility=initialVisibility;userHasAccess=true;main=initialSha;documentationTreeOverride=undefined
     await sql(env.DB,"UPDATE membership SET role='owner' WHERE workspace_id=? AND user_id=?",workspace,owner).run()
     await sql(env.DB,"DELETE FROM managed_site WHERE repository_id=?",repoId).run()

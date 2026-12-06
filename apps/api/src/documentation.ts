@@ -39,7 +39,9 @@ export async function documentationTree(env: Bindings, repo: Repository, expecte
   const tree = await pinnedDocumentationTree(git,root,sha);
   const config = tree.tree.filter(e => POLICY_PATHS.includes(e.path));
   if (config.length > 1) throw invalid("Keep exactly one repository policy file to browse documentation.");
-  const policy = readPolicy(await Promise.all(config.map(async e => ({path:e.path,text:await boundedBlob(git,root,e,65536)}))));
+  const policyFiles = await Promise.all(config.map(async e => ({path:e.path,text:await boundedBlob(git,root,e,65536)})));
+  let policy:ReturnType<typeof readPolicy>;
+  try { policy=readPolicy(policyFiles); } catch { throw invalid("The current default branch has an invalid documentation policy. Validate the policy and try again."); }
   const entries = tree.tree.filter(entry => entry.type !== "tree" && safePath(entry.path) && !secretOrVendor(entry.path));
   const files = entries.filter(e => e.type === "blob" && ["100644","100755"].includes(e.mode));
   const allowedPage = (path:string) => inScope(path,policy.docs) &&

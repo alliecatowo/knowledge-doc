@@ -100,6 +100,7 @@ export async function githubHook(c: Ctx) {
   }
   const install = String(data.installation?.id ?? ""),
     repo = String(data.repository?.id ?? "");
+  let siteUpdateIndex: number | undefined;
   const statements = [
     sql(
       env.DB,
@@ -212,7 +213,8 @@ export async function githubHook(c: Ctx) {
     /^[0-9a-f]{40}$/.test(data.after) &&
     typeof data.ref === "string"
   ) {
-    statements.push(sitePush(env,install,repo,data.ref,data.after));
+    siteUpdateIndex = statements.length;
+    statements.push(sitePush(env, install, repo, data.ref, data.after));
     const runId = id(),
       key = "push/" + data.after;
     statements.push(
@@ -254,7 +256,12 @@ export async function githubHook(c: Ctx) {
       ),
     );
   try {
-    await env.DB.batch(statements);
+    const committed = await env.DB.batch<{ id: string }>(statements);
+    if (siteUpdateIndex !== undefined) {
+      // The dirty row is durable. The scheduler picks it up if queue delivery fails.
+      for (const site of committed[siteUpdateIndex].results)
+        await env.JOBS.send({ id: "site:" + site.id }).catch(() => {});
+    }
   } catch (e) {
     const receipt = await sql(
       env.DB,

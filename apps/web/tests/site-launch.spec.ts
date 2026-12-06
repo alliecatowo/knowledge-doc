@@ -45,6 +45,8 @@ for(const width of [320,1440]) {
     const writes=await fixture(page)
     const create=page.getByRole('button',{name:'Create and deploy'})
     await expect(create).toBeVisible()
+    await expect(page.getByText(/Publish existing guides/)).toContainText('generate a starter handbook')
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     expect(writes).toHaveLength(0)
     await create.click()
     const open=page.getByRole('link',{name:'Open site'})

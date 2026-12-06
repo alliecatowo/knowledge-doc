@@ -77,9 +77,9 @@ function SitePanel({base, repository, branch, admin, owner, active, publicRepo, 
       <div className="site-launch">
         <BookOpen size={26} strokeWidth={1.5} aria-hidden/>
         <h3>Publish a private site</h3>
-        <p>Deploy up to 16 Markdown pages from <strong>{repository}</strong> at <code>{branch}</code>. Readers sign in with workspace and repository access.</p>
+        <p>Publish existing guides from <strong>{repository}</strong>. If this repository has no guides and qualifies, we’ll generate a starter handbook. Readers must sign in with workspace and repository access.</p>
         {mayPublish ? <><Button disabled={action.pending} onClick={deployPrivate}>{action.pending ? 'Deploying…' : 'Create and deploy'}</Button>
-          <small>Included on Free.</small></> : <p className="help">{admin ? 'Resume this repository to deploy its site.' : 'A repository administrator can deploy this site.'}</p>}
+          <small>Up to 16 pages. Included on Free.</small></> : <p className="help">{admin ? 'Resume this repository to deploy its site.' : 'A repository administrator can deploy this site.'}</p>}
         {action.feedback}
       </div> : <>
         <div className="site-deployment">
