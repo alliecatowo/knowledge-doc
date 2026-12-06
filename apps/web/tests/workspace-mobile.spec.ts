@@ -21,6 +21,7 @@ async function signInOwner(page: Page) {
           default_branch: 'main',
           active: false,
           status: 'preview',
+          can_maintain: true, can_administer: true,
           revision: 0,
         },
       ],

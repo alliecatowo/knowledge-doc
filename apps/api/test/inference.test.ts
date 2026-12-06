@@ -355,11 +355,15 @@ test('uncertain generation retains its reservation, redacts provider text and ca
 
 test('editorial findings locate the quoted line and identify manual code edits', () => {
   const doc = {id:'d1', kind:'documentation' as const, path:'docs/start.md', line:8, excerpt:'# Start\n\nOpen Billing.', blob_id:'a'.repeat(40)}
-  const finding = {id:'example', kind:'supported_edit' as const, summary:'Update first steps', recommendation:'Connect the repository.', original:'Open Billing.', replacement:'Connect your repository.', documentation:doc, source:doc}
+  const finding = {id:'example', kind:'supported_edit' as const, summary:'Update first steps', recommendation:'Connect the repository.', original:'Open Billing.', replacement:'Connect your repository.', documentation:doc, source:{...doc,id:'d2',path:'docs/connections.md',excerpt:'Connect your repository.'}}
   const prose = presentFinding(finding)
   assert.equal(prose.documentation.line,10)
   assert.equal(prose.documentation.excerpt,'Open Billing.')
   assert.equal(prose.can_prepare_patch,true)
+  const legacy = presentFinding({...finding, replacement:'Open Billing and connect your repository.'})
+  assert.equal(legacy.kind,'editorial_question')
+  assert.equal(legacy.can_prepare_patch,false)
+  assert.equal(legacy.replacement,null)
   const inline = presentFinding({...finding, documentation:{...doc,excerpt:'Use `--port` to start.'}, original:'`--port`',replacement:'`--listen`'})
   assert.equal(inline.can_prepare_patch,false)
 })
@@ -420,6 +424,7 @@ test('review a guide with no implementation or deterministic findings, enforce e
   const anotherPreview=await (await send(rr+'/context?run_id='+run+'&reader_task=guide')).json() as {context_digest:string}
   const overLimit=await send(rr+'/reviews','POST',{...request,reader_task:'guide',context_digest:anotherPreview.context_digest})
   assert.equal(overLimit.status,429,await overLimit.clone().text())
+  assert.equal(((await overLimit.json()) as {code:string}).code,'ASSESSMENT_BUDGET_EXHAUSTED')
   assert.equal(calls,1)
   assert.equal(((await (await send(rr)).json()) as {reviews:unknown[]}).reviews.length,1)
   const history = await (await send(rr + '/history?limit=1')).json() as {data:{id:string;finding_count:number;readable:boolean}[]}
@@ -462,13 +467,53 @@ test('review a guide with no implementation or deterministic findings, enforce e
   const invalidRequest={...request,run_id:invalidRun,context_digest:invalidPreview.context_digest}
   const failed=await send(rr+'/reviews','POST',invalidRequest)
   assert.equal(failed.status,503,await failed.clone().text())
-  assert.match(await failed.text(),/no included credit/)
+  assert.match(await failed.clone().text(),/no included credit/)
+  assert.equal(((await failed.json()) as {code:string}).code,'REVIEW_UNDELIVERED')
   const callsAfterFailure=calls
   assert.equal((await send(rr+'/reviews','POST',invalidRequest)).status,503)
   assert.equal(calls,callsAfterFailure)
   assert.equal((await readBudget(env,workspace)).units_used,before+1)
   assert.equal(await sql(env.DB,'SELECT state FROM hosted_review WHERE workspace_id=? AND run_id=?',workspace,invalidRun).first('state'),'failed')
   assert.equal(await sql(env.DB,'SELECT status FROM usage_reservation WHERE workspace_id=? AND run_id=?',workspace,invalidRun).first('status'),'released')
+
+  const reviewId = history.data[0].id
+  const receipt = async () => {
+    const response = await send(rr + '/history?limit=100')
+    assert.equal(response.status, 200)
+    const result = await response.json() as {data:{id:string;created_at:string;state:string;finding_count:number|null;readable:boolean}[]}
+    return result.data.find(row => row.id === reviewId)
+  }
+  const expired = Date.now() - 1
+  await env.DB.batch([
+    sql(env.DB, 'UPDATE run SET expires_at=? WHERE id=?', expired, run),
+    sql(env.DB, 'UPDATE hosted_review SET expires_at=? WHERE id=?', expired, reviewId),
+  ])
+  assert.equal((await receipt())?.readable, false)
+  assert.equal((await send(rr + '/history/' + reviewId)).status, 404)
+  await retention(env)
+  const archived = await receipt()
+  assert.ok(archived)
+  assert.equal(archived.state, 'completed')
+  assert.equal(archived.finding_count, 1)
+  assert.equal(archived.readable, false)
+  assert.deepEqual(Object.keys(archived).sort(), ['created_at','finding_count','head_sha','id','readable','reader_task','scheduled','state'])
+  assert.equal(await sql(env.DB,'SELECT findings_json FROM hosted_review WHERE id=?',reviewId).first('findings_json'),null)
+  assert.equal((await send(rr + '/history/' + reviewId)).status, 404)
+  assert.equal(await env.ARTIFACTS.head('hosted.json'), null)
+  // A receipt archived by an older release proves completion but cannot prove a count.
+  await sql(env.DB,'UPDATE hosted_review SET finding_count=NULL WHERE id=?',reviewId).run()
+  assert.equal((await receipt())?.finding_count, null)
+  await sql(env.DB,'UPDATE repository SET generation=generation+1 WHERE id=?',repo).run()
+  assert.equal(await receipt(),undefined)
+  await sql(env.DB,'UPDATE repository SET generation=generation-1 WHERE id=?',repo).run()
+  gitAllowed = false
+  assert.equal((await send(rr + '/history')).status, 404)
+  gitAllowed = true
+  await sql(env.DB,'UPDATE hosted_review SET created_at=? WHERE id=?',
+    new Date(Date.now() - 32 * 86400000).toISOString(),reviewId).run()
+  assert.equal(await receipt(),undefined)
+  await retention(env)
+  assert.equal(await sql(env.DB,'SELECT id FROM hosted_review WHERE id=?',reviewId).first(), null)
 })
 
 test('customer-key reader reviews bind each provider, repo grant, consent, expense and reference across three native transports',async()=>{
@@ -590,6 +635,16 @@ test('scheduled grants restrict owner consent by policy, default branch, credit 
   assert.equal(current.grant.used_credits,1)
   assert.equal(current.grant.active,false)
   assert.equal(calls,1)
+  const scheduledReceipt = await sql(env.DB,'SELECT id FROM hosted_review WHERE run_id=?',due).first<string>('id')
+  assert.ok(scheduledReceipt)
+  await sql(env.DB,'UPDATE hosted_review SET created_at=?,expires_at=? WHERE id=?',
+    new Date(Date.now() - 32 * 86400000).toISOString(),Date.now()-1,scheduledReceipt).run()
+  await retention(env)
+  const aged = await (await send(rr.replace('/schedule','/history?limit=100'))).json() as {data:{id:string}[]}
+  assert.ok(!aged.data.some(row=>row.id===scheduledReceipt))
+  const accounting = await sql(env.DB,'SELECT state,finding_count,findings_json FROM hosted_review WHERE id=?',scheduledReceipt).first()
+  assert.deepEqual(accounting,{state:'completed',finding_count:null,findings_json:null})
+  assert.equal(((await (await send(rr)).json()) as GrantState).grant.used_credits, 1)
   const renewed=await send(rr,'PUT',{...request,max_credits:2},1)
   assert.equal(renewed.status,200,await renewed.clone().text())
   const pending=await syntheticRun(true)

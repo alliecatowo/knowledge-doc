@@ -8,7 +8,7 @@ import {
   type Policy,
   type Snapshot,
 } from '@doc-maintain/engine'
-import { eligibleLine, suspicious, containsControl, readerPrompt, parseReaderOutput, type Excerpt, type ReaderTask, type HostedFinding } from '@doc-maintain/engine/reader-review'
+import { eligibleLine, suspicious, containsControl, readerPrompt, parseReaderOutput, needsCorroboration, qualifyReaderFindings, type Excerpt, type ReaderTask, type HostedFinding } from '@doc-maintain/engine/reader-review'
 export { readerTasks, type ReaderTask, type HostedFinding, type Excerpt } from '@doc-maintain/engine/reader-review'
 import { Fault, invalid } from './types'
 
@@ -27,7 +27,8 @@ export const hostedDisclosure =
   'Cloudflare Workers AI receives the file paths and committed lines shown here for editorial review. If you select repository indexing, its BGE embedding model also receives these passages. The private index can be reused for this assessment until it expires within 24 hours. This read-only review uses one included monthly credit. Suggestions can be incorrect. The service retains the cited lines and suggestions with the assessment for up to 24 hours.'
 // The model cites a passage. Take maintainers directly to the line containing its
 // exact quote. The writer still checks the complete document against GitHub.
-export function presentFinding(finding: HostedFinding) {
+export function presentFinding(retained: HostedFinding) {
+  const [{corroborating_quote: _internal, ...finding}] = qualifyReaderFindings([retained])
   const { documentation, original, replacement } = finding
   const lines = documentation.excerpt.split('\n')
   const offset = original ? lines.findIndex(line => line.includes(original)) : -1
@@ -196,8 +197,8 @@ export function hostedPrompt(excerpts: Excerpt[], readerTask: ReaderTask = 'guid
 export class InvalidReviewOutput extends Fault {
   constructor() { super(503, 'INVALID_MODEL_OUTPUT', 'The model could not substantiate its suggestions against the approved passages.') }
 }
-export function parseHostedOutput(text: string, excerpts: Excerpt[]) {
-  return parseReaderOutput(text, excerpts, () => new InvalidReviewOutput())
+export function parseHostedOutput(text: string, excerpts: Excerpt[], task: ReaderTask = 'guide', draft = false) {
+  return parseReaderOutput(text, excerpts, () => new InvalidReviewOutput(), false, task, draft)
 }
 export async function runHostedModel(
   binding: Ai,
@@ -210,10 +211,15 @@ export async function runHostedModel(
   authorizeRetrieval?: () => Promise<void>,
 ) {
   const retrieval = graph && onBeforeModelCall ? await indexEvidence(binding, excerpts, graph, readerTask, authorizeRetrieval ?? onBeforeModelCall, cache, onBeforeModelCall) : undefined
-  const selected = retrieval ? [...new Set([excerpts.find(e=>e.kind === 'documentation')!, ...retrieval.initial])] : excerpts
+  const selected = retrieval && retrieval.initial.some(p => p.kind === 'documentation') ? retrieval.initial :
+    retrieval ? [excerpts.find(e => e.kind === 'documentation')!, ...retrieval.initial] : excerpts
   const {system, prompt} = hostedPrompt(selected, readerTask)
-  const result = await editWithEvidence(binding, model, system, prompt, excerpts, onBeforeModelCall, retrieval, async text => {
-    try { await parseHostedOutput(text, excerpts); return true } catch (error) { if (error instanceof InvalidReviewOutput) return false; throw error }
+  const result = await editWithEvidence(binding, model, system, prompt, excerpts, onBeforeModelCall, retrieval, async (text, supplied) => {
+    try {
+      const findings = await parseHostedOutput(text, supplied, readerTask, true)
+      return findings.filter(needsCorroboration)
+    } catch (error) { if (error instanceof InvalidReviewOutput) return null; throw error }
   })
-  return parseHostedOutput(result, excerpts)
+  const findings = await parseHostedOutput(result.text, result.supplied, readerTask, true)
+  return qualifyReaderFindings(findings.filter(finding => !result.offTask.has(finding.id)), result.verified)
 }

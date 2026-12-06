@@ -47,7 +47,12 @@ function DefaultEditor({base, defaults, models, providers, reload}: {
   const indexValue = allowIndex && index
   const dirty = model !== defaults.model_id || indexValue !== defaults.index_repository
   const option = defaults.options.find(choice => choice.model_id === model)
-  const label = (id: Defaults['model_id']) => models.find(entry => entry.id === id)?.label ?? modelNames[id]
+  const modelLabel = (id: Defaults['model_id']) => {
+    const included = models.find(entry => entry.id === id)
+    if (included) return included.label + (included.available ? ' · Included' : ' · Paid plan required')
+    const provider = providers.find(entry => entry.id === id)
+    return modelNames[id] + (provider?.credential ? ' · Connected key' : ' · Project key required')
+  }
 
   return <form className="review-defaults" onSubmit={event => {
     event.preventDefault()
@@ -61,7 +66,7 @@ function DefaultEditor({base, defaults, models, providers, reload}: {
     <label className="field">Default model
       <select value={model} onChange={event => setModel(event.target.value as typeof model)}>
         {defaults.options.map(choice => <option key={choice.model_id} value={choice.model_id}>
-          {label(choice.model_id)} · {providers.some(p => p.id === choice.model_id) ? 'Project key' : 'Included'}
+          {modelLabel(choice.model_id)}
         </option>)}
       </select>
     </label>
@@ -104,7 +109,7 @@ export function ReviewSettings({base, owner, policyLink, usageLink}: {
         {connection === provider.id && <ProviderCredential key={provider.credential?.revision ?? 0} base={base} item={provider} changed={refresh}/>}
       </div>)}</div>
     </section>
-    {state.data?.enabled && <section className="review-setting-section"><div><h3>Schedule</h3><p>Set when the agent reviews a changed revision.</p></div>
+    {state.data?.enabled && <section className="review-setting-section"><div><h3>Schedule</h3><p>Authorize automatic reviews on the repository’s maintenance schedule.</p></div>
       <ReviewSchedule base={base} owner={owner} models={state.data.models} policyLink={policyLink}/></section>}
     <section className="review-setting-section"><div><h3>Local reviews</h3><p>Run the CLI in your checkout.</p></div><div className="review-local-links">
       <a className="text-link" href="/docs/codex">Sign in with ChatGPT <ArrowUpRight size={13}/></a>

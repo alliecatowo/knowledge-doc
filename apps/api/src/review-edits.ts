@@ -1,3 +1,4 @@
+import { needsCorroboration } from "@doc-maintain/engine/reader-review";
 import { inScope, replaceGuideProse, safePath, secretOrVendor } from "@doc-maintain/engine";
 import type { Hono } from "hono";
 import { presentFinding, type HostedFinding } from "./hosted-model";
@@ -21,7 +22,7 @@ export async function retainedGuideEdit(env:Bindings,repo:Repository,run:Run,art
   if(!receipt)throw denied();
   const finding=(JSON.parse(receipt) as HostedFinding[]).find(f=>f.id===findingId);
   if(!finding)throw denied();
-  if(finding.kind!=="supported_edit" || !finding.original || !finding.replacement || !/\.md$/i.test(finding.documentation.path))throw ineligible();
+  if(finding.kind!=="supported_edit" || needsCorroboration(finding) || !finding.original || !finding.replacement || !/\.md$/i.test(finding.documentation.path))throw ineligible();
   const doc=finding.documentation,ref=finding.source;
   if(!inScope(doc.path,policy.docs) || !inScope(ref.path,ref.kind==="documentation"?policy.docs:policy.source) ||
     [doc,ref].some(e=>!safePath(e.path)||secretOrVendor(e.path)))throw ineligible();

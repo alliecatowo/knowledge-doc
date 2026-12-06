@@ -90,11 +90,14 @@ export async function authorizeRepo(
     installed.suspended_at
   )
     throw denied();
+  const canMaintain = repo.grant_role !== "read" && repo.workspace_role !== "viewer" &&
+    !current.archived && current.permissions.push === true;
   return {
     ...repo,
     github_permissions: installed.permissions ?? {},
-    can_administer: repo.grant_role === "admin" && ["owner", "admin"].includes(repo.workspace_role) &&
-      !current.archived && current.permissions.push === true && current.permissions.admin === true,
+    github_archived: current.archived,
+    can_maintain: canMaintain,
+    can_administer: canMaintain && repo.grant_role === "admin" && ["owner", "admin"].includes(repo.workspace_role) && current.permissions.admin === true,
     default_branch: current.default_branch,
     visibility: current.visibility,
   };

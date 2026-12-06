@@ -46,6 +46,7 @@ async function account(page: Page, role: 'owner' | 'billing' = 'owner') {
                         visibility: 'private',
                         default_branch: 'main',
                         active: false,
+                        can_maintain: role === 'owner', can_administer: role === 'owner',
                         status: 'preview',
                         revision: 0,
                         coverage_note: 'Deterministic assessment.',
@@ -194,7 +195,7 @@ test('an installation started on GitHub requires an explicit, authorized workspa
   await page.route('**' + base + '/repos', route => {
     if (route.request().method() === 'GET') return route.fallback()
     expect(route.request().postDataJSON()).toEqual({github_installation_id: '12345', github_repo_id: '1054'})
-    return route.fulfill({status: 201, json: {id: repo}})
+    return route.fulfill({status: 201, json: {id: repo, can_administer: true, can_maintain: true, status: 'preview'}})
   })
   await page.getByRole('button', {name: 'Select example/library'}).click()
   await expect(page).toHaveURL(/&tab=ai&action=new$/)
@@ -214,6 +215,21 @@ test('GitHub sign-in returns to the same site with the selected installation set
   await page.getByRole('button', { name: 'Continue with GitHub' }).click()
   await expect(page).toHaveURL('https://github.com/login/oauth/authorize')
 })
+test('sign-in returns a shared review to its repository and drops unrelated parameters', async ({page}) => {
+  await guest(page)
+  const documentId = '33333333-3333-4333-8333-333333333333'
+  const params = new URLSearchParams({workspace, view:'repos', repo, tab:'ai', review:documentId})
+  let callback: string | undefined
+  await page.route('**/api/auth/sign-in/social', route => {
+    callback = route.request().postDataJSON().callbackURL
+    return route.fulfill({json:{url:'https://github.com/login/oauth/authorize'}})
+  })
+  await page.route('https://github.com/login/oauth/authorize', route => route.fulfill({body:'GitHub authorization'}))
+  await page.goto('/workspace?' + params + '&unrelated=discard')
+  await page.getByRole('button',{name:'Continue with GitHub'}).click()
+  expect(new URL(callback!).searchParams.toString()).toBe(params.toString())
+})
+
 for (const [route, theme] of [
   ['/', 'light'],
   ['/pricing', 'dark'],
@@ -570,6 +586,30 @@ for (const width of [320, 1440]) {
   })
 }
 
+test('an undelivered included review can gather fresh passages without resending the model request', async ({page}) => {
+  await reviewAccount(page)
+  let dispatches = 0, assessments = 0
+  await page.route('**/inference/hosted/reviews', route => {
+    dispatches++
+    return route.fulfill({status:503, json:{code:'REVIEW_UNDELIVERED', message:'This attempt used no included credit.'}})
+  })
+  await page.route('**/repos/*/runs', route => {
+    if (route.request().method() === 'POST') {
+      assessments++
+      return route.fulfill({status:202, json:{id:'fresh', status:'queued'}})
+    }
+    return route.fallback()
+  })
+  await page.goto(reviewsUrl + '&action=new')
+  const run = page.getByRole('button', {name:'Send passages and run review'})
+  await run.click()
+  await expect(page.getByRole('alert')).toContainText('This attempt used no included credit.')
+  await expect(run).toBeDisabled()
+  await page.getByRole('button', {name:'Gather fresh passages'}).click()
+  await expect.poll(() => assessments).toBe(1)
+  expect(dispatches).toBe(1)
+})
+
 test('repository overview opens its latest readable review', async ({page}) => {
   await reviewAccount(page)
   const latestRequest = page.waitForRequest(req => req.url().endsWith('/inference/hosted/history?limit=1'))
@@ -624,4 +664,36 @@ test('disabled signature advice stays out of new accounts while existing credent
   await expect(page.getByText('Existing project')).toBeVisible()
   await page.goto('/workspace?workspace='+workspace+'&view=repos&repo='+repo+'&tab=access')
   await expect(page.getByRole('button',{name:'Revoke repository consent'})).toBeVisible()
+})
+
+
+test('repository review actions follow the repository grant and current state', async ({page}) => {
+  await reviewAccount(page)
+  const item = {id:repo, github_repo_id:'1054', full_name:'example/library', visibility:'private', default_branch:'main',
+    active:false, status:'preview', revision:0, can_maintain:false, can_administer:false}
+  await page.route('**/api/v1/workspaces/*/repos', route => route.fulfill({json:{data:[item],next_cursor:null}}))
+  const requests: string[] = []
+  page.on('request', request => { requests.push(new URL(request.url()).pathname) })
+  const path = '/workspace?workspace='+workspace+'&view=repos&repo='+repo
+  await page.goto(path+'&tab=ai')
+  await expect(page.getByRole('heading',{name:'Reviews',exact:true})).toBeVisible()
+  await expect(page.getByRole('link',{name:'New review'})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'Run assessment'})).toHaveCount(0)
+  await page.getByRole('link',{name:/Getting started.*1 finding/}).click()
+  await expect(page.getByRole('heading',{name:'Two guides disagree about the first repository'})).toBeVisible()
+  await expect(page.getByRole('button',{name:'Prepare patch'})).toHaveCount(0)
+  await page.goto(path+'&tab=ai&action=new')
+  await expect(page.getByText('Ask a repository administrator to start a review.')).toBeVisible()
+  await page.goto(path+'&tab=review-settings')
+  await expect(page.getByText('Repository administrators can manage review settings.')).toBeVisible()
+  expect(requests.some(url => url.endsWith('/hosted/defaults') || url.endsWith('/inference/providers'))).toBe(false)
+  item.can_maintain = true
+  item.can_administer = true
+  item.status = 'paused'
+  await page.goto(path+'&tab=ai&action=new')
+  await expect(page.getByText('Reviews are unavailable while this repository is paused.')).toBeVisible()
+  await expect(page.getByRole('button',{name:'Send passages and run review'})).toHaveCount(0)
+  await page.getByRole('link',{name:'View review history'}).click()
+  await expect(page.getByRole('heading',{name:'Reviews',exact:true})).toBeVisible()
+  await expect(page.getByRole('link',{name:'New review'})).toHaveCount(0)
 })

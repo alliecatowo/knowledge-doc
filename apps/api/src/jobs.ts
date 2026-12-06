@@ -1,4 +1,4 @@
-import { scheduledHostedReview } from "./hosted-inference";
+import { reviewHistoryCutoff, scheduledHostedReview } from "./hosted-inference";
 import { assess, requestRun } from "./runs";
 import { publish } from "./writer";
 import { exportWorkspace, purgeWorkspace } from "./privacy";
@@ -156,6 +156,7 @@ export async function schedules(env: Bindings) {
 }
 export async function retention(env: Bindings) {
   const current = Date.now();
+  const historyCutoff = reviewHistoryCutoff(current);
   await env.DB.batch([
     // A stopped Worker cannot deliver a review after its retained source expires.
     // Retire its dispatch identity and release only undelivered included units.
@@ -169,8 +170,17 @@ export async function retention(env: Bindings) {
           AND (r.id IS NULL OR r.expires_at<=? OR h.expires_at<=?)
           AND (h.state IS NULL OR h.state!='completed')
         LIMIT 500)`, current, current),
-    sql(env.DB, "UPDATE hosted_review SET findings_json=NULL WHERE expires_at<=? AND findings_json IS NOT NULL", current),
-    sql(env.DB, "DELETE FROM hosted_review WHERE expires_at<? AND (scheduled_ai_grant IS NULL OR scheduled_ai_grant NOT IN (SELECT id FROM scheduled_review_grant WHERE active=1 AND expires_at>?))", current - 31 * 86400000, current),
+    // Older Workers can deliver a review between the migration and deployment.
+    // Preserve only the count when those valid, previously uncounted results expire.
+    sql(env.DB, `UPDATE hosted_review SET finding_count=coalesce(finding_count, CASE
+      WHEN state='completed' AND json_valid(findings_json) THEN CASE WHEN json_type(findings_json)='array'
+      AND json_array_length(findings_json) BETWEEN 0 AND 3 THEN json_array_length(findings_json) END END),
+      findings_json=NULL WHERE expires_at<=? AND findings_json IS NOT NULL`, current),
+    sql(env.DB, `DELETE FROM hosted_review WHERE created_at<=? AND NOT EXISTS (
+      SELECT 1 FROM scheduled_review_grant g WHERE (g.id,g.workspace_id,g.repository_id)=
+        (hosted_review.scheduled_ai_grant,hosted_review.workspace_id,hosted_review.repository_id) AND g.active=1 AND g.expires_at>?)`, historyCutoff, current),
+    // Active grants still need their dispatch and budget receipts until the grant ends.
+    sql(env.DB, "UPDATE hosted_review SET finding_count=NULL WHERE created_at<=? AND finding_count IS NOT NULL", historyCutoff),
   ]);
   const expired = await sql(
     env.DB,

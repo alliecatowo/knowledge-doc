@@ -125,12 +125,19 @@ export async function reserveUsage(
     workspace,
     effect,
   ).first<{ max_cost: number; units: number; status: string; billing_kind: string; run_id: string | null }>()
-  if (!row)
+  if (!row) {
+    if (billingKind === 'hosted' && runBudget && units <= runBudget.maxUnits) {
+      const used = await sql(env.DB, `SELECT coalesce(sum(units),0) AS used FROM usage_reservation
+        WHERE workspace_id=? AND run_id=? AND status IN ('reserved','settled')`, workspace, runBudget.id).first<number>('used')
+      if ((used ?? 0) + units > runBudget.maxUnits)
+        throw new Fault(429, 'ASSESSMENT_BUDGET_EXHAUSTED', 'This assessment has reached its review limit. Gather fresh passages before starting another review.')
+    }
     throw new Fault(
       429,
       'QUOTA_EXCEEDED',
       'This review exceeds the repository run limit or workspace budget.',
     )
+  }
   if (
     row.max_cost !== maxCost ||
     row.units !== units ||

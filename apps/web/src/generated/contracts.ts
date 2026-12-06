@@ -1334,7 +1334,7 @@ export interface components {
     schemas: {
         Error: {
             /** @enum {string} */
-            code: "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "CONFLICT" | "STALE_REVISION" | "INVALID_CONFIG" | "QUOTA_EXCEEDED" | "BUDGET_EXHAUSTED" | "RATE_LIMITED" | "PROVIDER_UNAVAILABLE" | "UNSUPPORTED_SCOPE" | "ANALYSIS_INCOMPLETE" | "PERMISSION_REVOKED" | "PUBLISHING_NOT_AUTHORIZED" | "INTERNAL_ERROR" | "ARTIFACT_EXPIRED";
+            code: "UNAUTHENTICATED" | "FORBIDDEN" | "NOT_FOUND" | "CONFLICT" | "STALE_REVISION" | "INVALID_CONFIG" | "QUOTA_EXCEEDED" | "BUDGET_EXHAUSTED" | "RATE_LIMITED" | "PROVIDER_UNAVAILABLE" | "UNSUPPORTED_SCOPE" | "ANALYSIS_INCOMPLETE" | "PERMISSION_REVOKED" | "PUBLISHING_NOT_AUTHORIZED" | "INTERNAL_ERROR" | "ARTIFACT_EXPIRED" | "REVIEW_UNDELIVERED" | "ASSESSMENT_BUDGET_EXHAUSTED";
             message: string;
             request_id: string;
             retryable: boolean;
@@ -1442,6 +1442,10 @@ export interface components {
             default_branch: string;
             revision: number;
             coverage_note: string;
+            /** @description The signed-in user has a current repository write grant and GitHub push access. */
+            can_maintain: boolean;
+            /** @description The signed-in user has current workspace, repository, and GitHub administrative access. */
+            can_administer: boolean;
         };
         RepositoryPatch: {
             active?: boolean;

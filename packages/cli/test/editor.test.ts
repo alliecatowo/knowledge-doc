@@ -126,6 +126,21 @@ test("standalone reviewer sends exactly approved prose to a user endpoint and re
   assert.equal(git("status", "--porcelain"), "M docs/start.md");
 });
 
+test("one-call local editor turns a blended prerequisite into a question", async t => {
+  const {run} = repository();
+  const endpoint = await listen(t, (_req,res) => res.end(response({findings:[{
+    ...outcome, replacement: "Create a project, then open setup before creating the project.",
+  }]})));
+  const args = review(endpoint);
+  const preview = JSON.parse((await run(args)).stdout);
+  const result = await run([...args, "--accept-disclosure", preview.disclosure_digest]);
+  assert.equal(result.status, 0, result.stderr);
+  const [finding] = JSON.parse(result.stdout).findings;
+  assert.equal(finding.kind, "editorial_question");
+  assert.equal(finding.replacement, null);
+  assert.ok(finding.recommendation.includes(oldInstruction));
+});
+
 test("redirects and failed, oversized, ungrounded or credential-bearing responses are never retried or disclosed", async t => {
   let redirected = 0;
   const destination = await listen(t, (_req, res) => { redirected++; res.end(); });

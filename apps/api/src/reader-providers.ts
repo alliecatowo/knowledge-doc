@@ -331,6 +331,6 @@ export async function nativeGeneration(
     output > maxOutput
   )
     throw unavailable('The provider did not confirm bounded usage.')
-  return { findings: await parseHostedOutput(source, excerpts), cost: costFor(m, input, output) }
+  return { findings: await parseHostedOutput(source, excerpts, task), cost: costFor(m, input, output) }
 }
 export const nativeReviewRoute = root + '/:provider/reviews'

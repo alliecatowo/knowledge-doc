@@ -9,6 +9,17 @@ export function installationHint(value: string | null) {
   return value && /^[1-9][0-9]{0,19}$/.test(value) ? value : null
 }
 
+function reviewDestination(params: URLSearchParams) {
+  const workspace = params.get('workspace'), repo = params.get('repo'), review = params.get('review')
+  const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
+  if (params.get('view') !== 'repos' || params.get('tab') !== 'ai' ||
+      !workspace || !uuid.test(workspace) || !repo || !uuid.test(repo)) return
+  const destination = new URLSearchParams({workspace, view:'repos', repo, tab:'ai'})
+  if (review && uuid.test(review)) destination.set('review', review)
+  else if (params.get('action') === 'new') destination.set('action', 'new')
+  return destination
+}
+
 export function SignIn({ error, retry }: { error?: Error; retry?: () => void }) {
   usePageTitle('Sign in with GitHub')
   const action = useAction()
@@ -31,7 +42,7 @@ export function SignIn({ error, retry }: { error?: Error; retry?: () => void }) 
           disabled={action.pending}
           onClick={() => void action.execute(() => signInWithGitHub(continueSetup
             ? new URLSearchParams({ view: 'connect', installation: hint })
-            : undefined))}
+            : reviewDestination(route.searchParams)))}
         >
           <GitHub />
           {action.pending ? 'Connecting…' : 'Continue with GitHub'}
@@ -190,7 +201,7 @@ export function Connection({
   selected,
 }: {
   workspace: Model<'Workspace'>
-  selected: (repo: string) => void
+  selected: (repo: Model<'Repository'>) => void
 }) {
   const base = wsPath(workspace.id),
     bindings = useResource<List<Model<'Installation'>>>(base + '/installations'),
@@ -314,7 +325,7 @@ export function Connection({
                         method: 'POST',
                         body: { github_installation_id: id, github_repo_id: r.github_repo_id },
                       })
-                      selected(result.id)
+                      selected(result)
                     })
                   }
                 >

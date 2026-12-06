@@ -64,6 +64,7 @@ async function fixture(t) {
         VALUES('native-current','survivor','kept','anthropic','fixture-project-label','fixture-native-envelope-current');
       INSERT INTO hosted_review(id,workspace_id,repository_id,run_id,actor_id,model_id,reader_task,generation,head_sha,policy_digest,context_digest,disclosure_digest,request_key,state,created_at,expires_at,findings_json,scheduled_ai_grant)
         SELECT 'review-'||repository_id,workspace_id,repository_id,id,'owner','llama','setup',0,'head','policy','context','disclosure','request','completed','fixture',9999999999999,'fixture-private-review-quote',scheduled_ai_grant FROM run;
+      UPDATE hosted_review SET finding_count=1 WHERE state='completed';
       UPDATE proposal SET hosted_review_id='review-'||repository_id;
       INSERT INTO hosted_review(id,workspace_id,repository_id,run_id,actor_id,model_id,provider,cost_micro_usd,credential_id,credential_revision,reader_task,generation,head_sha,policy_digest,context_digest,disclosure_digest,request_key,state,created_at,expires_at)
         SELECT 'dispatch-'||repository_id,workspace_id,repository_id,id,'owner','openai','openai',1000,'native-'||repository_id,1,'setup',0,'head','policy','context','disclosure','dispatch','dispatched','fixture',9999999999999 FROM run;

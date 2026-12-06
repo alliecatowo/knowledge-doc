@@ -10311,7 +10311,9 @@
               "PERMISSION_REVOKED",
               "PUBLISHING_NOT_AUTHORIZED",
               "INTERNAL_ERROR",
-              "ARTIFACT_EXPIRED"
+              "ARTIFACT_EXPIRED",
+              "REVIEW_UNDELIVERED",
+              "ASSESSMENT_BUDGET_EXHAUSTED"
             ]
           },
           "message": {
@@ -10733,6 +10735,14 @@
           "coverage_note": {
             "type": "string",
             "maxLength": 2000
+          },
+          "can_maintain": {
+            "type": "boolean",
+            "description": "The signed-in user has a current repository write grant and GitHub push access."
+          },
+          "can_administer": {
+            "type": "boolean",
+            "description": "The signed-in user has current workspace, repository, and GitHub administrative access."
           }
         },
         "required": [
@@ -10744,7 +10754,9 @@
           "status",
           "default_branch",
           "revision",
-          "coverage_note"
+          "coverage_note",
+          "can_maintain",
+          "can_administer"
         ],
         "additionalProperties": false,
         "description": "Projection of upstream repository availability and separate repository_activation. API active=false until approved activation. SQL upstream removed maps to revoked; archived maps to paused with coverage_note. Unsupported is a capability assessment, not proof of lost GitHub access."

@@ -22,7 +22,7 @@ type Payload = {
   max_tokens?: number
   max_completion_tokens?: number
 }
-function transport(first: string, expectedModel: string = hostedModels[0].model) {
+function transport(first: string, expectedModel: string = hostedModels[0].model, second = '{"findings":[]}') {
   const calls: Payload[] = []
   const binding = {
     run: async (
@@ -35,7 +35,7 @@ function transport(first: string, expectedModel: string = hostedModels[0].model)
       assert.equal(options.gateway.collectLog, false)
       assert.equal(options.gateway.skipCache, true)
       assert.ok(calls.length <= 2)
-      const answer = calls.length === 1 ? first : '{"findings":[]}'
+      const answer = calls.length === 1 ? first : second
       return Response.json({
         choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: answer } }],
         usage: { prompt_tokens: 100, completion_tokens: 14, total_tokens: 114 },
@@ -114,7 +114,7 @@ test('indexed reviews can follow an approved guide link and give the editor its 
 test('a grounded correction survives alongside suggestions which misquote the source', async () => {
   const {parseHostedOutput, InvalidReviewOutput} = await import('../src/hosted-model')
   const edit = {doc:'d1',source:'d2',kind:'supported_edit',summary:'Clarify the order of the setup steps.',
-    recommendation:'Finish installation before starting the workspace.',original:approved[0].excerpt,replacement:'Install the command-line tool before opening the workspace.'}
+    recommendation:'Finish installation before starting the workspace.',original:approved[0].excerpt,replacement:approved[1].excerpt}
   const misquoted = {...edit,original:'This sentence is not in the approved guide.'}
   const findings = await parseHostedOutput(JSON.stringify({findings:[misquoted,edit]}),approved)
   assert.equal(findings.length,1)
@@ -127,4 +127,52 @@ test('the paid Gemma editor reserves its completion budget for the review', asyn
   const {binding, calls} = transport(JSON.stringify({findings:[]}), model.model)
   assert.deepEqual(await runHostedModel(binding, model, approved, 'setup'), [])
   assert.deepEqual(calls[0].chat_template_kwargs, {enable_thinking:false})
+})
+
+test('a paraphrase needs independent corroboration, including the exact supporting line', async () => {
+  const original = 'Restart the cluster before rotating its signing key.'
+  const support = 'Rotate the signing key while the cluster is online.'
+  const refs = [passage('d1','docs/maintenance.md',8,original), passage('d2','docs/rotation.md',4,support)]
+  const draft = (replacement: string) => JSON.stringify({findings:[{doc:'d1',source:'d2',kind:'supported_edit',
+    summary:'Clarify whether rotation requires a restart.',recommendation:'Update the rotation instructions.',original,replacement}]})
+  const corrected = 'Keep the cluster running during signing key rotation.'
+  for (const [replacement, verdict, quote, expected] of [
+    [corrected, 'supported', support, 'supported_edit'],
+    [corrected, 'supported', 'A nonexistent supporting instruction.', 'editorial_question'],
+    ['Restart the cluster, then rotate its signing key online.', 'contradicted', support, 'editorial_question'],
+  ]) {
+    const {binding, calls} = transport(draft(replacement),hostedModels[0].model,JSON.stringify({verdicts:[{candidate:0,verdict,quote}]}))
+    let grants = 0
+    const [finding] = await runHostedModel(binding,hostedModels[0],refs,'usage',async()=>{grants++})
+    assert.equal(calls.length,2)
+    assert.equal(grants,2)
+    assert.equal(finding.kind,expected)
+    if (expected === 'editorial_question') {
+      assert.equal(finding.replacement,null)
+      assert.ok(finding.recommendation.includes(original))
+      assert.ok(finding.recommendation.includes(support))
+    }
+  }
+})
+
+test('onboarding omits standalone API reference drift while guide review retains it', async () => {
+  const {parseHostedOutput} = await import('../src/hosted-model')
+  const refs = [passage('d1','docs/api-reference.md',9,'The query accepts a timeout argument.')]
+  const text = JSON.stringify({findings:[{doc:'d1',source:'d1',kind:'editorial_question',original:null,replacement:null,
+    summary:'Document the timeout unit.',recommendation:'Is the timeout measured in seconds or milliseconds?'}]})
+  assert.deepEqual(await parseHostedOutput(text,refs,'setup'),[])
+  assert.equal((await parseHostedOutput(text,refs,'guide')).length,1)
+})
+
+test('even a positive verifier cannot reintroduce a disputed prerequisite absent from its quotation', async () => {
+  const original = 'Open Billing and select a paid plan before adding the first repository.'
+  const support = 'A free workspace includes one repository. Choose Connect GitHub to add it.'
+  const refs = [passage('d1','docs/setup.md',3,original), passage('d2','docs/plans.md',5,support)]
+  const draft = JSON.stringify({findings:[{doc:'d1',source:'d2',kind:'supported_edit',original,
+    replacement:'Open Billing, select a paid plan, then choose Connect GitHub to add the repository.',
+    summary:'Clarify first repository setup.', recommendation:'Add the connection step.'}]})
+  const {binding} = transport(draft,hostedModels[0].model,JSON.stringify({verdicts:[{candidate:0,verdict:'supported',quote:support}]}))
+  const [review] = await runHostedModel(binding,hostedModels[0],refs,'setup')
+  assert.equal(review.kind,'editorial_question')
+  assert.equal(review.replacement,null)
 })

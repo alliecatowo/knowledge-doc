@@ -8,6 +8,18 @@ const migration = (name: string) =>
     new URL("../migrations/" + name + ".sql", import.meta.url),
     "utf8",
   );
+test("historical review counts migrate from surviving results and stay unknown after erasure", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(`CREATE TABLE hosted_review(id TEXT PRIMARY KEY,state TEXT,findings_json TEXT);
+      INSERT INTO hosted_review VALUES ('zero','completed','[]'),('one','completed','[{"summary":"fixture"}]'),
+      ('erased','completed',NULL),('malformed','completed','invalid JSON'),('failed','failed',NULL);`);
+    db.exec(migration("0024_review_history"));
+    const counts = db.prepare("SELECT id,finding_count FROM hosted_review").all();
+    assert.deepEqual(Object.fromEntries(counts.map(row=>[row.id,row.finding_count])),
+      {zero:0,one:1,erased:null,malformed:null,failed:null});
+  } finally { db.close(); }
+});
 for (const variant of ["before-source-opt-in", "after-source-opt-in"]) {
   test("export migration preserves jobs from " + variant, () => {
     const db = new DatabaseSync(":memory:");

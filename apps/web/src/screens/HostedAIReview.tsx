@@ -22,12 +22,12 @@ function ReviewHistory({base, historyLink, canStart}: {base: string; historyLink
       history.data.data.length ? <ol className="review-history">{history.data.data.map(row => {
         const content = <><span className="review-history-main"><strong>{taskNames[row.reader_task]}</strong>
           <small>{row.scheduled ? 'Scheduled' : 'Manual'} · <time dateTime={row.created_at}>{date(row.created_at)}</time></small></span>
-          <code>{row.head_sha.slice(0, 8)}</code><span className="review-outcome">{row.state === 'completed' ? findingCount(row.finding_count ?? 0) : labels[row.state]}</span>
+          <code>{row.head_sha.slice(0, 8)}</code><span className="review-outcome">{row.state === 'completed' && row.finding_count !== null ? findingCount(row.finding_count) : labels[row.state]}</span>
           {row.readable ? <ChevronRight size={15} aria-hidden/> : <span/>}</>
         return <li key={row.id}>{row.readable ?
           <Link className="review-history-row" href={historyLink + '&review=' + encodeURIComponent(row.id)}>{content}</Link> :
-          <div className="review-history-row">{content}{row.state === 'completed' && <small className="previous-revision">Earlier revision or policy</small>}</div>}</li>
-      })}</ol> : <div className="review-empty"><FileCheck2 size={29} strokeWidth={1.4} aria-hidden/><h3>{cursor === '0' ? 'No reviews yet' : 'No more reviews'}</h3>
+          <div className="review-history-row">{content}{row.state === 'completed' && <small className="previous-revision">Passages no longer available</small>}</div>}</li>
+      })}</ol> : <div className="review-empty"><FileCheck2 size={29} strokeWidth={1.4} aria-hidden/><h3>{cursor === '0' ? 'No recent reviews' : 'No more reviews'}</h3>
         <p>{cursor === '0' ? 'Start a review to check your guides for conflicting instructions and missing steps.' : 'Return to the most recent reviews.'}</p></div>}
     {history.data && (cursor !== '0' || history.data.next_cursor) && <nav className="review-pagination" aria-label="Review history pagination">
       {cursor !== '0' && <Link href={historyLink + '&cursor=' + Math.max(0, Number(cursor) - 25)}>Newer reviews</Link>}

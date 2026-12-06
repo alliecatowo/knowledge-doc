@@ -98,7 +98,7 @@ export type HostedReview = {
 }
 function reviewFields(row: Receipt): HostedReview {
   if (row.provider === 'cloudflare' && ['failed','uncertain'].includes(row.state))
-    throw unavailable('This attempt did not return a verified review. It used no included credit. Start a new assessment to try again.')
+    throw new Fault(503, 'REVIEW_UNDELIVERED', 'This attempt did not return a verified review. It used no included credit. Gather fresh passages to try again.')
   if (row.state !== 'completed' || !row.findings_json) throw conflict()
   return {
     provider: row.provider,
@@ -127,8 +127,10 @@ export async function retainedInboxReviews(
     env.DB,
     `SELECT h.*,min(h.expires_at,r.expires_at) AS source_expires FROM hosted_review h JOIN run r ON
     (h.workspace_id,h.repository_id,h.run_id)=(r.workspace_id,r.repository_id,r.id)
+    JOIN repository live ON (live.workspace_id,live.id,live.generation)=(h.workspace_id,h.repository_id,h.generation)
     WHERE h.workspace_id=? AND h.repository_id=? AND h.generation=? AND h.head_sha=? AND h.policy_digest=?
-    AND h.state='completed' AND h.expires_at>? AND r.expires_at>? AND r.generation=h.generation
+    AND live.source_sha=h.head_sha AND live.policy_digest=h.policy_digest AND live.state NOT IN ('revoked','deleting')
+    AND h.state='completed' AND h.findings_json IS NOT NULL AND h.expires_at>? AND r.expires_at>? AND r.generation=h.generation
     AND r.artifact_key IS NOT NULL AND (? IS NULL OR h.run_id=?) AND (? IS NULL OR h.id=?)
     ORDER BY h.created_at DESC,h.id DESC LIMIT 12`,
     repo.workspace_id,
@@ -150,6 +152,9 @@ export async function retainedInboxReviews(
 }
 export async function hostedInboxReviews(env: Bindings, repo: Repository, runId?: string): Promise<HostedReview[]> {
   return (await retainedInboxReviews(env, repo, runId)).reviews
+}
+export function reviewHistoryCutoff(time: number) {
+  return new Date(time - 31 * 86400000).toISOString()
 }
 async function planId(env: Bindings, ws: string) {
   return (
@@ -237,8 +242,14 @@ async function prior(
     ).first<Receipt>())
   return found ? reviewFields(found) : null
 }
+async function requireReviewableRepo(c: Ctx) {
+  const r = await requireRepo(c, 'admin')
+  if (r.state !== 'active' && r.state !== 'preview')
+    throw new Fault(409, 'CONFLICT', 'Resume this repository before starting a review.')
+  return r
+}
 async function review(c: Ctx, native?: NativeModel) {
-  const r = await requireRepo(c, 'admin'),
+  const r = await requireReviewableRepo(c),
     request = key(c),
     body = await c.req.json().catch(() => null)
   const response = await performReview(c.env, r, c.get('actor').id, request, body, native)
@@ -465,12 +476,13 @@ async function performReview(
     const results = await env.DB.batch([
       sql(
         env.DB,
-        `UPDATE hosted_review SET state='completed',cost_micro_usd=?,findings_json=? WHERE id=? AND state='dispatched'
+        `UPDATE hosted_review SET state='completed',cost_micro_usd=?,findings_json=?,finding_count=? WHERE id=? AND state='dispatched'
         AND expires_at>? AND EXISTS(SELECT 1 FROM repository WHERE id=? AND workspace_id=? AND generation=? AND source_sha=? AND policy_digest=? AND state IN ('active','preview'))
         AND EXISTS(SELECT 1 FROM usage_reservation u WHERE u.workspace_id=hosted_review.workspace_id
           AND u.effect_id=hosted_review.id AND u.status=? AND u.billing_kind=?)`,
         cost,
         JSON.stringify(findings),
+        findings.length,
         reviewId,
         Date.now(),
         r.id,
@@ -525,11 +537,8 @@ async function performReview(
          AND h.state='completed')`, r.workspace_id, reviewId),
     ])
     if (error instanceof Fault && [403, 404, 409].includes(error.status)) throw error
-    throw unavailable(
-      native
-        ? 'The provider outcome could not be confirmed. The operation cap remains reserved. This request will not be sent again.'
-        : 'The editor could not deliver a verified review. This attempt used no included credit. Start a new assessment to try again.',
-    )
+    if (native) throw unavailable('The provider outcome could not be confirmed. The operation cap remains reserved. This request will not be sent again.')
+    throw new Fault(503, 'REVIEW_UNDELIVERED', 'The editor could not deliver a verified review. This attempt used no included credit. Gather fresh passages to try again.')
   }
 }
 type ScheduleGrant = {
@@ -866,14 +875,17 @@ export function registerHostedInference(app: Hono<Service>) {
     const current = Date.now()
     // History may span revisions. Keep source text behind the current head and policy check.
     const rows = await sql(c.env.DB, `SELECT h.id,h.head_sha,h.reader_task,h.created_at,h.state,
-      json_array_length(h.findings_json) AS finding_count,
+      h.finding_count,
       h.scheduled_ai_grant IS NOT NULL AS scheduled,
-      (h.head_sha=? AND h.policy_digest=? AND h.state='completed') AS readable
+      (h.head_sha=live.source_sha AND h.policy_digest=live.policy_digest AND h.state='completed' AND h.findings_json IS NOT NULL
+        AND h.expires_at>? AND r.expires_at>? AND r.artifact_key IS NOT NULL) AS readable
       FROM hosted_review h JOIN run r ON (r.workspace_id,r.repository_id,r.id)=(h.workspace_id,h.repository_id,h.run_id)
+      JOIN repository live ON (live.workspace_id,live.id,live.generation)=(h.workspace_id,h.repository_id,h.generation)
       WHERE h.workspace_id=? AND h.repository_id=? AND h.generation=? AND r.generation=h.generation
-        AND h.expires_at>? AND r.expires_at>? AND r.artifact_key IS NOT NULL
+        AND h.created_at>? AND live.state NOT IN ('revoked','deleting')
       ORDER BY h.created_at DESC,h.id DESC LIMIT ? OFFSET ?`,
-      repo.source_sha, repo.policy_digest, repo.workspace_id, repo.id, repo.generation, current, current, size + 1, offset,
+      current, current, repo.workspace_id, repo.id, repo.generation,
+      reviewHistoryCutoff(current), size + 1, offset,
     ).all<{id:string;head_sha:string;reader_task:ReaderTask;created_at:string;state:string;finding_count:number|null;scheduled:number;readable:number}>()
     return c.json(slicePage(rows.results.map(row => ({...row, scheduled:!!row.scheduled, readable:!!row.readable})), size, offset))
   })
@@ -884,7 +896,7 @@ export function registerHostedInference(app: Hono<Service>) {
     return c.json(reviews[0])
   })
   app.get(route + '/context', async (c) => {
-    const r = await requireRepo(c, 'admin')
+    const r = await requireReviewableRepo(c)
     const vendor = c.req.query('provider'),
       native = vendor && vendor !== 'cloudflare' ? nativeModel(vendor) : undefined
     if (native) requireNative(c.env)

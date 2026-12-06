@@ -157,7 +157,7 @@ export async function localEditor(options: Options, accept?: string) {
     ? await compatibleTurn(options.provider, info.instructions, prompt, authorize)
     : await codexTurn(options.root, {instructions: info.instructions, input: prompt, outputSchema,
         maxResponseLength: 10000, beforeTurn: authorize});
-  const findings = await parseReaderOutput(text, info.submitted, invalid, true);
+  const findings = await parseReaderOutput(text, info.submitted, invalid, true, info.reader_task);
   return {state: "reviewed", profile: info.profile, recipient: info.recipient, model: info.model, usage: info.usage,
     reader_task: info.reader_task, head_sha: info.head_sha, disclosure_digest: disclosure, findings};
 }
