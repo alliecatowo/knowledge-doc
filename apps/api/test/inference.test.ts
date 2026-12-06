@@ -1,6 +1,7 @@
+import { unstable_splitSqlQuery } from 'wrangler'
 import { before, after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { generateKeyPairSync } from 'node:crypto'
+import { createHash, generateKeyPairSync } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare'
 import { Hono } from 'hono'
@@ -121,11 +122,7 @@ before(async () => {
   for (const name of readdirSync(dir)
     .filter((n) => n.endsWith('.sql'))
     .sort())
-    for (const statement of readFileSync(new URL(name, dir), 'utf8')
-      .replace(/^--.*$/gm, '')
-      .split(';')
-      .map((x) => x.trim())
-      .filter(Boolean))
+    for (const statement of unstable_splitSqlQuery(readFileSync(new URL(name, dir), 'utf8')))
       await db.prepare(statement).run()
   const token = await symmetricEncrypt({ key: env.AUTH_SECRET!, data: 'fixture-user-token' })
   const policy = fixture.report.policy_digest
@@ -534,6 +531,25 @@ test('review a guide with no implementation or deterministic findings, enforce e
   assert.equal(await sql(env.DB,'SELECT id FROM hosted_review WHERE id=?',reviewId).first(), null)
 })
 
+// Produce the same immutable Git object identities as the focused page reader.
+function pageGit(files:Record<string,string>, fallback:typeof fetch):typeof fetch {
+  const tree='c'.repeat(40)
+  const entries=Object.entries(files).map(([path,text])=>{
+    const bytes=Buffer.from(text)
+    const sha=createHash('sha1').update('blob '+bytes.length+'\0').update(bytes).digest('hex')
+    return {path,sha,size:bytes.length,type:'blob',mode:'100644'}
+  })
+  return async(input,init)=>{
+    const url=new URL(new Request(input,init).url)
+    if(url.origin==='https://api.github.com'){
+      if(url.pathname.endsWith('/git/commits/'+canonical))return Response.json({sha:canonical,parents:[],tree:{sha:tree}})
+      if(url.pathname.endsWith('/git/trees/'+tree))return Response.json({sha:tree,truncated:false,tree:entries})
+      const blob=entries.find(e=>url.pathname.endsWith('/git/blobs/'+e.sha))
+      if(blob)return Response.json({sha:blob.sha,size:blob.size,encoding:'base64',content:Buffer.from(files[blob.path]).toString('base64')})
+    }
+    return fallback(input,init)
+  }
+}
 test('customer-key reader reviews bind each provider, repo grant, consent, expense and reference across three native transports',async()=>{
   const root='/repos/'+repo+'/inference', home=root+'/providers', get=globalThis.fetch
   const run=crypto.randomUUID(), excerpts=[{id:'d1',kind:'documentation',path:'docs/start.md',line:3,excerpt:'Configure your workspace to begin.',blob_id:'b'.repeat(40)}]
@@ -543,12 +559,14 @@ test('customer-key reader reviews bind each provider, repo grant, consent, expen
   await env.ARTIFACTS.put('native.json',JSON.stringify(artifact))
   const generated=JSON.stringify({findings:[{doc:'d1',source:'d1',kind:'editorial_question',summary:'The setup step leaves the configuration unspecified.',recommendation:'Which workspace setting must the reader change?',replacement:null}]})
   const sent: string[]=[]
+  const pagePath=excerpts[0].path
+  const git=pageGit({[pagePath]:excerpts[0].excerpt},get)
   env.NATIVE_BYOK_ENABLED='true'
   const before=(await readBudget(env,workspace)).units_used
   try {
     globalThis.fetch=async (input,options)=>{
       const req=new Request(input,options), u=new URL(req.url)
-      if(u.origin==='https://api.github.com')return get(input,options)
+      if(u.origin==='https://api.github.com')return git(input,options)
       const m=nativeModels.find(m=>u.host===({openai:'api.openai.com',anthropic:'api.anthropic.com',gemini:'generativelanguage.googleapis.com'})[m.id])!
       assert.ok(m)
       assert.equal(req.redirect,'error')
@@ -582,16 +600,18 @@ test('customer-key reader reviews bind each provider, repo grant, consent, expen
       const stored=await sql(env.DB,'SELECT envelope FROM reader_credential WHERE id=?',keyInfo.id).first<string>('envelope')
       assert.ok(stored&&!stored.includes(secret))
       const profile=(await (await send(home)).json() as {providers:{id:string;disclosure_digest:string}[]}).providers.find(row=>row.id===m.id)!
-      const ctx=await send(root+'/hosted/context?run_id='+run+'&provider='+m.id)
+      const scope=m.id==='anthropic' ? {page_path:pagePath,page_revision:canonical} : undefined
+      const ctx=await send(root+'/hosted/context?run_id='+run+'&provider='+m.id+(scope?'&'+new URLSearchParams(scope):''))
       assert.equal(ctx.status,200,await ctx.clone().text())
       const preview=await ctx.json() as {context_digest:string}
-      const request={run_id:run,context_digest:preview.context_digest,disclosure_digest:profile.disclosure_digest,consent:true,credential_id:keyInfo.id,credential_revision:1,max_cost_micro_usd:nativeMax(m)}
+      const request={run_id:run,context_digest:preview.context_digest,disclosure_digest:profile.disclosure_digest,consent:true,credential_id:keyInfo.id,credential_revision:1,max_cost_micro_usd:nativeMax(m),...scope}
       const path=home+'/'+m.id+'/reviews'
       assert.equal((await send(path,'POST',{...request,max_cost_micro_usd:0})).status,422)
       assert.equal((await send(path,'POST',{...request,credential_id:crypto.randomUUID()})).status,409)
       const reviewed=await send(path,'POST',request)
       assert.equal(reviewed.status,201,await reviewed.clone().text())
-      const output=await reviewed.json() as {provider:string; billing_mode:string; units:number;cost_micro_usd:number;findings:unknown[]}
+      const output=await reviewed.json() as {provider:string; billing_mode:string; units:number;cost_micro_usd:number;findings:unknown[];page_path?:string}
+      assert.equal(output.page_path,scope?.page_path)
       assert.equal(output.provider,m.id)
       assert.equal(output.billing_mode,'byok')
       assert.equal(output.units,0)
@@ -1065,6 +1085,118 @@ test('a partial paired navigation result preserves measured coverage on replay a
     env.HOSTED_AI_ENABLED=previousEnabled
     await env.DB.batch([
       sql(env.DB,'UPDATE repository SET source_sha=?,policy_digest=? WHERE id=?',original.source_sha,original.policy_digest,repo),
+      sql(env.DB,'DELETE FROM usage_reservation WHERE workspace_id=? AND run_id=?',workspace,run),
+      sql(env.DB,'DELETE FROM run WHERE id=?',run),
+    ])
+    await env.ARTIFACTS.delete(artifactKey)
+  }
+})
+
+test('page review consent binds its path and commit, preserves run quotas and erases the selected filename with source detail',async()=>{
+  const route='/repos/'+repo+'/inference/hosted', run=crypto.randomUUID(), artifactKey=run+'/scope.json'
+  const a='docs/getting-started.md', b='docs/plans.md'
+  const guide='Connect your first project from the settings page.'
+  const plans='A free account includes one project.'
+  const configuration={...defaultPolicy,inference:{enabled:true,max_units_per_run:1}}
+  const policy=await policyDigest(configuration)
+  const before=await sql(env.DB,'SELECT generation,source_sha,policy_digest FROM repository WHERE id=?',repo)
+    .first<{generation:number;source_sha:string;policy_digest:string}>()
+  assert.ok(before)
+  const get=globalThis.fetch, previousAI=env.AI, previousEnabled=env.HOSTED_AI_ENABLED
+  const ctx=(query:Record<string,string>,actor=owner)=>send(route+'/context?'+new URLSearchParams({run_id:run,...query}),undefined,undefined,undefined,actor)
+  const readPreview=async(query:Record<string,string>)=>{
+    const res=await ctx(query)
+    assert.equal(res.status,200,await res.clone().text())
+    return res.json() as Promise<{page_path?:string;head_sha:string;context_digest:string;limitations:string[];can_review_navigation?:boolean}>
+  }
+  let dispatches=0, embeddings=0
+  try {
+    env.HOSTED_AI_ENABLED='true'
+    env.AI={run:async(model:string,input:{text:string[]})=>{
+      if (model==='@cf/baai/bge-base-en-v1.5') {
+        embeddings++
+        return {data:input.text.map(()=>Array.from({length:768},()=>1))}
+      }
+      dispatches++
+      return Response.json({choices:[{index:0,finish_reason:'stop',message:{role:'assistant',content:'{"findings":[]}'}}],
+        usage:{prompt_tokens:100,completion_tokens:10,total_tokens:110}})
+    }} as unknown as Ai
+    globalThis.fetch=pageGit({[a]:guide+'\n\nSee [plans](./plans.md).',[b]:plans},get)
+    await env.DB.batch([
+      sql(env.DB,'UPDATE repository SET source_sha=?,policy_digest=? WHERE id=?',canonical,policy,repo),
+      sql(env.DB,`INSERT INTO run(id,workspace_id,repository_id,actor_id,request_key,request_hash,mode,status,created_at,artifact_key,expires_at,generation,expected_head)
+        VALUES(?,?,?,?,?,?,'check','incomplete',?,?,?,?,?)`,run,workspace,repo,owner,run,run,new Date().toISOString(),artifactKey,Date.now()+600000,before.generation,canonical),
+    ])
+    await env.ARTIFACTS.put(artifactKey,JSON.stringify({report:{...fixture.report,policy_digest:policy,completed:false},findings:[],proposals:[],policy:configuration,
+      hostedContext:{excerpts:[{id:'d1',kind:'documentation',path:a,line:1,excerpt:guide,blob_id:'b'.repeat(40)}],limitations:[]}}))
+    assert.equal((await ctx({page_path:a},viewer)).status,404)
+    assert.equal((await ctx({page_path:'../private.md'})).status,422)
+    assert.equal((await ctx({page_revision:canonical})).status,422)
+    assert.equal((await ctx({page_path:a,page_revision:'d'.repeat(40)})).status,409)
+    const auto=await readPreview({})
+    const first=await readPreview({page_path:a,page_revision:canonical})
+    const second=await readPreview({page_path:b})
+    const indexed=await readPreview({page_path:a,index_repository:'true'})
+    assert.equal(first.page_path,a)
+    assert.equal(second.page_path,b)
+    assert.equal(auto.page_path,undefined)
+    assert.equal(new Set([auto.context_digest,first.context_digest,second.context_digest,indexed.context_digest]).size,4)
+    const profile=await (await send(route)).json() as {disclosure_digest:string}
+    const request={run_id:run,consent:true,disclosure_digest:profile.disclosure_digest,model_id:'llama',page_path:a,page_revision:canonical,index_repository:true,context_digest:indexed.context_digest}
+    const key=crypto.randomUUID()
+    const submit=(body:unknown,k=crypto.randomUUID())=>send(route+'/reviews','POST',body,undefined,owner,k)
+    assert.equal((await submit({...request,page_path:b})).status,409)
+    assert.equal((await submit({...request,context_digest:auto.context_digest})).status,409)
+    assert.equal((await submit({...request,page_revision:'f'.repeat(40)})).status,409)
+    const nav=await readPreview({page_path:b,reader_task:'navigation'})
+    assert.ok(nav.limitations.some(l=>l.includes('No outgoing link')))
+    assert.equal(nav.can_review_navigation,false)
+    assert.equal((await readPreview({page_path:a,reader_task:'navigation'})).can_review_navigation,true)
+    assert.equal(first.can_review_navigation,undefined)
+    assert.equal((await submit({...request,index_repository:undefined,page_path:b,reader_task:'navigation',context_digest:nav.context_digest})).status,422)
+    assert.equal(embeddings,0)
+    assert.equal(dispatches,0)
+    const created=await submit(request,key)
+    assert.equal(created.status,201,await created.clone().text())
+    const result=await created.json() as {id:string;page_path:string;findings:unknown[]}
+    assert.deepEqual(result.findings,[])
+    assert.equal(result.page_path,a)
+    assert.equal((await submit(request,key)).status,200)
+    const other={...request,index_repository:undefined,page_path:b,context_digest:second.context_digest}
+    assert.equal((await submit(other,key)).status,409)
+    assert.equal((await submit(other)).status,429)
+    assert.equal(dispatches,1)
+    assert.ok(embeddings>0 && await env.ARTIFACTS.head(artifactKey+'.index'))
+    const opened=await send(route+'/history/'+result.id)
+    assert.equal((await opened.json() as typeof result).page_path,a)
+    const history=await (await send(route+'/history')).text()
+    assert.ok(!history.includes('page_path') && !history.includes(a))
+    assert.equal(await sql(env.DB,'SELECT page_patch_allowed FROM hosted_review WHERE id=?',result.id).first('page_patch_allowed'),0)
+    // The prose itself could be patched, but this assessment never authorized a writer.
+    const ref=(id:string,path:string,excerpt:string)=>({id,path,kind:'documentation' as const,line:1,blob_id:'a'.repeat(40),excerpt})
+    const edit={id:'b'.repeat(64),kind:'supported_edit' as const,summary:'Clarify the available plan.',recommendation:'Use the published plan allowance.',
+      original:guide,replacement:plans,documentation:ref('d1',a,guide),source:ref('d2',b,plans),corroborating_quote:plans}
+    assert.equal(presentFinding(edit)?.can_prepare_patch,true)
+    await sql(env.DB,'UPDATE hosted_review SET findings_json=?,finding_count=1 WHERE id=?',JSON.stringify([edit]),result.id).run()
+    const stored=await (await send(route+'/history/'+result.id)).json() as {findings:{can_prepare_patch:boolean}[]}
+    assert.deepEqual(stored.findings.map(f=>f.can_prepare_patch),[false])
+    await sql(env.DB,'UPDATE hosted_review SET expires_at=? WHERE id=?',Date.now()-1,result.id).run()
+    assert.equal((await submit(request,key)).status,409)
+    await env.DB.batch([
+      sql(env.DB,'UPDATE hosted_review SET expires_at=? WHERE id=?',Date.now()+600000,result.id),
+      sql(env.DB,'UPDATE run SET expires_at=? WHERE id=?',Date.now()-1,run),
+    ])
+    await retention(env)
+    assert.equal(await env.ARTIFACTS.head(artifactKey+'.index'),null)
+    assert.deepEqual(await sql(env.DB,'SELECT findings_json,page_path,page_patch_allowed FROM hosted_review WHERE id=?',result.id).first(),
+      {findings_json:null,page_path:null,page_patch_allowed:null})
+    assert.equal((await send(route+'/history/'+result.id)).status,404)
+  } finally {
+    env.AI=previousAI
+    env.HOSTED_AI_ENABLED=previousEnabled
+    globalThis.fetch=get
+    await env.DB.batch([
+      sql(env.DB,'UPDATE repository SET source_sha=?,policy_digest=? WHERE id=?',before.source_sha,before.policy_digest,repo),
       sql(env.DB,'DELETE FROM usage_reservation WHERE workspace_id=? AND run_id=?',workspace,run),
       sql(env.DB,'DELETE FROM run WHERE id=?',run),
     ])

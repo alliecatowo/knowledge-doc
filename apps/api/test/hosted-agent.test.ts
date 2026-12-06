@@ -327,3 +327,58 @@ test('anchor evidence stays in its observed section and indexed page context fit
   assert.deepEqual(pairs[1].lines.map(line=>line.ref.line),[10,11])
   assert.ok(new TextEncoder().encode(navigationPrompt(pairs)).length<=8000)
 })
+
+test('a selected guide is the only finding target and can cite other approved guides', async () => {
+  const {hostedPrompt, parseHostedOutput, InvalidReviewOutput} = await import('../src/hosted-model')
+  const original = 'Create a workspace before installing the tool.'
+  const support = 'Install the tool before creating a workspace.'
+  const refs = [passage('d1','docs/quickstart.md',7,original),passage('d2','docs/install.md',13,support)]
+  const target = refs[0].path
+  const focused = hostedPrompt(refs,'setup',[],target)
+  assert.equal(JSON.parse(focused.prompt).target_page,target)
+  assert.equal(JSON.parse(hostedPrompt(refs,'setup').prompt).target_page,undefined)
+  assert.throws(() => hostedPrompt(refs,'setup',[],'docs/absent.md'))
+  const edit = {doc:'d1',source:'d2',kind:'supported_edit',summary:'Clarify the setup order.',
+    recommendation:'Finish installation before creating the workspace.',original,replacement:support}
+  const otherEdit = {...edit,doc:'d2',source:'d1',original:support,replacement:original}
+  const mixed = JSON.stringify({findings:[otherEdit,edit]})
+  const [finding] = await parseHostedOutput(mixed,refs,'setup',false,target)
+  assert.deepEqual([finding.documentation.path,finding.source.path],[target,refs[1].path])
+  await assert.rejects(parseHostedOutput(JSON.stringify({findings:[otherEdit]}),refs,'setup',false,target),InvalidReviewOutput)
+  const {binding,calls} = transport('{"findings":[]}')
+  assert.deepEqual(await runHostedModel(binding,hostedModels[0],refs,'setup',undefined,{pagePath:target,graph:[]}),[])
+  const request = JSON.parse(calls[0].messages.find(m => m.role === 'user')!.content)
+  assert.equal(request.review.target_page,target)
+})
+
+test('scoped navigation assesses only links starting on the selected page', async () => {
+  const pages = [passage('d1','docs/index.md',1,'Open the [release guide](./release.md).'),
+    passage('d2','docs/release.md',1,'To release to production, read [Production](./preview.md).'),
+    passage('d3','docs/preview.md',7,'Preview environments cannot serve production traffic.')]
+  const graph = [{from:'d1',to:'d2',relation:'links' as const},{from:'d2',to:'d3',relation:'links' as const}]
+  const reply=JSON.stringify({readings:[{pair:'p1',verdict:'mismatch',evidence:'L7'}]})
+  const {binding,calls} = transport(reply,hostedModels[0].model,reply)
+  const [finding] = await runHostedModel(binding,hostedModels[0],pages,'navigation',undefined,{graph,pagePath:'docs/release.md'})
+  assert.equal(finding.documentation.path,'docs/release.md')
+  assert.equal(finding.source.path,'docs/preview.md')
+  const sent = JSON.parse(calls[0].messages.find(m => m.role === 'user')!.content)
+  assert.deepEqual(sent.pairs.map((p:{source_page:string}) => p.source_page),['docs/release.md'])
+  const terminal = transport('{"findings":[]}')
+  await assert.rejects(runHostedModel(terminal.binding,hostedModels[0],pages,'navigation',undefined,{graph,pagePath:'docs/preview.md'}))
+  assert.equal(terminal.calls.length,0)
+})
+
+test('index ranking cannot displace the selected page from the first model request', async () => {
+  const refs = Array.from({length:7},(_,i) => passage('d'+(i+1),'docs/guide-'+i+'.md',3,'Install and configure the workspace for this guide.'))
+  const target = refs[6].path
+  const generation = transport('{"findings":[]}')
+  const binding = {run:async (model:string, input:Payload & {text?:string[]}, options:unknown) => {
+    if (input.text) return {data:input.text.map(() => Array.from({length:768},(_,i)=>Number(i===0)))}
+    return Reflect.apply(generation.binding.run,generation.binding,[model,input,options])
+  }} as unknown as Ai
+  await runHostedModel(binding,hostedModels[0],refs,'guide',async()=>{},{graph:[],pagePath:target,index:{}})
+  const body=JSON.parse(generation.calls[0].messages.find(m=>m.role==='user')!.content)
+  assert.equal(body.review.target_page,target)
+  assert.equal(body.review.excerpts[0].path,target)
+  assert.equal(body.review.excerpts.length,5)
+})

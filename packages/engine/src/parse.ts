@@ -124,6 +124,24 @@ export function markdownDestinations(tree: Tree, body: string, wiki = false) {
     if (open && close) return definitions.get(normalize(body.slice(open.to,close.from)));
   };
 }
+// Physical lines belonging to Markdown prose. Fences, indented code, headings,
+// front matter, HTML comments and reference definitions cannot supply a body paragraph.
+export function markdownProseLines(text: string): Set<number> {
+  const offset = markdownBodyStart(text), starts = [0], rows = new Set<number>();
+  for (let i=0;i<text.length;i++) if (text[i] === "\n") starts.push(i+1);
+  function line(at: number) {
+    let low=0, high=starts.length;
+    while (low+1<high) {const mid=(low+high)>>>1; if(starts[mid]!<=at)low=mid; else high=mid;}
+    return low;
+  }
+  markdown.parse(text.slice(offset)).iterate({enter(node) {
+    if (node.name !== "Paragraph") return;
+    const end=line(offset+node.to-1);
+    for (let i=line(offset+node.from);i<=end;i++) rows.add(i);
+    return false;
+  }});
+  return rows;
+}
 export function markdownFacts(file: SourceFile) {
   const code: Span[] = [],
     links: Span[] = [],

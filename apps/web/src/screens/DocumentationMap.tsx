@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowUpRight, BookOpen, ChevronRight, Folder } from 'lucide-react'
 import { Fault, Loading, Empty } from '../components/common'
-import { useResource, type Model } from '../lib/api'
+import { RequestError, useResource, type Model } from '../lib/api'
 import { Link, useRoute } from '../lib/nav'
 import { evidenceLink } from './FindingsInbox'
 
@@ -18,15 +18,15 @@ function directories(paths:string[]) {
   }
   return root
 }
-function DirectoryTree({tree,selected,href,prefix=''}:{tree:Directory;selected?:string;href:(path:string)=>string;prefix?:string}) {
+function DirectoryTree({tree,selected,href,prefix='',filtering=false}:{tree:Directory;filtering?:boolean;selected?:string;href:(path:string)=>string;prefix?:string}) {
   return <ul className="directory-tree">
     {tree.pages.map(path=><li key={path}><Link aria-current={path===selected?'page':undefined} href={href(path)}>
       <BookOpen size={16} aria-hidden /><span>{path.split('/').at(-1)}</span></Link></li>)}
-    {[...tree.folders].map(([label,folder])=><li key={label}><details open={selected?.startsWith(prefix+label+'/')||undefined}>
-      <summary><ChevronRight className="directory-disclosure" size={15} aria-hidden /><Folder size={16} aria-hidden /><span>{label}</span></summary><DirectoryTree tree={folder} selected={selected} href={href} prefix={prefix+label+'/'}/></details></li>)}
+    {[...tree.folders].map(([label,folder])=><li key={label}><details open={filtering || selected?.startsWith(prefix+label+'/') || undefined}>
+      <summary><ChevronRight className="directory-disclosure" size={15} aria-hidden /><Folder size={16} aria-hidden /><span>{label}</span></summary><DirectoryTree tree={folder} selected={selected} href={href} filtering={filtering} prefix={prefix+label+'/'}/></details></li>)}
   </ul>
 }
-export function DocumentationMap({base,repository,tabLink}:{base:string;repository:string;tabLink:string}) {
+export function DocumentationMap({base,repository,tabLink,reviewLink}:{base:string;repository:string;tabLink:string;reviewLink?:string}) {
   const route=useRoute(),target=route.searchParams.get('page'),rev=route.searchParams.get('revision'),anchor=route.searchParams.get('heading')
   const q=new URLSearchParams();if(target)q.set('page',target);if(rev)q.set('revision',rev)
   const map=useResource<Model<'DocumentationMap'>>(base+'/documentation'+(q.size?'?'+q:''))
@@ -35,7 +35,8 @@ export function DocumentationMap({base,repository,tabLink}:{base:string;reposito
   useEffect(()=>{if(anchor && selected && selected.headings.some(h=>h.anchor===anchor)){
     const id=requestAnimationFrame(()=>document.getElementById('doc-heading-'+anchor)?.scrollIntoView({block:'center'}));return ()=>cancelAnimationFrame(id)
   }},[anchor,selected])
-  if(map.error)return <section className="panel section-body"><h2>Documentation map</h2><Fault error={map.error} retry={map.refresh}/><Link className="text-link" href={tabLink}>Open the current default branch</Link></section>
+  const stalePage = target && rev && map.error instanceof RequestError && map.error.code === 'STALE_REVISION'
+  if(map.error)return <section className="panel section-body"><h2>Documentation map</h2><Fault error={map.error} retry={stalePage ? undefined : map.refresh}/><Link className="text-link" href={stalePage ? tabLink+'&page='+encodeURIComponent(target!) : tabLink}>{stalePage ? 'Open this page at its current revision' : 'Open the current default branch'}</Link></section>
   if(!map.data)return <Loading>Reading the committed documentation tree…</Loading>
   const m=map.data
   if(!selected)return <Empty title="No Markdown pages in scope">Add a guide or adjust the documentation include paths in your repository policy.</Empty>
@@ -49,7 +50,7 @@ export function DocumentationMap({base,repository,tabLink}:{base:string;reposito
         <label className="field"><span className="sr-only">Find a page</span>
           <input value={search} onChange={event => setSearch(event.target.value)} placeholder="Find a page"/>
         </label>
-        {paths.length ? <DirectoryTree tree={directories(paths)} selected={selected.path} href={pageLink}/> : <p>No matching pages.</p>}
+        {paths.length ? <DirectoryTree tree={directories(paths)} filtering={!!search} selected={selected.path} href={pageLink}/> : <p>No matching pages.</p>}
       </nav>
       <article className="page-outline">
         <header className="documentation-page-heading">
@@ -57,6 +58,7 @@ export function DocumentationMap({base,repository,tabLink}:{base:string;reposito
           <h2>{selected.title}</h2>
           <div>
             <span className="help">Revision <code>{m.revision.slice(0,12)}</code></span>
+            {reviewLink && !selected.dynamic && !selected.limitation && <Link className="text-link" href={reviewLink + '&' + new URLSearchParams({page_path:selected.path,page_revision:m.revision})}>Review this page</Link>}
             <a className="text-link" href={evidenceLink(repository,m.revision,selected.path,'')} target="_blank" rel="noreferrer">
               Read on GitHub <ArrowUpRight size={14} />
             </a>

@@ -381,6 +381,8 @@ export function Repository({
         : 'The default schedule checks each Monday at 09:00 UTC.'
   const reviewable = repo.status === 'active' || repo.status === 'preview'
   const canStartReview = admin && reviewable
+  const mapFocus = route.searchParams.get('review_focus')
+  const focusQuery = mapFocus ? '&review_focus=' + enc(mapFocus) : ''
   const newReview = tab === 'ai' && route.searchParams.get('action') === 'new'
   const allTabs: Record<string, string> = {
     overview: 'Overview',
@@ -502,7 +504,7 @@ export function Repository({
       {newReview && !reviewable && <section className="review-page"><h2>New review</h2>
         <p>Reviews are unavailable while this repository is {human(repo.status)}.</p>
         <Link className="text-link" href={href('ai')}>View review history</Link></section>}
-      {newReview && reviewable && <NewReview base={base} repository={repo.full_name} historyLink={href('ai')} settingsLink={href('review-settings')}
+      {newReview && reviewable && <NewReview base={base} repository={repo.full_name} historyLink={href('ai')} settingsLink={href('review-settings')} mapLink={href('map')}
         canStart={canStartReview} pending={!!pending || act.pending} onAssess={() => void act.execute(() => check(true))}
         recent={runs.data?.data.find(run => run.mode === 'check' && ['succeeded', 'incomplete'].includes(run.status))?.id}/>}
       {tab === 'ai' && !newReview && <HostedAIReview base={base} repository={repo.full_name} historyLink={href('ai')}
@@ -511,7 +513,8 @@ export function Repository({
         usageLink={'/workspace?workspace=' + enc(workspace.id) + '&view=usage'}/> : <p>Repository administrators can manage review settings.</p>)}
       {tab === 'findings' && <FindingsInbox key={base + '/' + inboxVersion} path={base + '/inbox'} repository repoLink={(_, t) => href(t)}/>}
       {tab === 'proposals' && <div className="panel">{proposalList}</div>}
-      {tab === 'map' && <DocumentationMap base={base} repository={repo.full_name} tabLink={href('map')}/>}
+      {tab === 'map' && <DocumentationMap base={base} repository={repo.full_name} tabLink={href('map') + focusQuery}
+        reviewLink={canStartReview ? href('ai')+'&action=new'+focusQuery : undefined}/>}
       {tab === 'runs' && (
         <div className="panel">
           <div className="panel-caption">

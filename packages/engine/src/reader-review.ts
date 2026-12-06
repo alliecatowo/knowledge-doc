@@ -42,12 +42,17 @@ const system = [
 ].join(' ')
 export function readerPrompt(
   excerpts: Excerpt[], readerTask: ReaderTask, invalid: (reason: string) => Error,
-  relationships: readonly PassageRelationship[] = [],
+  relationships: readonly PassageRelationship[] = [], targetPage?: string,
 ) {
   if (!readerTasks.includes(readerTask) || !excerpts.some((e) => e.kind === 'documentation'))
     throw invalid('Select a supported reader task and at least one committed guide excerpt.')
+  if (targetPage !== undefined && !excerpts.some(ref => ref.kind === 'documentation' && ref.path === targetPage))
+    throw invalid('The selected page has no approved passages.')
+  const instructions = targetPage === undefined ? system : system +
+    ' Review target_page. For each finding, doc must cite that page. Use other pages and code only as supporting evidence.'
   const review = {
     reader_task: readerTask,
+    ...(targetPage === undefined ? {} : {target_page:targetPage}),
     excerpts: excerpts.map(({ id, path, line, excerpt }) => ({ id, path, line, excerpt })),
   }
   const ids = new Set(excerpts.map(passage => passage.id))
@@ -56,7 +61,7 @@ export function readerPrompt(
   // Keep all approved passages. Omit lower-priority graph hints if they exceed the prompt budget.
   for (let count = edges.length; count >= 0; count--) {
     const prompt = JSON.stringify(count ? {...review, relationships: edges.slice(0, count)} : review)
-    if (encode.encode(prompt + system).length <= 9500) return {system, prompt}
+    if (encode.encode(prompt + instructions).length <= 9500) return {system:instructions, prompt}
   }
   throw invalid('The approved model context exceeds its byte limit.')
 }
@@ -275,7 +280,7 @@ export function qualifyReaderFindings(
   })
 }
 
-export async function parseReaderOutput(text: string, excerpts: Excerpt[], invalid: () => Error, strict = false, task: ReaderTask = 'guide', draft = false): Promise<HostedFinding[]> {
+export async function parseReaderOutput(text: string, excerpts: Excerpt[], invalid: () => Error, strict = false, task: ReaderTask = 'guide', draft = false, targetPage?: string): Promise<HostedFinding[]> {
   if (typeof text !== 'string' || text.length > 10000)
     throw invalid()
   let parsed
@@ -303,6 +308,7 @@ export async function parseReaderOutput(text: string, excerpts: Excerpt[], inval
         Object.values(row).some(value => typeof value === 'string' && /[\p{Cc}\p{Cf}]/u.test(value)) ||
         Object.keys(row).some(key => !['doc', 'source', 'kind', 'summary', 'recommendation', 'original', 'replacement'].includes(key)))) ||
       doc?.kind !== 'documentation' ||
+      (targetPage !== undefined && doc.path !== targetPage) ||
       !source ||
       !['supported_edit', 'editorial_question'].includes(row?.kind) ||
       (row.kind === 'supported_edit'

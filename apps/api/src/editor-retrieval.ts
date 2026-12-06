@@ -1,7 +1,9 @@
+import {eligibleLine} from '@doc-maintain/engine/reader-review'
 import {
   namedImports,
   declarations,
   markdownFacts,
+  markdownProseLines,
   documentPage,
   publicationNavigation,
   inScope,
@@ -14,6 +16,14 @@ import {
 import type { PassageRelationship } from '@doc-maintain/engine/reader-review'
 import type { Excerpt, ReaderTask } from './hosted-model'
 import { unavailable } from './types'
+
+// Assessments can start inside a fence. Reject standalone commands, regexes,
+// key/value data and bare link lists before using the text to rank a new file.
+export function readerProse(line:string | null) {
+  if (!line || !eligibleLine(line) || /^\s*(?:[#{}|<>/$]|:::|["'][^"']+["']\s*:|[\w.-]+\s*[:=]\s*["'`{[])/.test(line)) return false
+  const prose = line.replace(/`+[^`]*`+/g,' ').replace(/!?\[[^\]]*\]\([^)]*\)/g,' ').replace(/https?:\/\/\S+/g,' ')
+  return (prose.match(/[\p{L}]{2,}/gu) ?? []).length >= 3 && /[\p{L}][,;:.!?]?\s+[\p{L}]/u.test(prose)
+}
 
 export type EvidenceEdge = PassageRelationship & {link?: {line:number; label:string; anchored:boolean; href?:string}}
 export function evidenceGraph(head: Snapshot, refs: Excerpt[], policy: Policy): EvidenceEdge[] {
@@ -33,6 +43,7 @@ export function evidenceGraph(head: Snapshot, refs: Excerpt[], policy: Policy): 
     complete: head.pathsComplete === undefined ? !head.limitations?.length : head.pathsComplete && !!head.paths,
     opaquePaths: head.opaquePaths,
   })
+  const bodies = new Map<string,Set<number>>()
   const pages = new Map<string, ReturnType<typeof documentPage>>()
   for (const [path, rows] of groups) {
     const file = files.get(path)
@@ -111,6 +122,12 @@ export function evidenceGraph(head: Snapshot, refs: Excerpt[], policy: Policy): 
         const end = targetPage.headings[index + 1]?.line ?? (targetPage.truncated ? start + 1 : Infinity)
         candidates = candidates.filter(row =>
           row.line >= start && row.line + row.excerpt.split('\n').length <= end)
+        if (candidates.length>1) {
+          if (!bodies.has(link.path)) bodies.set(link.path,markdownProseLines(files.get(link.path)!.text))
+          const body = bodies.get(link.path)!
+          const substantive = candidates.filter(row=>row.excerpt.split('\n').some((line,i)=>body.has(row.line+i-1) && readerProse(line)))
+          if (substantive.length) candidates=substantive
+        }
       }
       const to = candidates.reduce<Excerpt | undefined>((first, row) => !first || row.line < first.line ? row : first, undefined)
       // The full-page parser can see the publication format and reference definitions

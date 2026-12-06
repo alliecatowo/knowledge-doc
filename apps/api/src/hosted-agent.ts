@@ -96,7 +96,7 @@ export async function editWithEvidence(
   })
   // Gemma's thinking output shares the short completion budget with the editor's JSON.
   const languageModel = provider(model.model, model.id === 'gemma' ? {chatTemplateKwargs: {enable_thinking: false}} : undefined)
-  const review = JSON.parse(prompt) as {reader_task: string; excerpts: {id:string}[]; relationships?:EvidenceEdge[]}
+  const review = JSON.parse(prompt) as {reader_task: string; target_page?:string; excerpts: {id:string}[]; relationships?:EvidenceEdge[]}
   const navigation = review.reader_task === 'navigation'
   const instructions = navigation ? system + ' ' + navigationInstructions : system
   const supplied = new Set(review.excerpts.map(row => row.id))
@@ -106,7 +106,9 @@ export async function editWithEvidence(
   // readerPrompt keeps only the eligible prefix that fits the approved context.
   // Line and label provenance stays local until a concrete navigation pair is supplied.
   const approvedEdges=navigation ? graph.filter(edge=>supplied.has(edge.from) && supplied.has(edge.to)).slice(0,review.relationships?.length ?? 0) : []
-  const pairs = navigationPairs(firstPassages,approvedEdges)
+  const targetIds = review.target_page && new Set(firstPassages.filter(ref => ref.path === review.target_page).map(ref => ref.id))
+  const pairs = navigationPairs(firstPassages, targetIds ? approvedEdges.filter(edge => targetIds.has(edge.from)) : approvedEdges)
+  if (navigation && targetIds && !pairs.length) throw new InvalidReviewOutput()
   if (pairs.length) {
     const navigationReview = await assessNavigationPairs(pairs, async (cases,verify) => {
       await onBeforeModelCall?.()

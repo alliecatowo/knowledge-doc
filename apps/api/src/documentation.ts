@@ -7,9 +7,9 @@ import { Fault, denied, invalid, sql, stale, type Bindings, type Repository, typ
 import { hasAuthoring } from "./authoring";
 import { rr, ws } from "./workspaces";
 
-type Entry = {path:string;mode:string;type:string;sha:string;size:number};
+export type DocumentationEntry = {path:string;mode:string;type:string;sha:string;size:number};
 const oid=/^[0-9a-f]{40}$/;
-export async function boundedBlob(git:Git, root:string, entry:Entry, limit:number) {
+export async function boundedBlob(git:Git, root:string, entry:DocumentationEntry, limit:number) {
   if(!oid.test(entry.sha) || !["100644","100755"].includes(entry.mode) || entry.type!=="blob" ||
     !Number.isSafeInteger(entry.size) || entry.size<0 || entry.size>limit)
     throw new Fault(422,"ANALYSIS_INCOMPLETE","This page exceeds the configured size limit or is not a regular text file.");
@@ -23,15 +23,20 @@ export async function boundedBlob(git:Git, root:string, entry:Entry, limit:numbe
   try{const text=new TextDecoder("utf-8",{fatal:true,ignoreBOM:true}).decode(bytes);if(!text.includes("\0"))return text}catch{/* binary */}
   throw new Fault(422,"UNSUPPORTED_SCOPE","This page is not UTF-8 Markdown.");
 }
+export async function pinnedDocumentationTree(git:Git, root:string, sha:string) {
+  const commit = await git<{sha:string;tree:{sha:string}}>(root+"/commits/"+sha);
+  if (commit.sha !== sha || !oid.test(commit.tree.sha)) throw stale();
+  const tree = await git<{sha?:string;tree:DocumentationEntry[];truncated:boolean}>(root+"/trees/"+commit.tree.sha+"?recursive=1");
+  if (tree.sha && tree.sha !== commit.tree.sha) throw stale();
+  if (tree.truncated !== false) throw new Fault(422,"ANALYSIS_INCOMPLETE","GitHub returned a partial repository tree, so its page and policy boundaries could not be confirmed.");
+  return tree;
+}
 async function documentationTree(env: Bindings, repo: Repository, expected?: string) {
   const git = await repositoryClient(env, repo.installation_id, repo.github_repo_id);
   const root = ghRepoPath(repo.full_name) + "/git";
   const sha = await headSha(git, repo.full_name, repo.default_branch);
   if (expected && expected !== sha) throw stale();
-  const commit = await git<{sha:string;tree:{sha:string}}>(root+"/commits/"+sha);
-  if (commit.sha !== sha || !oid.test(commit.tree.sha)) throw stale();
-  const tree = await git<{tree:Entry[];truncated:boolean}>(root+"/trees/"+commit.tree.sha+"?recursive=1");
-  if (tree.truncated) throw new Fault(422,"ANALYSIS_INCOMPLETE","GitHub returned a partial repository tree, so its page and policy boundaries could not be confirmed.");
+  const tree = await pinnedDocumentationTree(git,root,sha);
   const config = tree.tree.filter(e => POLICY_PATHS.includes(e.path));
   if (config.length > 1) throw invalid("Keep exactly one repository policy file to browse documentation.");
   const policy = readPolicy(await Promise.all(config.map(async e => ({path:e.path,text:await boundedBlob(git,root,e,65536)}))));

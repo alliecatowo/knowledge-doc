@@ -588,6 +588,140 @@ for (const width of [320, 1440]) {
   })
 }
 
+for (const width of [320,1440]) {
+  test('review a selected documentation page at its displayed revision at '+width+'px', async ({page}) => {
+    const {review} = await reviewAccount(page)
+    const path = 'docs/installation & setup/first-project.md', other = 'docs/start.md', revision = review.head_sha
+    await page.setViewportSize({width,height:850})
+    await page.route('**/repos/*/documentation*', route => {
+      const selected=new URL(route.request().url()).searchParams.get('page') ?? other
+      return route.fulfill({json:{revision,pages:[other,path],total_pages:2,kind:'vitepress',limited:false,
+        selected:{path:selected,title:selected===path?'First project':'Start',headings:[],links:[],truncated:false,dynamic:false}}})
+    })
+    const native = width === 1440
+    if (native) {
+      await page.route('**/hosted/defaults',route=>route.fulfill({json:{model_id:'openai',revision:3,available:true,index_repository:false}}))
+      await page.route('**/budget',route=>route.fulfill({json:{limit_micro_usd:100000,reserved_micro_usd:0,settled_micro_usd:0}}))
+    }
+    const previews:URLSearchParams[] = [], sent:Record<string,unknown>[] = []
+    await page.route('**/hosted/context?**', route => {
+      const q=new URL(route.request().url()).searchParams
+      const selected=q.get('page_path')
+      if (!selected && !native) return route.fallback()
+      previews.push(q)
+      return route.fulfill({json:{reader_task:q.get('reader_task'),run_id:review.run_id,head_sha:revision,...(selected ? {page_path:selected} : {}),
+        context_digest:'scoped-'+selected,limitations:[],excerpts:[{id:'d1',path:selected ?? other,kind:'documentation',line:5,excerpt:'Create your first project.'}]}})
+    })
+    await page.route(native ? '**/providers/openai/reviews' : '**/hosted/reviews', route => {
+      sent.push(route.request().postDataJSON())
+      return route.fulfill({status:201,json:{...review,page_path:path}})
+    })
+    await page.route('**/hosted/history/review-1',route=>route.fulfill({json:{...review,page_path:path}}))
+    await page.goto(reviewsUrl+'&action=new')
+    await page.locator('summary').filter({hasText:'Review focus'}).click()
+    await page.getByRole('radio',{name:'Getting started'}).check()
+    await page.getByRole('link',{name:'Choose a page to review'}).click()
+    await page.getByLabel('Find a page').fill('first-project')
+    await page.getByRole('link',{name:'first-project.md'}).click()
+    const mapHeading=page.getByRole('heading',{name:'First project'})
+    await expect(mapHeading).toBeVisible()
+    const link=page.getByRole('link',{name:'Review this page'})
+    await link.click()
+    await expect(page.getByText('Page to review')).toBeVisible()
+    await expect(page.locator('summary').filter({hasText:'Review focus'})).toContainText('Getting started')
+    const send=page.getByRole('button',{name:'Send passages and run review'})
+    await expect(send).toBeEnabled()
+    const preview=previews.at(-1)!
+    expect([preview.get('page_path'),preview.get('page_revision'),preview.get('reader_task')]).toEqual([path,revision,'setup'])
+    expect(preview.get('provider')).toBe(native ? 'openai' : null)
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    expect(sent).toHaveLength(0)
+    await send.click()
+    await expect(page.getByText('Reviewed page ·')).toBeVisible()
+    await expect(page.getByRole('link',{name:path,exact:true})).toHaveAttribute('href',/blob\/b{40}\/docs\/installation%20%26%20setup\/first-project.md$/)
+    expect(sent).toEqual([{page_path:path,page_revision:revision,reader_task:'setup',run_id:review.run_id,
+      context_digest:'scoped-'+path,defaults_revision:native?3:0,disclosure_digest:native?'project-terms':'included-terms',consent:true,
+      ...(native ? {credential_id:'project-key',credential_revision:2,max_cost_micro_usd:10000} : {model_id:'llama'})}])
+    await page.goto(reviewsUrl+'&action=new&'+new URLSearchParams({page_path:path,page_revision:'c'.repeat(40)}))
+    await expect(page.getByRole('alert')).toContainText('does not match')
+    await expect(send).toHaveCount(0)
+    expect(sent).toHaveLength(1)
+  })
+}
+
+test('read-only repository access can browse a page without requesting a review preview', async ({page}) => {
+  await account(page)
+  await page.route('**/workspaces/*/repos',route=>route.fulfill({json:{data:[{id:repo,full_name:'example/library',status:'active',
+    default_branch:'main',visibility:'private',can_maintain:false,can_administer:false}],next_cursor:null}}))
+  const revision='b'.repeat(40), path='docs/start.md'
+  await page.route('**/repos/*/documentation*',route=>route.fulfill({json:{revision,pages:[path],total_pages:1,
+    selected:{path,title:'Start here',headings:[],links:[]}}}))
+  const inference:string[]=[]
+  page.on('request',request=>{if(request.url().includes('/inference/')) inference.push(request.url())})
+  await page.goto(reviewsUrl.replace('tab=ai','tab=map'))
+  await expect(page.getByRole('heading',{name:'Start here'})).toBeVisible()
+  await expect(page.getByRole('link',{name:'Review this page'})).toHaveCount(0)
+  await page.goto(reviewsUrl+'&action=new&'+new URLSearchParams({page_path:path,page_revision:revision}))
+  await expect(page.getByText('Ask a repository administrator to start a review.')).toBeVisible()
+  await expect(page.getByRole('button',{name:'Send passages and run review'})).toHaveCount(0)
+  expect(inference).toEqual([])
+})
+
+test('a stale guide link returns to the same page on the current branch and Navigation needs usable links', async ({page}) => {
+  const {review,submissions}=await reviewAccount(page)
+  const path='docs/handbook/recovery.md', old='c'.repeat(40), current=review.head_sha
+  await page.route('**/repos/*/documentation*',route=>{
+    const q=new URL(route.request().url()).searchParams
+    expect(q.get('page')).toBe(path)
+    if(q.get('revision')===old)return route.fulfill({status:409,json:{code:'STALE_REVISION',message:'The default branch has changed.'}})
+    return route.fulfill({json:{revision:current,pages:[path],total_pages:1,
+      selected:{path,title:'Recovery guide',headings:[],links:[]}}})
+  })
+  await page.route('**/hosted/context?**',route=>{
+    const q=new URL(route.request().url()).searchParams
+    if(q.get('page_revision')===old)return route.fulfill({status:409,json:{code:'STALE_REVISION',message:'This assessment is stale.'}})
+    const navigation=q.get('reader_task')==='navigation'
+    return route.fulfill({json:{reader_task:q.get('reader_task'),run_id:review.run_id,head_sha:current,page_path:path,
+      ...(navigation ? {can_review_navigation:false} : {}),context_digest:'page',limitations:[],
+      excerpts:[{id:'d1',kind:'documentation',path,line:4,excerpt:'Choose a recovery option.'}]}})
+  })
+  const staleMap=reviewsUrl.replace('tab=ai','tab=map')+'&'+new URLSearchParams({page:path,revision:old,review_focus:'navigation'})
+  await page.goto(staleMap)
+  await page.getByRole('link',{name:'Open this page at its current revision'}).click()
+  await expect(page.getByRole('heading',{name:'Recovery guide'})).toBeVisible()
+  await page.getByRole('link',{name:'Review this page'}).click()
+  const send=page.getByRole('button',{name:'Send passages and run review'})
+  await expect(page.getByRole('status')).toContainText('No outgoing link')
+  await expect(send).toHaveCount(0)
+  await page.locator('summary').filter({hasText:'Review focus'}).click()
+  await page.getByRole('radio',{name:'Getting started'}).check()
+  await expect(send).toBeEnabled()
+  await page.goto(reviewsUrl+'&action=new&'+new URLSearchParams({page_path:path,page_revision:old,review_focus:'setup'}))
+  await expect(page.getByRole('alert')).toContainText('stale')
+  await expect(send).toHaveCount(0)
+  await page.getByRole('link',{name:'Open this page at its current revision'}).click()
+  await page.getByRole('link',{name:'Review this page'}).click()
+  await expect(page.locator('summary').filter({hasText:'Review focus'})).toContainText('Getting started')
+  await expect(send).toBeEnabled()
+  expect(new URL(page.url()).searchParams.get('page_revision')).toBe(current)
+  expect(submissions).toEqual([])
+})
+
+test('paused repositories expose the page outline without a review action', async ({page}) => {
+  await account(page)
+  await page.route('**/workspaces/*/repos',route=>route.fulfill({json:{data:[{id:repo,full_name:'example/library',status:'paused',
+    default_branch:'main',visibility:'private',can_maintain:true,can_administer:true}],next_cursor:null}}))
+  const revision='b'.repeat(40),path='docs/start.md'
+  await page.route('**/repos/*/documentation*',route=>route.fulfill({json:{revision,pages:[path],total_pages:1,
+    selected:{path,title:'Start here',headings:[],links:[]}}}))
+  await page.goto(reviewsUrl.replace('tab=ai','tab=map'))
+  await expect(page.getByRole('heading',{name:'Start here'})).toBeVisible()
+  await expect(page.getByRole('link',{name:'Review this page'})).toHaveCount(0)
+  await page.goto(reviewsUrl+'&action=new&'+new URLSearchParams({page_path:path,page_revision:revision}))
+  await expect(page.getByText('Reviews are unavailable while this repository is paused.')).toBeVisible()
+  await expect(page.getByRole('button',{name:'Send passages and run review'})).toHaveCount(0)
+})
+
 test('navigation results report the number of supplied links assessed', async ({page}) => {
   const {review} = await reviewAccount(page)
   await page.setViewportSize({width:320,height:850})

@@ -191,3 +191,8 @@ a.review-history-row:hover { background:var(--subtle); text-decoration:none; }
   .review-setting-section { grid-template-columns:minmax(0,1fr); }
   .review-heading { align-items:flex-start; }
 }
+
+.review-scope { display:flex; flex-wrap:wrap; align-items:baseline; gap:.4rem 1rem; margin-bottom:1rem; }
+.review-scope p { flex-basis:100%; margin:0; overflow-wrap:anywhere; }
+.review-scope-path { overflow-wrap:anywhere; }
+.review-scope-path a { text-decoration:underline; text-underline-offset:3px; }

@@ -1,5 +1,6 @@
 import { evidenceGraph, indexEvidence, type EvidenceEdge, type IndexCache } from './editor-retrieval'
 import { editWithEvidence, InvalidReviewOutput } from './hosted-agent'
+import { pageNavigationEdges } from './hosted-navigation'
 export { InvalidReviewOutput } from './hosted-agent'
 import {
   declarations, selectedSourceLanguage, inScope,
@@ -68,6 +69,13 @@ function tokens(text: string) {
     ),
   )
 }
+export function reviewFileKind(path: string, policy: Policy): Excerpt['kind'] | undefined {
+  if (!safePath(path) || path.length > 190 || secretOrVendor(path) || suspicious(path) || reservedWritePath(path,policy)) return
+  const format = /\.mdx$/i.test(path) ? 'mdx' : 'markdown'
+  if (/\.mdx?$/i.test(path) && inScope(path,policy.docs) && (!policy.docs.formats || policy.docs.formats.includes(format))) return 'documentation'
+  if (/\.(?:[cm]?[jt]sx?|py|graphql|gql|json|ya?ml)$/i.test(path) && inScope(path,policy.source) && selectedSourceLanguage(path,policy)) return 'source'
+}
+
 export function hostedContext(head: Snapshot, base: Snapshot, policy: Policy, indexed = false): ReviewContext {
   const previous = new Map(base.files.map((file) => [file.path, file]))
   type Candidate = { ref: Excerpt; changed: boolean; words: Set<string>; score: number }
@@ -76,22 +84,10 @@ export function hostedContext(head: Snapshot, base: Snapshot, policy: Policy, in
   const documentPools: Candidate[][] = []
   let hasPotentialLinks = false
   for (const file of head.files) {
-    if (
-      !file.blobId ||
-      !/^[a-f0-9]{40}$/.test(file.blobId) ||
-      !safePath(file.path) ||
-      file.path.length > 190 ||
-      secretOrVendor(file.path) ||
-      suspicious(file.path) ||
-      reservedWritePath(file.path, policy)
-    )
-      continue
-    const format = /\.mdx$/i.test(file.path) ? 'mdx' : 'markdown'
-    const doc = inScope(file.path, policy.docs) && /\.mdx?$/i.test(file.path) && (!policy.docs.formats || policy.docs.formats.includes(format))
-    const src =
-      inScope(file.path, policy.source) && /\.(?:[cm]?[jt]sx?|py|graphql|gql|json|ya?ml)$/i.test(file.path)
-    if (!doc && (!src || !selectedSourceLanguage(file.path, policy))) continue
-    const kind = doc ? 'documentation' : 'source'
+    if (!file.blobId || !/^[a-f0-9]{40}$/.test(file.blobId)) continue
+    const kind = reviewFileKind(file.path, policy)
+    if (!kind) continue
+    const doc = kind === 'documentation', src = kind === 'source'
     const old = previous.get(file.path)
     const oldLines = old?.blobId !== file.blobId ? new Set(old?.text.split('\n') ?? []) : null
     const local: Candidate[] = []
@@ -251,11 +247,11 @@ export function hostedContext(head: Snapshot, base: Snapshot, policy: Policy, in
     limitations.push('No eligible guide excerpts were available.')
   return { excerpts, limitations, graph: evidenceGraph(head, excerpts, policy) }
 }
-export function hostedPrompt(excerpts: Excerpt[], readerTask: ReaderTask = 'guide', graph?: EvidenceEdge[]) {
-  return readerPrompt(excerpts, readerTask, invalid, graph?.map(({from,to,relation})=>({from,to,relation})))
+export function hostedPrompt(excerpts: Excerpt[], readerTask: ReaderTask = 'guide', graph?: EvidenceEdge[], pagePath?: string) {
+  return readerPrompt(excerpts, readerTask, invalid, graph?.map(({from,to,relation})=>({from,to,relation})), pagePath)
 }
-export function parseHostedOutput(text: string, excerpts: Excerpt[], task: ReaderTask = 'guide', draft = false) {
-  return parseReaderOutput(text, excerpts, () => new InvalidReviewOutput(), false, task, draft)
+export function parseHostedOutput(text: string, excerpts: Excerpt[], task: ReaderTask = 'guide', draft = false, pagePath?: string) {
+  return parseReaderOutput(text, excerpts, () => new InvalidReviewOutput(), false, task, draft, pagePath)
 }
 export async function runHostedReview(
   binding: Ai,
@@ -263,22 +259,36 @@ export async function runHostedReview(
   excerpts: Excerpt[],
   readerTask: ReaderTask = 'guide',
   onBeforeModelCall?: () => Promise<void>,
-  evidence?: { graph: EvidenceEdge[]; index?: { cache?: IndexCache; authorize?: () => Promise<void> } },
+  evidence?: { graph: EvidenceEdge[]; pagePath?: string; index?: { cache?: IndexCache; authorize?: () => Promise<void> } },
 ) {
+  const pagePath = evidence?.pagePath
+  const target = pagePath === undefined ? undefined : excerpts.find(ref => ref.kind === 'documentation' && ref.path === pagePath)
+  if (pagePath !== undefined && !target) throw invalid('The selected page has no approved passages.')
+  const refs = new Map(excerpts.map(ref => [ref.id,ref]))
+  const graph = evidence?.graph ?? []
+  const outgoing = target ? pageNavigationEdges(excerpts, graph, target.path) : []
+  const contextGraph = target && readerTask === 'navigation' ? outgoing : graph
   const retrieval = evidence?.index && onBeforeModelCall
-    ? await indexEvidence(binding, excerpts, evidence.graph, readerTask, evidence.index.authorize ?? onBeforeModelCall, evidence.index.cache, onBeforeModelCall)
+    ? await indexEvidence(binding, excerpts, graph, readerTask, evidence.index.authorize ?? onBeforeModelCall, evidence.index.cache, onBeforeModelCall)
     : undefined
-  const selected = retrieval && retrieval.initial.some(p => p.kind === 'documentation') ? retrieval.initial :
-    retrieval ? [excerpts.find(e => e.kind === 'documentation')!, ...retrieval.initial] : excerpts
-  const {system, prompt} = hostedPrompt(selected, readerTask, evidence?.graph)
+  let selected = retrieval?.initial ?? excerpts
+  if (retrieval && target) {
+    const primary = selected.find(ref => ref.path === pagePath) ?? target
+    const firstLink = outgoing[0]
+    const required = firstLink ? [refs.get(firstLink.from)!, refs.get(firstLink.to)!, primary] : [primary]
+    selected = [...new Set([...required, ...selected])].slice(0,5)
+  } else if (retrieval && !selected.some(ref => ref.kind === 'documentation')) {
+    selected = [excerpts.find(ref => ref.kind === 'documentation')!, ...selected]
+  }
+  const {system, prompt} = hostedPrompt(selected, readerTask, contextGraph, pagePath)
   const result = await editWithEvidence(binding, model, system, prompt, excerpts, onBeforeModelCall, retrieval, async (text, supplied) => {
     try {
-      const findings = await parseHostedOutput(text, supplied, readerTask, true)
+      const findings = await parseHostedOutput(text, supplied, readerTask, true, pagePath)
       return readerTask === 'navigation' ? findings : findings.filter(needsCorroboration)
     } catch (error) { if (error instanceof InvalidReviewOutput) return null; throw error }
-  }, evidence?.graph)
+  }, contextGraph)
   if (result.navigationReview) return {findings:result.navigationReview.findings,navigation_coverage:result.navigationReview.coverage}
-  const findings = await parseHostedOutput(result.text, result.supplied, readerTask, true)
+  const findings = await parseHostedOutput(result.text, result.supplied, readerTask, true, pagePath)
   const selectedFindings = findings.filter(finding=>!result.omitted.has(finding.id))
   const qualified = qualifyReaderFindings(selectedFindings, result.verified, result.corrections, result.conflicts)
   if ((selectedFindings.length && !qualified.length) || (readerTask==='navigation' && qualified.some(finding=>finding.kind==='supported_edit'))) throw new InvalidReviewOutput()

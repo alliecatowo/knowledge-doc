@@ -1,3 +1,4 @@
+import { unstable_splitSqlQuery } from 'wrangler'
 import { after, before, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, createHmac, generateKeyPairSync } from "node:crypto";
@@ -256,11 +257,7 @@ before(async () => {
   for (const name of readdirSync(migrations)
     .filter((n) => n.endsWith(".sql"))
     .sort())
-    for (const q of readFileSync(new URL(name, migrations), "utf8")
-      .replace(/^--.*$/gm, "")
-      .split(";")
-      .map((v) => v.trim())
-      .filter(Boolean))
+    for (const q of unstable_splitSqlQuery(readFileSync(new URL(name, migrations), "utf8")))
       await db.prepare(q).run();
   globalThis.fetch = async (input, init) => {
     const req = new Request(input, init),
