@@ -1,3 +1,4 @@
+import { findingIsOpen } from './review-dispositions'
 import { classify, type Policy } from '@doc-maintain/engine'
 import { authorizeRepo } from './access'
 import { hostedModels, type HostedFinding } from './hosted-model'
@@ -171,12 +172,13 @@ export async function queueScheduledDraft(
     sql(
       env.DB,
       `INSERT OR IGNORE INTO proposal(id,workspace_id,repository_id,run_id,engine_id,hosted_review_id,scheduled_draft_grant,
-      proposal_digest,expected_head_sha,policy_digest,summary,finding_ids,status,actor_id,writer_until)
-      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,'publishing',?,? WHERE EXISTS(SELECT 1 FROM scheduled_review_grant WHERE id=? AND active=1 AND expires_at>? AND draft_digest=?)
+      proposal_digest,expected_head_sha,policy_digest,summary,finding_ids,status,actor_id,writer_until,review_disposition_revision)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,?,'publishing',?,?,coalesce((SELECT revision FROM hosted_finding_disposition WHERE workspace_id=? AND repository_id=? AND review_id=? AND finding_id=?),0)
+      WHERE EXISTS(SELECT 1 FROM scheduled_review_grant WHERE id=? AND active=1 AND expires_at>? AND draft_digest=?)
       AND NOT EXISTS(SELECT 1 FROM proposal p WHERE p.repository_id=? AND p.status IN ('publishing','open'))
       AND NOT EXISTS(SELECT 1 FROM proposal prior WHERE prior.repository_id=? AND prior.hosted_review_id IS NOT NULL
         AND prior.engine_id=? AND prior.status IN ('rejected','closed','merged'))
-      AND NOT EXISTS(SELECT 1 FROM finding_decision d WHERE d.repository_id=? AND d.finding_id=? AND d.decision!='reopen' AND (d.expires_at IS NULL OR d.expires_at>?))`,
+      AND ${findingIsOpen}`,
       proposalId,
       repo.workspace_id,
       repo.id,
@@ -191,15 +193,14 @@ export async function queueScheduledDraft(
       JSON.stringify([finding.id]),
       grant.approved_by,
       run.writer_until,
+      repo.workspace_id,repo.id,review.id,finding.id,
       grant.id,
       Date.now(),
       grant.draft_digest,
       repo.id,
       repo.id,
       finding.id,
-      repo.id,
-      finding.id,
-      now(),
+      repo.workspace_id, repo.id, review.id, finding.id,
     ),
     sql(
       env.DB,

@@ -1,3 +1,4 @@
+import { dismissedFinding, proposalFindingOpen, proposalDispositionRevision } from './review-dispositions'
 import { draftPolicy, liveDraftGrant } from './scheduled-drafts'
 import { allowedProposal, hasAuthoring } from "./authoring";
 import { authorizeRepo } from "./access";
@@ -96,11 +97,19 @@ export async function publish(env: Bindings, id: string) {
   const target = async () => {
     if (p.writer_until && p.writer_until < Date.now()) throw stale();
     await check();
-    if (
-      (await headSha(git, repo.full_name, repo.default_branch)) !==
-      p.expected_head_sha
-    )
-      throw stale();
+    if ((await headSha(git, repo.full_name, repo.default_branch)) !== p.expected_head_sha) throw stale();
+    if (p.hosted_review_id) {
+      const current = Date.now();
+      const receipt = await sql(env.DB,
+        `SELECT (proposal.review_disposition_revision=${proposalDispositionRevision} AND ${proposalFindingOpen}) AS open
+        FROM proposal JOIN hosted_review h ON (h.workspace_id,h.repository_id,h.id,h.run_id)=(proposal.workspace_id,proposal.repository_id,proposal.hosted_review_id,proposal.run_id)
+        JOIN run a ON (a.workspace_id,a.repository_id,a.id,a.generation)=(h.workspace_id,h.repository_id,h.run_id,h.generation)
+        WHERE proposal.id=? AND proposal.revision=? AND proposal.status='publishing' AND h.state='completed'
+        AND h.generation=? AND h.head_sha=? AND h.policy_digest=? AND h.findings_json IS NOT NULL AND a.artifact_key IS NOT NULL AND h.expires_at>? AND a.expires_at>?`,
+        p.id,p.revision,repo.generation,p.expected_head_sha,p.policy_digest,current,current).first<{open:number}>();
+      if (!receipt) throw stale();
+      if (!receipt.open) throw dismissedFinding();
+    }
   };
   const record = async (pr: PullRequest) => {
     // An already-open managed PR may have human commits. Keep its URL and never refresh its branch.
@@ -244,10 +253,8 @@ export async function publish(env: Bindings, id: string) {
   }
   let created: PullRequest;
   try {
-    if (p.scheduled_draft_grant) {
-      await requireDraftSlot();
-      await target();
-    }
+    if (p.scheduled_draft_grant) await requireDraftSlot();
+    if (p.hosted_review_id) await target();
     created = await git<PullRequest>(root + "/pulls", "POST", {
       title,
       head: branch,

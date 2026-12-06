@@ -426,7 +426,7 @@ function WorkspaceShell({
                 ) : view === 'sites' ? (
                   <DocumentationSources workspace={w} />
                 ) : view === 'findings' ? (
-                  <FindingsInbox workspace={w.id} repoLink={(id,t)=>go('repos',id,t)} />
+                  <FindingsInbox key={w.id} path={wsPath(w.id)+'/findings'} repoLink={(id,t)=>go('repos',id,t)} />
                 ) : view === 'activity' ? (
                   <Activity workspace={w} />
                 ) : view === 'usage' ? (

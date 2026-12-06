@@ -1,6 +1,6 @@
 # Work through findings
 
-Open **Findings** in the workspace to see results across repositories you can read. Open a result to inspect its repository, assessment and evidence. Workspace membership alone does not grant access to every private repository.
+Open **Findings** in the workspace for open AI findings and repository checks across the repositories you can read. For one repository, open **Reviews → Findings**. Both inboxes show the same open findings and link to the same evidence.
 
 ## Read the evidence
 
@@ -14,6 +14,7 @@ Read the full section before accepting wording. Consider audience, prerequisites
 
 [Publish a correction](./publishing) when the evidence supports an edit.
 
+If an AI suggestion is incorrect or has already been addressed, a repository maintainer can dismiss it in the review result. Dismissal removes it from both open inboxes and prevents preparing a patch from the finding. If its patch was approved or queued, dismissal cancels that approval. Restore the finding from the original review to return it to the inbox while its evidence is current. Publishing the patch then requires fresh approval. A pull request that is already open remains on GitHub.
 
 ## Review history
 

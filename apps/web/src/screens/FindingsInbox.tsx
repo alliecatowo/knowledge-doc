@@ -1,6 +1,6 @@
 import { useEffect, useReducer, useState } from 'react'
 import { ArrowUpRight, BookOpen, Search } from 'lucide-react'
-import { api, date, human, wsPath, type Model } from '../lib/api'
+import { api, date, human, type Model } from '../lib/api'
 import { Link } from '../lib/nav'
 import { Badge, Empty, Fault, Loading } from '../components/common'
 import './review.css'
@@ -14,8 +14,8 @@ export function evidenceLink(repository:string, sha:string, path:string, locator
     '/' + path.split('/').map(encode).join('/') + (/^L\d+(?:-L\d+)?$/.test(locator) ? '#' + locator : '')
 }
 
-export function FindingsInbox({workspace, repoLink}: {workspace:string; repoLink:(id:string, tab:string)=>string}) {
-  const [page, setPage] = useState<{workspace:string; data:Item[]; repositories:Page['repositories']; done:boolean}>()
+export function FindingsInbox({path, repository = false, repoLink}: {path:string; repository?:boolean; repoLink:(id:string, tab:string)=>string}) {
+  const [page, setPage] = useState<{path:string; data:Item[]; repositories:Page['repositories']; done:boolean}>()
   const [problem, setProblem] = useState<Error>(), [attempt, refresh] = useReducer(n=>n+1, 0)
   const [origin, setOrigin] = useState('all'), [query, setQuery] = useState('')
   useEffect(() => {
@@ -24,7 +24,6 @@ export function FindingsInbox({workspace, repoLink}: {workspace:string; repoLink
       current?.abort()
       const controller = new AbortController()
       current = controller
-      const path = wsPath(workspace)+'/findings'
       let cursor:string|null=null
       const seen = new Set<string>(), data:Item[] = [], repositories:Page['repositories'] = []
       setPage(undefined)
@@ -38,7 +37,7 @@ export function FindingsInbox({workspace, repoLink}: {workspace:string; repoLink
           cursor=batch.next_cursor
           if (cursor && seen.has(cursor)) throw new Error('The list changed during loading. Refresh the inbox.')
           if (cursor) seen.add(cursor)
-          setPage({workspace, data:[...data], repositories:[...repositories], done:!cursor})
+          setPage({path, data:[...data], repositories:[...repositories], done:!cursor})
         } while(cursor)
       } catch(e) {
         if (!controller.signal.aborted) {setPage(undefined);setProblem(e instanceof Error ? e : new Error('Could not load findings.'))}
@@ -48,34 +47,39 @@ export function FindingsInbox({workspace, repoLink}: {workspace:string; repoLink
     const visible = () => {if(!document.hidden) void read()}
     document.addEventListener('visibilitychange', visible)
     return () => {current?.abort();document.removeEventListener('visibilitychange', visible)}
-  }, [workspace,attempt])
+  }, [path,attempt])
   if (problem) return <Fault error={problem} retry={refresh}/>
-  if (!page || page.workspace !== workspace) return <Loading>Reading your repositories’ assessments…</Loading>
+  if (!page || page.path !== path) return <Loading>Loading findings…</Loading>
   const items = page.data.filter(f => (origin === 'all' || (origin==='ai'?f.origin!=='deterministic':f.origin === origin)) &&
     (f.summary+' '+f.repository_name+' '+f.evidence.map(e=>e.path).join(' ')).toLowerCase().includes(query.trim().toLowerCase()))
     .sort((a,b)=>b.created_at.localeCompare(a.created_at) || a.id.localeCompare(b.id))
   const waiting = page.repositories.filter(r=>r.incomplete || !['pass','warn','fail'].includes(r.assessment))
-  return <section className="findings-inbox" aria-label="Documentation findings">
+  return <section className={repository ? "findings-inbox review-page" : "findings-inbox"} aria-label="Documentation findings">
+    {repository && <header className="review-heading"><h2>Findings</h2></header>}
     <div className="inbox-filters">
-      <label>Source<select value={origin} onChange={event => setOrigin(event.target.value)}>
-        <option value="all">All sources</option><option value="deterministic">Repository checks</option><option value="ai">AI reviews</option>
-      </select></label>
+      <fieldset className="inbox-source">
+        <legend>Source</legend>
+        <div>{[['all','All'], ['deterministic','Repository checks'], ['ai','AI reviews']].map(([value,label]) =>
+          <label key={value}><input type="radio" name="finding-source" value={value} checked={origin === value}
+            onChange={() => setOrigin(value)}/><span>{label}</span></label>
+        )}</div>
+      </fieldset>
       <label><span><Search size={14} aria-hidden /> Search findings</span>
-        <input value={query} onChange={event => setQuery(event.target.value)} placeholder="Finding, repository or file"/>
+        <input value={query} onChange={event => setQuery(event.target.value)} placeholder={repository ? 'Finding or file' : 'Finding, repository or file'}/>
       </label>
       <button className="text-link" onClick={refresh}>Refresh findings</button>
     </div>
-    <p className="help" role="status">{items.length} {items.length === 1 ? 'finding' : 'findings'} across {page.repositories.length} {page.repositories.length === 1 ? 'repository' : 'repositories'}{!page.done && ' · Loading more repositories…'}</p>
+    {(items.length > 0 || !page.done) && <p className="help" role="status">{items.length} {items.length === 1 ? 'finding' : 'findings'}{!repository && <> across {page.repositories.length} {page.repositories.length === 1 ? 'repository' : 'repositories'}</>}{!page.done && ' · Loading more…'}</p>}
     {items.length > 0 && <ul className="findings-list">{items.map(f => {
       const deterministic = f.origin === 'deterministic'
       const details = repoLink(f.repository_id, deterministic ? 'findings' : 'ai') +
-        (deterministic ? '&finding=' + encodeURIComponent(f.id) + '&run=' + encodeURIComponent(f.run_id) : f.review_id ? '&review=' + encodeURIComponent(f.review_id) : '')
+        (deterministic ? '&finding=' + encodeURIComponent(f.id) + '&run=' + encodeURIComponent(f.run_id) : f.review_id ? '&review=' + encodeURIComponent(f.review_id) + '#finding-' + encodeURIComponent(f.id) : '')
       return <li key={f.repository_id+'/'+(f.review_id ?? f.run_id)+'/'+f.origin+'/'+f.id}>
         <details className="finding-disclosure">
           <summary>
             <div>
               <strong>{f.summary}</strong>
-              <small>{f.repository_name} · {deterministic ? 'Repository check' : f.origin === 'hosted_ai' ? 'Included AI' : 'Your provider'}</small>
+              <small>{!repository && f.repository_name + ' · '}{deterministic ? 'Repository check' : f.origin === 'hosted_ai' ? 'Included AI' : 'Your provider'}{!deterministic && f.evidence[0]?.path && <> · <span>{f.evidence[0].path}</span></>}</small>
             </div>
             <div className="inbox-meta">
               {f.severity && <Badge value={f.severity} />}
@@ -94,9 +98,10 @@ export function FindingsInbox({workspace, repoLink}: {workspace:string; repoLink
       </li>
     })}</ul>}
     {!items.length && page.done && <Empty title={page.data.length ? 'No findings match your filter' : 'No current findings'}>
-      {page.data.length ? 'Change the source or search terms to see more findings.' : 'A completed assessment or an AI review adds findings here when it identifies documentation to review.'}
+      {page.data.length ? 'Change the source or search terms to see more findings.' : 'Completed checks and AI reviews appear here when they find an issue.'}
     </Empty>}
-    {waiting.length>0 && <details className="inbox-coverage"><summary>Coverage and pending assessments ({waiting.length})</summary>
+    {repository && waiting.length > 0 && <Link className="text-link" href={repoLink(waiting[0].id,'runs')}>View assessment coverage</Link>}
+    {!repository && waiting.length>0 && <details className="inbox-coverage"><summary>Coverage and pending assessments ({waiting.length})</summary>
       <ul>{waiting.map(r=><li key={r.id}><Link href={repoLink(r.id,'runs')}>{r.full_name}</Link> · {human(r.assessment)}{r.incomplete && ' · Part of the configured scope was unavailable.'}</li>)}</ul></details>}
   </section>
 }

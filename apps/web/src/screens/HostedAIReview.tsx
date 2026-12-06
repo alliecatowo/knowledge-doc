@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, ArrowUpRight, ChevronRight, FileCheck2, Plus } from 'lucide-react'
 import { api, date, useResource, type Model } from '../lib/api'
 import { Link, navigate, useRoute } from '../lib/nav'
@@ -36,11 +37,56 @@ function ReviewHistory({base, historyLink, canStart}: {base: string; historyLink
   </section>
 }
 
-function ReviewResult({base, id, repository, historyLink, proposalsLink, admin}: {
-  base: string; id: string; repository: string; historyLink: string; proposalsLink: string; admin: boolean
+function ReviewFinding({finding: f, review, repository, base, proposalsLink, canMaintain, canPrepare, refresh}: {
+  finding: Model<'HostedFinding'>; review: Model<'HostedReview'>; repository: string; base: string; proposalsLink: string
+  canMaintain: boolean; canPrepare: boolean; refresh: () => void
+}) {
+  const action = useAction()
+  const heading = useRef<HTMLHeadingElement>(null)
+  const hash = useRoute().hash
+  const anchor = 'finding-' + f.id
+  useEffect(() => {
+    if (hash !== '#' + encodeURIComponent(anchor)) return
+    heading.current?.focus({preventScroll: true})
+    heading.current?.scrollIntoView({block:'center'})
+  }, [hash, anchor])
+  const [updated, setUpdated] = useState<typeof f.disposition>()
+  const saved = f.disposition ?? {status:'open', revision:0}
+  const disposition = updated && updated.revision > saved.revision ? updated : saved
+  const dismissed = disposition.status === 'dismissed'
+  const path = base + '/inference/reviews/' + encodeURIComponent(review.id) + '/findings/' + encodeURIComponent(f.id)
+  return <article className="review-finding" aria-labelledby={anchor}>
+    <p className="review-kind">{f.kind === 'editorial_question' ? 'Editorial question' : 'Suggested edit'}{dismissed && ' · Dismissed'}</p>
+    <h3 tabIndex={-1} ref={heading} id={anchor}>{f.summary}</h3><p>{f.recommendation}</p>
+    {f.replacement && <dl className="review-change">{f.original && <><dt>Current wording</dt><dd>{f.original}</dd></>}<dt>Suggested wording</dt><dd>{f.replacement}</dd></dl>}
+    <ul className="review-citations" aria-label="Cited passages">{[f.documentation, f.source]
+      .filter((item, i, both) => i === 0 || item.path !== both[0].path || item.line !== both[0].line)
+      .map(item => <li key={item.path + '/' + item.line}><a href={evidenceLink(repository, review.head_sha, item.path, 'L' + item.line)} target="_blank" rel="noreferrer">
+        {item.path} · L{item.line}<ArrowUpRight size={13}/></a></li>)}</ul>
+    {!dismissed && f.can_prepare_patch === false && f.kind === 'supported_edit' && <p className="help">Open the cited page on GitHub to edit this passage.</p>}
+    {canMaintain && <div className="button-row">
+      {canPrepare && !dismissed && f.can_prepare_patch !== false && f.kind === 'supported_edit' && f.original && f.replacement &&
+        <Button variant="outline" disabled={action.pending} onClick={() => void action.execute(async () => {
+          const prepared = await api<Model<'Proposal'>>(path + '/proposal',
+            {method:'POST', body:{run_id:review.run_id, expected_head_sha:review.head_sha}})
+          navigate(proposalsLink + '&proposal=' + encodeURIComponent(prepared.id))
+        })}>Prepare patch</Button>}
+      <Button variant="outline" disabled={action.pending} onClick={() => void action.execute(async () => {
+        try {
+          const changed = await api<NonNullable<typeof f.disposition>>(path + '/disposition',
+            {method:'PUT', revision:disposition.revision, body:{status:dismissed ? 'open' : 'dismissed'}})
+          setUpdated(changed)
+          return changed.status === 'dismissed' ? 'Finding dismissed.' : 'Finding restored.'
+        } finally { refresh() }
+      })}>{dismissed ? 'Restore finding' : 'Dismiss finding'}</Button>
+    </div>}{action.feedback}
+  </article>
+}
+
+function ReviewResult({base, id, repository, historyLink, proposalsLink, canMaintain, canPrepare}: {
+  base: string; id: string; repository: string; historyLink: string; proposalsLink: string; canMaintain: boolean; canPrepare: boolean
 }) {
   const result = useResource<Model<'HostedReview'>>(base + '/inference/hosted/history/' + encodeURIComponent(id))
-  const proposal = useAction()
   const review = result.data
   return <section className="review-page"><Link className="back" href={historyLink}><ArrowLeft size={14}/>Reviews</Link>
     {result.error ? <Fault error={result.error} retry={result.refresh}/> : !review ? <Loading>Loading review…</Loading> : <>
@@ -48,31 +94,18 @@ function ReviewResult({base, id, repository, historyLink, proposalsLink, admin}:
         <p><time dateTime={review.created_at}>{date(review.created_at)}</time> · <code>{review.head_sha.slice(0, 8)}</code></p></div>
         <span className="review-total">{findingCount(review.findings.length)}</span></header>
       {review.findings.length === 0 && <div className="review-empty"><FileCheck2 size={28} aria-hidden/><h3>No findings</h3><p>The agent found no changes to suggest in the passages it reviewed.</p></div>}
-      {review.findings.map(f => <article className="review-finding" key={f.id}>
-        <p className="review-kind">{f.kind === 'editorial_question' ? 'Editorial question' : 'Suggested edit'}</p><h3>{f.summary}</h3><p>{f.recommendation}</p>
-        {f.replacement && <dl className="review-change">{f.original && <><dt>Current wording</dt><dd>{f.original}</dd></>}<dt>Suggested wording</dt><dd>{f.replacement}</dd></dl>}
-        <ul className="review-citations" aria-label="Cited passages">{[f.documentation, f.source]
-          .filter((item, i, both) => i === 0 || item.path !== both[0].path || item.line !== both[0].line)
-          .map(item => <li key={item.path + '/' + item.line}><a href={evidenceLink(repository, review.head_sha, item.path, 'L' + item.line)} target="_blank" rel="noreferrer">
-            {item.path} · L{item.line}<ArrowUpRight size={13}/></a></li>)}</ul>
-        {f.can_prepare_patch === false && f.kind === 'supported_edit' && <p className="help">Open the cited page on GitHub to edit this passage.</p>}
-        {admin && f.can_prepare_patch !== false && f.kind === 'supported_edit' && f.original && f.replacement &&
-          <Button variant="outline" disabled={proposal.pending} onClick={() => void proposal.execute(async () => {
-            const prepared = await api<Model<'Proposal'>>(base + '/inference/reviews/' + encodeURIComponent(id) + '/findings/' + encodeURIComponent(f.id) + '/proposal',
-              {method: 'POST', body: {run_id: review.run_id, expected_head_sha: review.head_sha}})
-            navigate(proposalsLink + '&proposal=' + encodeURIComponent(prepared.id))
-          })}>Prepare patch</Button>}
-      </article>)}{proposal.feedback}
+      {review.findings.map(f => <ReviewFinding key={review.id + '/' + f.id} finding={f} review={review} repository={repository}
+        base={base} proposalsLink={proposalsLink} canMaintain={canMaintain} canPrepare={canPrepare} refresh={result.refresh}/>)}
       <footer className="review-receipt">{modelNames[review.model_id]} · {review.billing_mode === 'byok' ?
         providerCost(review.cost_micro_usd) + ' estimated provider charge' : review.units + (review.units === 1 ? ' included credit' : ' included credits')}</footer>
     </>}
   </section>
 }
 
-export function HostedAIReview({base, repository, historyLink, proposalsLink, admin, canStart}: {
-  base: string; repository: string; historyLink: string; proposalsLink: string; admin: boolean; canStart: boolean
+export function HostedAIReview({base, repository, historyLink, proposalsLink, canMaintain, canPrepare, canStart}: {
+  base: string; repository: string; historyLink: string; proposalsLink: string; canMaintain: boolean; canPrepare: boolean; canStart: boolean
 }) {
   const id = useRoute().searchParams.get('review')
-  return id ? <ReviewResult base={base} id={id} repository={repository} historyLink={historyLink} proposalsLink={proposalsLink} admin={admin}/> :
+  return id ? <ReviewResult base={base} id={id} repository={repository} historyLink={historyLink} proposalsLink={proposalsLink} canMaintain={canMaintain} canPrepare={canPrepare}/> :
     <ReviewHistory base={base} historyLink={historyLink} canStart={canStart}/>
 }

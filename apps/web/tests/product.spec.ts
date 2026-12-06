@@ -225,9 +225,11 @@ test('sign-in returns a shared review to its repository and drops unrelated para
     return route.fulfill({json:{url:'https://github.com/login/oauth/authorize'}})
   })
   await page.route('https://github.com/login/oauth/authorize', route => route.fulfill({body:'GitHub authorization'}))
-  await page.goto('/workspace?' + params + '&unrelated=discard')
+  const anchor = '#finding-' + 'a'.repeat(64)
+  await page.goto('/workspace?' + params + '&unrelated=discard' + anchor)
   await page.getByRole('button',{name:'Continue with GitHub'}).click()
   expect(new URL(callback!).searchParams.toString()).toBe(params.toString())
+  expect(new URL(callback!).hash).toBe(anchor)
 })
 
 for (const [route, theme] of [
@@ -551,7 +553,7 @@ async function reviewAccount(page: Page) {
     submissions.push({path: new URL(route.request().url()).pathname, body: route.request().postDataJSON()})
     return route.fulfill({json: review})
   })
-  return {requests, submissions}
+  return {requests, submissions, review}
 }
 
 for (const width of [320, 1440]) {
@@ -609,6 +611,99 @@ test('an undelivered included review can gather fresh passages without resending
   await expect.poll(() => assessments).toBe(1)
   expect(dispatches).toBe(1)
 })
+
+for (const width of [320, 1440]) {
+  test('repository findings link to each source and preserve disposition at ' + width + 'px', async ({page}) => {
+    const {review} = await reviewAccount(page)
+    await page.setViewportSize({width, height:850})
+    await page.route('**/api/v1/workspaces/*/repos', route => route.fulfill({json:{data:[{
+      id:repo, github_repo_id:'1054', full_name:'example/library', visibility:'private', default_branch:'main',
+      active:true, status:'active', revision:0, can_maintain:true, can_administer:false,
+    }],next_cursor:null}}))
+    const ai = review.findings[0]
+    const second = {...ai, id:'finding-2', summary:'Clarify the final setup instruction'}
+    let disposition = {status:'open', revision:0}
+    const check = {id:'check-1', repository_id:repo, repository_name:'example/library', run_id:'assessment-1',
+      created_at:review.created_at, origin:'deterministic', status:'verified_drift', severity:'medium',
+      summary:'Repair the installation link', detail:'The target moved.', rule:'docs.links', evidence:[]}
+    const guidePath = 'guides/onboarding/first-repository-configuration-and-installation.md'
+    const inboxItem = {...check, evidence:[{path:guidePath,locator:'L14',commit_sha:review.head_sha}], id:second.id, review_id:review.id, origin:'hosted_ai', severity:null,
+      summary:second.summary, detail:second.recommendation}
+    const workspaceRequests: string[] = []
+    page.on('request', req => {if(req.url().endsWith('/workspaces/'+workspace+'/findings')) workspaceRequests.push(req.url())})
+    await page.route('**/repos/'+repo+'/inbox', route => route.fulfill({json:{
+      data:disposition.status === 'open' ? [check,inboxItem] : [check],
+      repositories:[{id:repo,full_name:'example/library',assessment:'warn',incomplete:false}],next_cursor:null,
+    }}))
+    await page.route('**/hosted/history/review-1', route => route.fulfill({json:{...review,findings:[ai,{...second,disposition,
+      can_prepare_patch:disposition.status==='open'}]}}))
+    await page.route('**/reviews/review-1/findings/finding-2/disposition', route => {
+      expect(route.request().method()).toBe('PUT')
+      expect(route.request().headers()['if-match']).toBe('"'+disposition.revision+'"')
+      const next = disposition.status==='open' ? 'dismissed' : 'open'
+      expect(route.request().postDataJSON()).toEqual({status:next})
+      disposition = {status:next, revision:disposition.revision+1}
+      return route.fulfill({json:disposition})
+    })
+    await page.route('**/findings/check-1?run_id=assessment-1', route => route.fulfill({json:{
+      ...check, doc_kind:'how_to', evidence_ids:[], rule_id:'docs.links', source_mode:'handwritten', confidence_basis:check.detail,
+    }}))
+    const path = reviewsUrl.replace('tab=ai','tab=findings')
+    await page.goto(path)
+    const inbox = page.getByRole('region',{name:'Documentation findings'})
+    await expect(inbox.getByRole('status')).toHaveText('2 findings')
+    await expect(inbox.locator('summary').filter({hasText:second.summary}).getByText(guidePath,{exact:true})).toBeVisible()
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    await inbox.locator('summary').filter({hasText:check.summary}).press('Enter')
+    await inbox.getByRole('link',{name:'Review finding'}).click()
+    await expect(page.getByRole('dialog').getByRole('heading',{name:check.summary})).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(page).toHaveURL(/tab=findings$/)
+    const sources = inbox.getByRole('group',{name:'Source'})
+    await expect(sources.getByRole('radio',{name:'All',exact:true})).toBeChecked()
+    await sources.getByRole('radio',{name:'All',exact:true}).press('ArrowRight')
+    await expect(sources.getByRole('radio',{name:'Repository checks'})).toBeChecked()
+    await expect(inbox.getByText(check.summary)).toBeVisible()
+    await expect(inbox.getByText(second.summary)).toHaveCount(0)
+    await sources.getByRole('radio',{name:'Repository checks'}).press('ArrowRight')
+    await expect(sources.getByRole('radio',{name:'AI reviews'})).toBeChecked()
+    await expect(inbox.getByRole('status')).toHaveText('1 finding')
+    await inbox.locator('summary').filter({hasText:second.summary}).press('Enter')
+    const resultLink = inbox.getByRole('link',{name:'Open AI review'})
+    await expect(resultLink).toHaveAttribute('href', /tab=ai&review=review-1#finding-finding-2$/)
+    await resultLink.click()
+    const target = page.getByRole('article',{name:second.summary})
+    await expect(target.getByRole('heading')).toBeFocused()
+    await expect(target.getByRole('button',{name:'Prepare patch'})).toBeVisible()
+    await target.getByRole('button',{name:'Dismiss finding'}).click()
+    await expect(target.getByRole('status')).toHaveText('Finding dismissed.')
+    await expect(target.getByRole('button',{name:'Prepare patch'})).toHaveCount(0)
+    await page.getByRole('navigation',{name:'Reviews pages'}).getByRole('link',{name:'Findings'}).click()
+    await expect(inbox.getByRole('status')).toHaveText('1 finding')
+    await expect(inbox.getByText(second.summary)).toHaveCount(0)
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    await page.goBack()
+    await expect(target.getByText(/Dismissed/)).toBeVisible()
+    await target.getByRole('button',{name:'Restore finding'}).click()
+    await expect(target.getByRole('status')).toHaveText('Finding restored.')
+    await expect(target.getByRole('button',{name:'Prepare patch'})).toBeVisible()
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    await page.route('**/reviews/review-1/findings/finding-2/proposal', route => {
+      expect(route.request().postDataJSON()).toEqual({run_id:review.run_id,expected_head_sha:review.head_sha})
+      return route.fulfill({json:{id:'proposal-2'}})
+    })
+    await page.route('**/proposals/proposal-2', route => route.fulfill({json:{
+      id:'proposal-2', mode:'maintenance', status:'proposed', file_count:1, expected_head_sha:review.head_sha, summary:'Apply the setup correction',
+    }}))
+    await page.route('**/proposals/proposal-2/patch', route => route.fulfill({contentType:'text/plain',body:'+Apply the correction.'}))
+    await target.getByRole('button',{name:'Prepare patch'}).click()
+    await expect(page.getByRole('dialog').getByRole('heading',{name:'Apply the setup correction'})).toBeVisible()
+    await page.goto(path)
+    await expect(inbox.getByRole('status')).toHaveText('2 findings')
+    expect(workspaceRequests).toEqual([])
+  })
+}
 
 test('repository overview opens its latest readable review', async ({page}) => {
   await reviewAccount(page)
@@ -682,6 +777,7 @@ test('repository review actions follow the repository grant and current state', 
   await page.getByRole('link',{name:/Getting started.*1 finding/}).click()
   await expect(page.getByRole('heading',{name:'Two guides disagree about the first repository'})).toBeVisible()
   await expect(page.getByRole('button',{name:'Prepare patch'})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'Dismiss finding'})).toHaveCount(0)
   await page.goto(path+'&tab=ai&action=new')
   await expect(page.getByText('Ask a repository administrator to start a review.')).toBeVisible()
   await page.goto(path+'&tab=review-settings')

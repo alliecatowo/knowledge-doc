@@ -1,3 +1,4 @@
+import { initialDisposition, receiptDispositions, type ReviewDisposition } from './review-dispositions'
 import { allowPolicy, hostedEnabled as enabled, repositoryReviewDefaults, updateReviewDefaults, verifyReviewDefaults } from './review-defaults'
 import { page, slicePage } from './pagination'
 import { draftDisclosure, draftPolicy, draftQualification, queueScheduledDraft } from './scheduled-drafts'
@@ -30,7 +31,7 @@ import {
   type NativeModel,
 } from './reader-providers'
 import { readBudget, reserveUsage, settleUsage } from './metering'
-import { findRun, getArtifact } from './runs'
+import { currentAssessment, findRun, getArtifact } from './runs'
 import { headSha, snapshots } from './snapshot'
 import {
   audit,
@@ -68,6 +69,7 @@ const conflict = () =>
 type Provider = 'cloudflare' | NativeModel['id']
 type ModelId = NativeModel['id'] | HostedModel['id']
 type Receipt = {
+  dispositions_json?: string
   provider: Provider
   cost_micro_usd: number
   reader_task: ReaderTask
@@ -94,12 +96,17 @@ export type HostedReview = {
   status: 'completed'
   created_at: string
   units: number
-  findings: HostedFinding[]
+  findings: (ReturnType<typeof presentFinding> & {disposition: ReviewDisposition})[]
+}
+function presentReviewFinding(finding: HostedFinding, disposition: ReviewDisposition = initialDisposition) {
+  const result = presentFinding(finding)
+  return {...result, disposition, can_prepare_patch: result.can_prepare_patch && disposition.status === 'open'}
 }
 function reviewFields(row: Receipt): HostedReview {
   if (row.provider === 'cloudflare' && ['failed','uncertain'].includes(row.state))
     throw new Fault(503, 'REVIEW_UNDELIVERED', 'This attempt did not return a verified review. It used no included credit. Gather fresh passages to try again.')
   if (row.state !== 'completed' || !row.findings_json) throw conflict()
+  const decisions = JSON.parse(row.dispositions_json ?? '{}') as Record<string,ReviewDisposition>
   return {
     provider: row.provider,
     cost_micro_usd: row.cost_micro_usd,
@@ -112,27 +119,33 @@ function reviewFields(row: Receipt): HostedReview {
     status: 'completed',
     created_at: row.created_at,
     units: row.provider === 'cloudflare' ? 1 : 0,
-    findings: (JSON.parse(row.findings_json) as HostedFinding[]).map(presentFinding),
+    findings: (JSON.parse(row.findings_json) as HostedFinding[]).map(f => presentReviewFinding(f, Object.hasOwn(decisions, f.id) ? decisions[f.id] : initialDisposition)),
   }
 }
+export type ReviewPosition = {created_at:string; id:string}
+const reviewPageSize = 12
+
 // Callers must already hold current repository read access. Join the immutable run and both tenant keys.
 export async function retainedInboxReviews(
   env: Bindings,
   repo: Repository,
   runId?: string,
   reviewId?: string,
+  page?: {before?:ReviewPosition},
 ) {
+  const before = page?.before
   const current = Date.now()
   const result = await sql(
     env.DB,
-    `SELECT h.*,min(h.expires_at,r.expires_at) AS source_expires FROM hosted_review h JOIN run r ON
+    `SELECT h.*,${receiptDispositions} AS dispositions_json,min(h.expires_at,r.expires_at) AS source_expires FROM hosted_review h JOIN run r ON
     (h.workspace_id,h.repository_id,h.run_id)=(r.workspace_id,r.repository_id,r.id)
     JOIN repository live ON (live.workspace_id,live.id,live.generation)=(h.workspace_id,h.repository_id,h.generation)
     WHERE h.workspace_id=? AND h.repository_id=? AND h.generation=? AND h.head_sha=? AND h.policy_digest=?
     AND live.source_sha=h.head_sha AND live.policy_digest=h.policy_digest AND live.state NOT IN ('revoked','deleting')
     AND h.state='completed' AND h.findings_json IS NOT NULL AND h.expires_at>? AND r.expires_at>? AND r.generation=h.generation
     AND r.artifact_key IS NOT NULL AND (? IS NULL OR h.run_id=?) AND (? IS NULL OR h.id=?)
-    ORDER BY h.created_at DESC,h.id DESC LIMIT 12`,
+    ${before ? "AND (h.created_at,h.id)<(?,?)" : ""}
+    ORDER BY h.created_at DESC,h.id DESC LIMIT ?`,
     repo.workspace_id,
     repo.id,
     repo.generation,
@@ -144,10 +157,17 @@ export async function retainedInboxReviews(
     runId ?? null,
     reviewId ?? null,
     reviewId ?? null,
+    ...(before ? [before.created_at, before.id] : []),
+    page ? reviewPageSize+1 : reviewPageSize,
   ).all<Receipt & {source_expires: number}>()
+  const retained = result.results.slice(0, reviewPageSize)
+  const last = retained.at(-1)
+  const next = result.results.length > reviewPageSize && last ? {created_at:last.created_at, id:last.id} : null
   return {
-    reviews: result.results.map(reviewFields),
-    expires: result.results.length ? Math.min(...result.results.map(row => row.source_expires)) : null,
+    reviews: retained.map(reviewFields),
+    expires: retained.length ? Math.min(...retained.map(row => row.source_expires)) : null,
+    sourceExpiry: new Map(retained.map(row=>[row.id,row.source_expires])),
+    next,
   }
 }
 export async function hostedInboxReviews(env: Bindings, repo: Repository, runId?: string): Promise<HostedReview[]> {
@@ -225,7 +245,7 @@ async function prior(
   context: string,
   request: string,
 ) {
-  const cols = 'SELECT * FROM hosted_review WHERE workspace_id=? AND repository_id=?'
+  const cols = `SELECT h.*,${receiptDispositions} AS dispositions_json FROM hosted_review h WHERE workspace_id=? AND repository_id=?`
   const exact = await sql(env.DB, cols + ' AND request_key=?', r.workspace_id, r.id, request).first<Receipt>()
   if (exact && (exact.run_id !== run || exact.model_id !== model || exact.context_digest !== context))
     throw new Fault(409, 'CONFLICT', 'This request key already identifies a different review.')
@@ -516,7 +536,7 @@ async function performReview(
         status: 'completed',
         created_at: time,
         units: native ? 0 : 1,
-        findings: findings.map(presentFinding),
+        findings: findings.map(f => presentReviewFinding(f)),
       } satisfies HostedReview,
       status: 201 as const,
     }
@@ -804,39 +824,13 @@ export async function scheduledHostedReview(env: Bindings, runId: string) {
   )
   await queueScheduledDraft(env,r,run,grant,result.review)
 }
-async function availableAssessment(env: Bindings, r: Repository) {
-  if (!r.source_sha || !r.policy_digest) return null
-  const candidates = await sql(
-    env.DB,
-    `SELECT * FROM run WHERE workspace_id=? AND repository_id=? AND generation=? AND mode='check'
-    AND status IN ('succeeded','incomplete') AND artifact_key IS NOT NULL AND expires_at>? ORDER BY completed_at DESC,created_at DESC,id DESC LIMIT 5`,
-    r.workspace_id,
-    r.id,
-    r.generation,
-    Date.now(),
-  ).all<Run>()
-  for (const run of candidates.results) {
-    try {
-      const artifact = await getArtifact(env, run)
-      if (
-        !artifact.policyComparisonOnly &&
-        artifact.report.head_sha === r.source_sha &&
-        artifact.report.policy_digest === r.policy_digest
-      )
-        return { id: run.id, policy: artifact.policy }
-    } catch (error) {
-      if (!(error instanceof Fault && error.status === 410)) throw error
-    }
-  }
-  return null
-}
 export function registerHostedInference(app: Hono<Service>) {
   registerSchedule(app)
   for (const method of ['get', 'put'] as const) {
     app[method](route + '/defaults', async (c) => {
       const r = await requireRepo(c, 'admin')
-      const [assessment, plan] = await Promise.all([availableAssessment(c.env, r), planId(c.env, r.workspace_id)])
-      const policy = assessment?.policy ?? null
+      const [assessment, plan] = await Promise.all([currentAssessment(c.env, r), planId(c.env, r.workspace_id)])
+      const policy = assessment?.artifact.policy ?? null
       return c.json(method === 'get'
         ? await repositoryReviewDefaults(c.env, r, policy, plan)
         : await updateReviewDefaults(c, r, policy, plan))
@@ -849,10 +843,10 @@ export function registerHostedInference(app: Hono<Service>) {
       planId(c.env, ws),
       readBudget(c.env, ws),
       hostedInboxReviews(c.env, r),
-      availableAssessment(c.env, r),
+      currentAssessment(c.env, r),
     ])
     return c.json({
-      assessment_run_id: assessment?.id ?? null,
+      assessment_run_id: assessment?.run.id ?? null,
       enabled: enabled(c.env),
       provider: 'cloudflare',
       plan_id: plan,

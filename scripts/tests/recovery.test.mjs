@@ -65,6 +65,8 @@ async function fixture(t) {
       INSERT INTO hosted_review(id,workspace_id,repository_id,run_id,actor_id,model_id,reader_task,generation,head_sha,policy_digest,context_digest,disclosure_digest,request_key,state,created_at,expires_at,findings_json,scheduled_ai_grant)
         SELECT 'review-'||repository_id,workspace_id,repository_id,id,'owner','llama','setup',0,'head','policy','context','disclosure','request','completed','fixture',9999999999999,'fixture-private-review-quote',scheduled_ai_grant FROM run;
       UPDATE hosted_review SET finding_count=1 WHERE state='completed';
+      INSERT INTO hosted_finding_disposition(workspace_id,repository_id,review_id,finding_id,status,revision,last_change)
+        SELECT workspace_id,repository_id,id,'fixture-finding','dismissed',1,'fixture-change' FROM hosted_review WHERE state='completed';
       UPDATE proposal SET hosted_review_id='review-'||repository_id;
       INSERT INTO hosted_review(id,workspace_id,repository_id,run_id,actor_id,model_id,provider,cost_micro_usd,credential_id,credential_revision,reader_task,generation,head_sha,policy_digest,context_digest,disclosure_digest,request_key,state,created_at,expires_at)
         SELECT 'dispatch-'||repository_id,workspace_id,repository_id,id,'owner','openai','openai',1000,'native-'||repository_id,1,'setup',0,'head','policy','context','disclosure','dispatch','dispatched','fixture',9999999999999 FROM run;
@@ -141,7 +143,7 @@ test('an old backup cannot serve purged evidence or resume queued effects after 
   assert.deepEqual(db.prepare('SELECT id,state FROM repository').all().map((r) => [r.id,r.state]), [['kept','paused']])
   assert.equal(db.prepare('SELECT count(*) n FROM inference_credential').get().n, 0)
   assert.equal(db.prepare('SELECT count(*) n FROM inference_consent').get().n, 0)
-  for (const table of ['reader_credential','repository_review_defaults','scheduled_review_grant','hosted_review','proposal','marketplace_delivery','marketplace_account']) {
+  for (const table of ['reader_credential','repository_review_defaults','scheduled_review_grant','hosted_finding_disposition','hosted_review','proposal','marketplace_delivery','marketplace_account']) {
     assert.equal(db.prepare('SELECT count(*) n FROM ' + table).get().n, 0, table)
   }
   assert.equal(db.prepare("SELECT status FROM usage_reservation WHERE effect_id='dispatch-kept'").get().status, 'reserved')

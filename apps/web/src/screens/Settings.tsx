@@ -134,7 +134,7 @@ export function Billing({
             </tbody>
           </table>
           <p className="help">
-            Usage shows hosted analysis units and model-provider costs separately from the subscription.
+            Usage shows included review credits and charges to your own model provider.
           </p>
         </>
       )}
@@ -172,7 +172,7 @@ export function Usage({ workspace }: { workspace: Model<'Workspace'> }) {
           <dl className="facts">
             {[
               ['Active repositories', used.data.active_repositories],
-              ['Hosted analysis units used', used.data.analysis_units_used],
+              ['Review credits used', used.data.analysis_units_used],
               [
                 'Model-provider spend' + (used.data.provider_cost_is_estimate ? ' (estimated)' : ''),
                 dollars(used.data.provider_cost_micro_usd),
@@ -197,7 +197,7 @@ export function Usage({ workspace }: { workspace: Model<'Workspace'> }) {
           <h2>{dollars(budget.data.limit_micro_usd)} limit</h2>
           <p>
             {dollars(budget.data.settled_micro_usd)} settled · {dollars(budget.data.reserved_micro_usd)}{' '}
-            reserved · {budget.data.analysis_units_remaining} hosted units remaining
+            reserved · {budget.data.analysis_units_remaining} review credits remaining
           </p>
           {uncertain.error && <Fault error={uncertain.error} retry={uncertain.refresh}/>}
           {uncertain.data?.data.map(entry=><p key={entry.id} className="notice">OpenAI review {entry.id.slice(0,12)} · {entry.state==='uncertain'?'Provider outcome unknown; the maximum remains reserved pending reconciliation.':'Dispatch recorded; awaiting provider confirmation.'}</p>)}
