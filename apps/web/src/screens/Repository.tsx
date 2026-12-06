@@ -340,14 +340,14 @@ export function Repository({
   useEffect(() => {
     if (tab === 'policy' && lastAssessment) refreshPolicy()
   }, [lastAssessment, tab, refreshPolicy])
-  async function check(stayOnReview=false) {
+  async function check() {
     const run = await api<Run>(base + '/runs', {
       method: 'POST',
       body: { mode: 'check', semantic: false, max_cost_micro_usd: 0, max_units: 1 },
     })
     runs.refresh()
-    if(!stayOnReview)navigate(href('runs'))
-    if (!stayOnReview) return 'Assessment ' + run.status + '.'
+    navigate(href('runs'))
+    return 'Assessment ' + run.status + '.'
   }
   async function toggle(active: boolean) {
     const digest=active?policy.data?.policy_digest:activation.data?.approved_policy_digest
@@ -409,8 +409,7 @@ export function Repository({
   if (newReview) return reviewable ? <>
     <NewReview base={base} repository={repo.full_name} historyLink={href('ai')} settingsLink={href('review-settings')} mapLink={href('map')}
       usageLink={['owner','admin'].includes(workspace.role) ? usageLink : undefined}
-      canStart={canStartReview} pending={!!pending || act.pending} onAssess={() => void act.execute(() => check(true))}
-      recent={runs.data?.data.find(run => run.mode === 'check' && ['succeeded', 'incomplete'].includes(run.status))?.id}/>
+      canStart={canStartReview}/>
     {act.feedback}
   </> : <section className="review-page">
     <Link className="back" href={href('ai')}><ArrowLeft size={15}/>View review history</Link>

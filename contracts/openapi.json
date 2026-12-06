@@ -8110,6 +8110,135 @@
         }
       }
     },
+    "/api/v1/workspaces/{workspaceId}/repos/{repoId}/inference/hosted/prepare": {
+      "post": {
+        "operationId": "prepareHostedReview",
+        "summary": "Prepare a current read-only assessment without invoking a model or writing to GitHub",
+        "x-required-capability": "repo.admin",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "repoId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostedReviewPreparationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Passages can be previewed for this revision.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostedReviewPreparation"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Preparing a read-only assessment. Repeat the request with the same expected head.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostedReviewPreparation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Capability or plan required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The requested commit is no longer the default-branch head.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unsupported input or policy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Capacity reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Provider unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workspaces/{workspaceId}/repos/{repoId}/inference/hosted/context": {
       "get": {
         "operationId": "getHostedReviewContext",
@@ -14051,6 +14180,53 @@
           "disclosure_digest",
           "reviews",
           "assessment_run_id"
+        ]
+      },
+      "HostedReviewPreparationRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "expected_head": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{40}$",
+            "description": "The selected revision. If the default branch changes, select the new revision."
+          },
+          "retry_run_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "An explicit request to prepare fresh evidence after this assessment reached its retry limit or produced an eligible undelivered review. Repeated requests reuse the same recovery."
+          }
+        },
+        "dependentRequired": {
+          "retry_run_id": [
+            "expected_head"
+          ]
+        }
+      },
+      "HostedReviewPreparation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "pending"
+            ]
+          },
+          "run_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "head_sha": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{40}$"
+          }
+        },
+        "required": [
+          "state",
+          "run_id",
+          "head_sha"
         ]
       },
       "HostedReviewContext": {

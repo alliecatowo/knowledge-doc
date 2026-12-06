@@ -531,6 +531,7 @@ async function reviewAccount(page: Page) {
     enabled: true, assessment_run_id: review.run_id, monthly_units: 20, remaining_units: 17,
     models: [{id: 'llama', label: 'Llama', units: 1, available: true}], disclosure: 'Approved excerpts go to Cloudflare.', disclosure_digest: 'included-terms',
   }}))
+  await page.route('**/inference/hosted/prepare', route => route.fulfill({json:{state:'ready',run_id:review.run_id,head_sha:review.head_sha}}))
   await page.route('**/inference/hosted/defaults', route => {
     if (route.request().method() === 'PUT') {
       expect(route.request().headers()['if-match']).toBe('"0"')
@@ -718,6 +719,9 @@ test('a stale guide link returns to the same page on the current branch and Navi
     return route.fulfill({json:{revision:current,pages:[path],total_pages:1,
       selected:{path,title:'Recovery guide',headings:[],links:[]}}})
   })
+  await page.route('**/hosted/prepare',route=>route.request().postDataJSON().expected_head===old
+    ? route.fulfill({status:409,json:{code:'STALE_REVISION',message:'The selected page revision is stale.'}})
+    : route.fallback())
   await page.route('**/hosted/context?**',route=>{
     const q=new URL(route.request().url()).searchParams
     if(q.get('page_revision')===old)return route.fulfill({status:409,json:{code:'STALE_REVISION',message:'This assessment is stale.'}})
@@ -745,6 +749,62 @@ test('a stale guide link returns to the same page on the current branch and Navi
   await expect(page.locator('summary').filter({hasText:'Review options'})).toContainText('Getting started')
   await expect(send).toBeEnabled()
   expect(new URL(page.url()).searchParams.get('page_revision')).toBe(current)
+  expect(submissions).toEqual([])
+})
+
+test('preparation retries, waits for current passages and never dispatches the review', async ({page})=>{
+  const {review,submissions}=await reviewAccount(page)
+  const path='docs/setup.md',head=review.head_sha
+  let attempts=0
+  const defaultReads:number[]=[]
+  await page.route('**/hosted/defaults',route=>{
+    defaultReads.push(attempts)
+    if(attempts<3)return route.fulfill({json:{model_id:'llama',revision:0,available:false,reason:'A repository assessment is required.'}})
+    return route.fallback()
+  })
+  await page.route('**/hosted/prepare',route=>{
+    expect(route.request().method()).toBe('POST')
+    expect(route.request().postDataJSON()).toEqual({expected_head:head})
+    attempts++
+    if(attempts===1)return route.fulfill({status:503,json:{code:'UNAVAILABLE',message:'Unable to prepare the review.'}})
+    return route.fulfill({json:{state:attempts===2?'pending':'ready',run_id:'current-run',head_sha:head}})
+  })
+  const contexts:string[]=[]
+  await page.route('**/hosted/context?**',route=>{
+    const run=new URL(route.request().url()).searchParams.get('run_id')!
+    contexts.push(run)
+    return route.fulfill({json:{run_id:run,head_sha:head,page_path:path,context_digest:'fresh-context',limitations:[],
+      excerpts:[{id:'d',kind:'documentation',path,line:1,excerpt:'Read this guide.'}]}})
+  })
+  await page.goto(reviewsUrl+'&action=new&'+new URLSearchParams({page_path:path,page_revision:head}))
+  await expect(page.getByRole('alert')).toContainText('Unable to prepare')
+  await page.getByRole('button',{name:'Retry'}).click()
+  await expect(page.getByText('Preparing review…')).toBeVisible()
+  expect(contexts).toEqual([])
+  await expect(page.getByRole('button',{name:'Run review',exact:true})).toBeEnabled()
+  expect(contexts).toEqual(['current-run'])
+  expect(submissions).toEqual([])
+  expect(attempts).toBe(3)
+  expect(defaultReads).toEqual([3])
+})
+
+test('repository preparation pins polling to the first commit until the user retries', async ({page})=>{
+  const {review,requests,submissions}=await reviewAccount(page)
+  const prior='a'.repeat(40), bodies:unknown[]=[]
+  await page.route('**/hosted/prepare',route=>{
+    bodies.push(route.request().postDataJSON())
+    if(bodies.length===1)return route.fulfill({status:202,json:{state:'pending',run_id:'prior',head_sha:prior}})
+    if(bodies.length===2)return route.fulfill({status:409,json:{code:'STALE_REVISION',message:'The branch changed during preparation.'}})
+    return route.fulfill({json:{state:'ready',run_id:review.run_id,head_sha:review.head_sha}})
+  })
+  await page.goto(reviewsUrl+'&action=new')
+  await expect(page.getByRole('alert')).toContainText('branch changed')
+  expect(bodies).toEqual([{}, {expected_head:prior}])
+  expect(requests).not.toContain('hosted/context')
+  await expect(page.getByRole('link',{name:'Open this page at its current revision'})).toHaveCount(0)
+  await page.getByRole('button',{name:'Retry'}).click()
+  await expect(page.getByRole('button',{name:'Run review',exact:true})).toBeEnabled()
+  expect(bodies).toEqual([{}, {expected_head:prior}, {}])
   expect(submissions).toEqual([])
 })
 
@@ -790,26 +850,29 @@ test('navigation results report the number of supplied links assessed', async ({
   await expect(page.getByText(/supplied links? assessed/)).toHaveCount(0)
 })
 
-test('fresh passages preserve review focus and require a new confirmation after an undelivered review', async ({page}) => {
+for (const failure of [
+  {status:503, code:'REVIEW_UNDELIVERED', message:'This attempt used no included credit.'},
+  {status:429, code:'ASSESSMENT_BUDGET_EXHAUSTED', message:'This assessment has reached its review limit.'},
+]) test('fresh passages preserve review focus and require a new confirmation after ' + failure.code, async ({page}) => {
   const {review} = await reviewAccount(page)
   let assessments = 0
   const dispatches: {run_id:string;reader_task:string;context_digest:string;consent:boolean;key:string}[] = []
   await page.route('**/inference/hosted/reviews', route => {
     dispatches.push({...route.request().postDataJSON(),key:route.request().headers()['idempotency-key']})
-    if (dispatches.length === 1) return route.fulfill({status:503, json:{code:'REVIEW_UNDELIVERED', message:'This attempt used no included credit.'}})
+    if (dispatches.length === 1) return route.fulfill({status:failure.status,json:{code:failure.code,message:failure.message}})
     return route.fulfill({status:201,json:review})
   })
-  await page.route('**/repos/*/runs', route => {
-    if (route.request().method() === 'POST') {
-      assessments++
-      return route.fulfill({status:202, json:{id:'fresh', status:'queued'}})
-    }
-    if (assessments) return route.fulfill({json:{data:[{id:'fresh',mode:'check',status:'succeeded'}],next_cursor:null}})
-    return route.fallback()
+  const preparationBodies:unknown[] = []
+  page.on('request',request=>{
+    if (request.method()==='POST' && new URL(request.url()).pathname.endsWith('/runs')) assessments++
   })
-  await page.route('**/inference/hosted', route => assessments ? route.fulfill({json:{
-    assessment_run_id:'fresh',remaining_units:17,models:[{id:'llama',units:1,available:true}],disclosure_digest:'included-terms',
-  }}) : route.fallback())
+  await page.route('**/hosted/prepare',route=>{
+    const body=route.request().postDataJSON()
+    preparationBodies.push(body)
+    if(preparationBodies.length===1)return route.fallback()
+    return route.fulfill({status:preparationBodies.length===2?202:200,json:{
+      state:preparationBodies.length===2?'pending':'ready',run_id:'fresh',head_sha:review.head_sha}})
+  })
   await page.route('**/inference/hosted/context?**', route => {
     const query=new URL(route.request().url()).searchParams
     const id=query.get('run_id'), task=query.get('reader_task')
@@ -823,13 +886,17 @@ test('fresh passages preserve review focus and require a new confirmation after 
   await page.locator('.review-evidence > summary').click()
   await expect(page.getByText('assessment-1-setup.md · L1')).toBeVisible()
   await run.click()
-  await expect(page.getByRole('alert')).toContainText('This attempt used no included credit.')
+  await expect(page.getByRole('alert')).toContainText(failure.message)
   await expect(run).toBeDisabled()
+  expect(preparationBodies).toEqual([{}])
   await page.getByRole('button', {name:'Gather fresh passages'}).click()
+  await expect(page.getByText('Preparing review…')).toBeVisible()
   await expect(page.locator('.review-evidence')).toContainText('fresh-setup.md')
   await expect(page.locator('summary').filter({hasText:'Review options'})).toContainText('Getting started')
   await expect(run).toBeEnabled()
-  expect(assessments).toBe(1)
+  expect(assessments).toBe(0)
+  const recovery={expected_head:review.head_sha,retry_run_id:review.run_id}
+  expect(preparationBodies).toEqual([{},recovery,recovery])
   expect(dispatches).toHaveLength(1)
   await run.click()
   await expect(page).toHaveURL(/&review=review-1$/)

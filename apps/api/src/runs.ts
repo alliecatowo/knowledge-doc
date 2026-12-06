@@ -24,6 +24,16 @@ import {
   type Proposal,
 } from "./types";
 
+// User idempotency keys must be printable ASCII; this namespace can only be assigned by the server.
+export const preparationPrefix = "\x01review-preparation/";
+export const preparationJobPrefix = "review-preparation:";
+export const preparationAuthority = `SELECT r.source_sha, r.policy_digest FROM repository r JOIN installation i ON (i.id,i.workspace_id)=(r.installation_id,r.workspace_id)
+  JOIN workspace w ON w.id=r.workspace_id JOIN repo_grant g ON (g.repository_id,g.workspace_id)=(r.id,w.id)
+  JOIN membership m ON (m.workspace_id,m.user_id)=(w.id,g.user_id)
+  WHERE (r.workspace_id,r.id,r.generation)=(?,?,?) AND m.user_id=? AND m.status='active'
+  AND m.role IN ('owner','admin') AND g.role='admin' AND r.state IN ('active','preview')
+  AND w.status='active' AND i.state='active' AND NOT EXISTS(SELECT 1 FROM deletion_tombstone WHERE workspace_id=w.id)`;
+
 export type Artifact = Assessment & {
   policy: Policy;
   hostedContext?: ReviewContext;
@@ -186,26 +196,29 @@ export async function currentAssessment(env: Bindings, r: Repository) {
   }
   return null
 }
-export async function assess(env: Bindings, runId: string) {
+export async function assess(env: Bindings, runId: string, preparationJob=false) {
   const run = await sql(
     env.DB,
     "SELECT * FROM run WHERE id=?",
     runId,
   ).first<Run>();
   if (!run || !["queued", "running"].includes(run.status)) return;
+  const prepareOnly = run.request_key.startsWith(preparationPrefix);
+  if (preparationJob && !prepareOnly) throw denied();
+  const permission = !prepareOnly && ["check", "pr_review"].includes(run.mode) ? "maintain" : "admin";
   const repo = await authorizeRepo(
     env,
     run.workspace_id,
     run.repository_id,
     run.actor_id,
-    ["check", "pr_review"].includes(run.mode) ? "maintain" : "admin",
+    permission,
   );
   await sql(
     env.DB,
     "UPDATE run SET status='running',revision=revision+1 WHERE id=? AND status='queued'",
     runId,
   ).run();
-  if (repo.generation !== run.generation) throw denied();
+  if (repo.generation !== run.generation || (prepareOnly && !["active","preview"].includes(repo.state))) throw denied();
   if (
     run.mode === "pr_review" &&
     (repo.state !== "active" || !repo.review_enabled)
@@ -233,14 +246,14 @@ export async function assess(env: Bindings, runId: string) {
   const assessment = await evaluate(snapshotsAtHead);
   if (["bootstrap", "source_docstrings"].includes(run.mode))
     await hasAuthoring(env, repo.workspace_id);
-  const authored = await author(
+  const authored = prepareOnly ? [] : await author(
     run,
     snapshotsAtHead.head,
     snapshotsAtHead.policy,
     assessment.report,
   );
   if (!["check", "pr_review"].includes(run.mode)) assessment.findings = [];
-  if (run.mode !== "check") assessment.proposals = [];
+  if (run.mode !== "check" || prepareOnly) assessment.proposals = [];
   const artifact: Artifact = {
     ...assessment,
     policy: snapshotsAtHead.policy,
@@ -263,20 +276,32 @@ export async function assess(env: Bindings, runId: string) {
     run.workspace_id,
     repo.id,
     run.actor_id,
-    ["check", "pr_review"].includes(run.mode) ? "maintain" : "admin",
+    permission,
   );
-  if (current.generation !== run.generation) throw denied();
+  if (current.generation !== run.generation || (prepareOnly && !["active","preview"].includes(current.state))) throw denied();
+  if (prepareOnly && current.default_branch !== repo.default_branch)
+    throw new Fault(409, "STALE_REVISION", "The default branch changed during preparation.");
   const expires = Date.now() + 86400000;
   await env.ARTIFACTS.put(artifactKey, JSON.stringify(artifact), {
     customMetadata: { expires: String(expires) },
   });
+  if (prepareOnly) {
+    try {
+      if (await headSha(git,repo.full_name,repo.default_branch)!==head) throw new Fault(409,"STALE_REVISION","A new commit superseded this preparation.");
+    } catch (error) {
+      await env.ARTIFACTS.delete(artifactKey);
+      throw error;
+    }
+  }
   const { report } = assessment;
+  const captureAuthority = prepareOnly ? ` AND EXISTS(${preparationAuthority}
+    AND (r.source_sha IS ? OR r.source_sha IS ?))` : "";
   const updates = [
     sql(
       env.DB,
       `UPDATE run SET status=?,revision=revision+1,quality_gate=?,evaluation_id=?,completed_at=?,expires_at=?,artifact_key=?,
       options_json=CASE WHEN mode='configuration' THEN NULL ELSE options_json END
-      WHERE id=? AND status='running' AND EXISTS(SELECT 1 FROM repository WHERE id=run.repository_id AND generation=run.generation AND state!='revoked') AND NOT EXISTS(SELECT 1 FROM deletion_tombstone WHERE workspace_id=run.workspace_id)`,
+      WHERE id=? AND status='running' AND EXISTS(SELECT 1 FROM repository WHERE id=run.repository_id AND generation=run.generation AND state!='revoked') AND NOT EXISTS(SELECT 1 FROM deletion_tombstone WHERE workspace_id=run.workspace_id)` + captureAuthority,
       report.completed ? "succeeded" : "incomplete",
       report.status,
       report.evaluation_id,
@@ -284,6 +309,7 @@ export async function assess(env: Bindings, runId: string) {
       expires,
       artifactKey,
       runId,
+      ...(prepareOnly ? [run.workspace_id, repo.id, run.generation, run.actor_id, repo.source_sha, head] : []),
     ),
     sql(
       env.DB,
@@ -367,7 +393,7 @@ export async function assess(env: Bindings, runId: string) {
         ? "dashboard"
         : null;
   if (
-    kind &&
+    !prepareOnly && kind &&
     current.state === "active" &&
     current.approved_policy_digest === report.policy_digest
   ) {
@@ -386,10 +412,11 @@ export async function assess(env: Bindings, runId: string) {
   const stored = await env.DB.batch(updates);
   if (!stored[0].meta.changes) {
     await env.ARTIFACTS.delete(artifactKey);
+    if (prepareOnly) throw new Fault(409,"STALE_REVISION","The repository changed during preparation.");
     return;
   }
   if (
-    artifact.policy.pull_requests?.maintenance !== false &&
+    !prepareOnly && artifact.policy.pull_requests?.maintenance !== false &&
     run.writer_until &&
     run.writer_until > Date.now() &&
     env.WRITES_ENABLED === "true" &&

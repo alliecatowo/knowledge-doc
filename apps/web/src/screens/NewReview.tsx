@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowLeft, ArrowUpRight, ChevronDown, FileText, SlidersHorizontal } from 'lucide-react'
 import { Button } from '../components/ui/button'
 import { Fault, Loading, useAction } from '../components/common'
@@ -13,15 +13,59 @@ type Task = Model<'HostedReview'>['reader_task']
 type PageScope = {page_path:string; page_revision:string}
 type Native = Model<'ReaderProviderList'>['providers'][number]
 
-function ReviewPreview({base, state, scope, currentPageLink, usageLink, task, setTask, defaults, native, repository, historyLink, settingsLink, onAssess, pending, reloadSettings}: {
-  scope?: PageScope; usageLink?:string; currentPageLink: string; task: Task; setTask: (task: Task) => void
-  base: string; state: State; defaults: Defaults; native?: Native; repository: string; historyLink: string; settingsLink: string; onAssess: () => void; pending: boolean; reloadSettings: () => void
+type Preparation = Model<'HostedReviewPreparation'>
+
+function PrepareReview({base, revision, currentPageLink, children}: {
+  base:string; revision?:string; currentPageLink:string; children:(result:Preparation, recover:()=>void)=>ReactNode
+}) {
+  const [recovery,setRecovery] = useState<Preparation>()
+  const [ready,setReady] = useState<Preparation>()
+  const [error,setError] = useState<Error>()
+  const [attempt,retry] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    let expectedHead = revision ?? recovery?.head_sha
+    let timer:ReturnType<typeof setTimeout>, polls = 0
+    async function prepare() {
+      try {
+        const body:Model<'HostedReviewPreparationRequest'> = {expected_head:expectedHead, retry_run_id:recovery?.run_id}
+        const result = await api<Preparation>(base + '/inference/hosted/prepare', {
+          method:'POST', body, signal:controller.signal,
+        })
+        if (controller.signal.aborted) return
+        if (expectedHead && result.head_sha !== expectedHead)
+          throw new RequestError(409,'STALE_REVISION','The prepared commit does not match the current revision.')
+        if (result.state === 'ready') { setReady(result); return }
+        expectedHead = result.head_sha
+        if (++polls >= 16) throw new Error('Preparation is taking longer than expected. Check again shortly.')
+        timer = setTimeout(prepare, Math.min(1500 * 2 ** (polls - 1), 8000))
+      } catch (failure) {
+        if (!controller.signal.aborted) setError(failure instanceof Error ? failure : new Error('Unable to prepare this review.'))
+      }
+    }
+    void prepare()
+    return () => {controller.abort(); clearTimeout(timer)}
+  }, [base,revision,recovery,attempt])
+  if (error) {
+    const moved = revision && error instanceof RequestError && error.code === 'STALE_REVISION'
+    return <><Fault error={error} retry={moved ? undefined : () => {
+      if (error instanceof RequestError && error.code === 'STALE_REVISION') setRecovery(undefined)
+      setError(undefined); retry(value=>value+1)
+    }}/>
+      {moved && <Link className="text-link" href={currentPageLink}>Open this page at its current revision</Link>}</>
+  }
+  return ready ? children(ready, () => {setReady(undefined); setRecovery(ready)}) : <Loading>Preparing review…</Loading>
+}
+
+function ReviewPreview({base, prepared, state, scope, currentPageLink, usageLink, task, setTask, defaults, native, repository, historyLink, settingsLink, onRecover, reloadSettings}: {
+  prepared:Preparation; scope?: PageScope; usageLink?:string; currentPageLink: string; task: Task; setTask: (task: Task) => void
+  base: string; state: State; defaults: Defaults; native?: Native; repository: string; historyLink: string; settingsLink: string; onRecover: () => void; reloadSettings: () => void
 }) {
   const action = useAction()
   const errorCode = action.error instanceof RequestError ? action.error.code : null
   const needsAssessment = errorCode === 'ASSESSMENT_BUDGET_EXHAUSTED' || errorCode === 'REVIEW_UNDELIVERED'
   const request = useRef<{hash: string; key: string} | null>(null)
-  const query = new URLSearchParams({run_id: state.assessment_run_id!, reader_task: task})
+  const query = new URLSearchParams({run_id: prepared.run_id, reader_task: task})
   if (scope) {query.set('page_path',scope.page_path); query.set('page_revision',scope.page_revision)}
   if (native) query.set('provider', native.id)
   if (defaults.index_repository && !native) query.set('index_repository', 'true')
@@ -30,7 +74,7 @@ function ReviewPreview({base, state, scope, currentPageLink, usageLink, task, se
   const data = preview.data
   const scopeMismatch = scope && data && (scope.page_revision !== data.head_sha || scope.page_path !== data.page_path ||
     (data.excerpts.length > 0 && !data.excerpts.some(ref => ref.kind === 'documentation' && ref.path === scope.page_path)))
-  const stalePagePreview = scope && preview.error instanceof RequestError && preview.error.code === 'STALE_REVISION'
+  const staleContext = preview.error instanceof RequestError && preview.error.code === 'STALE_REVISION'
   const model = state.models.find(entry => entry.id === defaults.model_id)
   const units = model?.units ?? 1
   const provider = native?.label ?? 'Cloudflare Workers AI'
@@ -45,12 +89,15 @@ function ReviewPreview({base, state, scope, currentPageLink, usageLink, task, se
 
   return <div className="review-composer">
     {preview.error ? <>
-      <Fault error={preview.error} retry={stalePagePreview ? undefined : preview.refresh}/>
-      {stalePagePreview && <div className="button-row">
+      <Fault error={preview.error} retry={staleContext ? (scope ? undefined : reloadSettings) : preview.refresh}/>
+      {scope && staleContext && <div className="button-row">
         <Link className="text-link" href={currentPageLink}>Open this page at its current revision</Link>
-        <Button variant="outline" disabled={pending} onClick={onAssess}>{pending ? 'Gathering passages…' : 'Gather fresh passages'}</Button>
       </div>}
-    </> : scopeMismatch ? <div role="alert">
+    </> : data && (data.run_id !== prepared.run_id || data.head_sha !== prepared.head_sha) ? <div role="alert">
+      <p>The preview does not match the prepared revision.</p>
+      {scope ? <Link className="text-link" href={currentPageLink}>Open this page at its current revision</Link> :
+        <Button variant="outline" onClick={reloadSettings}>Reload review</Button>}
+    </div> : scopeMismatch ? <div role="alert">
       <p>The preview does not match the selected page at this revision.</p>
       <Link className="text-link" href={currentPageLink}>Open this page at its current revision</Link>
     </div> : !data ? <Loading>Gathering passages from this revision…</Loading> :
@@ -70,7 +117,7 @@ function ReviewPreview({base, state, scope, currentPageLink, usageLink, task, se
       {!excerpts.some(excerpt => excerpt.kind === 'documentation') && <p className="notice">This revision has no eligible documentation passages for the selected focus.</p>}
       <div className="review-confirm">
         <p>Running this review sends the selected passages to {provider}{defaults.index_repository && !native ? ' for semantic indexing and review' : ''}.</p>
-        <div className="review-confirm-actions"><Button disabled={!allowed || needsAssessment || pending || errorCode === 'STALE_REVISION' || !excerpts.some(entry => entry.kind === 'documentation') || action.pending} onClick={() => void action.execute(async () => {
+        <div className="review-confirm-actions"><Button disabled={!allowed || needsAssessment || errorCode === 'STALE_REVISION' || !excerpts.some(entry => entry.kind === 'documentation') || action.pending} onClick={() => void action.execute(async () => {
           const hash = [scope?.page_path, scope?.page_revision, data.run_id, task, data.context_digest, disclosure.disclosure_digest, defaults.model_id, defaults.revision, native?.credential?.revision].join('/')
           if (!request.current || request.current.hash !== hash) request.current = {hash, key: crypto.randomUUID()}
           const result = await api<Model<'HostedReview'>>(base + (native ? '/inference/providers/' + native.id + '/reviews' : '/inference/hosted/reviews'), {
@@ -86,7 +133,7 @@ function ReviewPreview({base, state, scope, currentPageLink, usageLink, task, se
         {budgetLow && <p className="notice">The remaining workspace spending cap is below the maximum charge for this review. {usageLink ? <Link href={usageLink}>Adjust workspace spending cap</Link> : 'Ask a workspace owner or administrator to adjust the cap.'}</p>}
         {!native && !allowed && <p className="notice">{defaults.reason || 'The workspace has too few credits for this review.'} <Link href={settingsLink}>Review settings</Link></p>}
         {action.feedback}
-        {needsAssessment && <Button variant="outline" disabled={pending} onClick={onAssess}>{pending ? 'Gathering passages…' : 'Gather fresh passages'}</Button>}
+        {needsAssessment && (!native || errorCode === 'ASSESSMENT_BUDGET_EXHAUSTED') && <Button variant="outline" onClick={onRecover}>Gather fresh passages</Button>}
         {errorCode === 'STALE_REVISION' && (scope ?
           <Link className="text-link" href={currentPageLink}>Open this page at its current revision</Link> :
           <Button variant="outline" onClick={reloadSettings}>Reload review</Button>)}
@@ -106,11 +153,27 @@ function ReviewPreview({base, state, scope, currentPageLink, usageLink, task, se
   </div>
 }
 
-export function NewReview({base, repository, historyLink, settingsLink, mapLink, usageLink, recent, canStart, onAssess, pending}: {
-  base: string; repository: string; historyLink: string; settingsLink: string; mapLink:string; usageLink?:string; recent?: string; canStart: boolean; onAssess: () => void; pending: boolean
+function PreparedPreview(props: Omit<Parameters<typeof ReviewPreview>[0], 'state'|'defaults'|'native'>) {
+  const {base,settingsLink} = props
+  const state = useResource<State>(base + '/inference/hosted')
+  const defaults = useResource<Defaults>(base + '/inference/hosted/defaults')
+  const id = defaults.data?.model_id
+  const isNative = id === 'openai' || id === 'anthropic' || id === 'gemini'
+  const providers = useResource<Model<'ReaderProviderList'>>(isNative ? base + '/inference/providers' : null)
+  const native = providers.data?.providers.find(entry => entry.id === id)
+  for (const resource of [state,defaults,providers]) {
+    if (resource.error) return <Fault error={resource.error} retry={resource.refresh}/>
+  }
+  if (!state.data || !defaults.data || (isNative && !providers.data)) return <Loading>Reading repository defaults…</Loading>
+  if (!defaults.data.available || (isNative && !native?.credential)) return <p className="notice">
+    {defaults.data.reason || 'The saved model needs a provider connection.'} <Link href={settingsLink}>Open review settings</Link></p>
+  return <ReviewPreview {...props} key={[id,defaults.data.revision,native?.credential?.revision].join('/')}
+    state={state.data} defaults={defaults.data} native={native}/>
+}
+
+export function NewReview({base, repository, historyLink, settingsLink, mapLink, usageLink, canStart}: {
+  base: string; repository: string; historyLink: string; settingsLink: string; mapLink:string; usageLink?:string; canStart: boolean
 }) {
-  const state = useResource<State>(canStart ? base + '/inference/hosted' : null)
-  const defaults = useResource<Defaults>(canStart ? base + '/inference/hosted/defaults' : null)
   const params = useRoute().searchParams
   const path = params.get('page_path'), revision = params.get('page_revision')
   const scoped = path !== null || revision !== null
@@ -119,13 +182,7 @@ export function NewReview({base, repository, historyLink, settingsLink, mapLink,
   const [task, setTask] = useState<Task>(Object.hasOwn(taskNames, initialFocus) ? initialFocus as Task : 'guide')
   const choosePage = mapLink + '&review_focus=' + task + (path ? '&page='+encodeURIComponent(path) : '')
   const [reload, setReload] = useState(0)
-  const id = defaults.data?.model_id
-  const isNative = id === 'openai' || id === 'anthropic' || id === 'gemini'
-  const providers = useResource<Model<'ReaderProviderList'>>(isNative ? base + '/inference/providers' : null)
-  const native = providers.data?.providers.find(entry => entry.id === id)
-  const refreshState = state.refresh, refreshDefaults = defaults.refresh
-  useEffect(() => { if (recent) { refreshState(); refreshDefaults() } }, [recent, refreshState, refreshDefaults])
-  const reloadSettings = () => { refreshState(); refreshDefaults(); providers.refresh(); setReload(value => value + 1) }
+  const reloadSettings = () => setReload(value => value + 1)
   return <section className="review-page"><Link className="back" href={historyLink}><ArrowLeft size={14}/>Reviews</Link>
     <header className="review-heading"><div><h1>New review</h1>{scoped && <p>{repository}</p>}</div></header>
     {canStart && <div className="review-scope">
@@ -136,14 +193,10 @@ export function NewReview({base, repository, historyLink, settingsLink, mapLink,
     </div>}
     {!canStart ? <p>Ask a repository administrator to start a review.</p> :
       scoped && !scope ? <p role="alert">Choose a page from the documentation map to review its current revision.</p> :
-      state.error ? <Fault error={state.error} retry={state.refresh}/> : defaults.error ? <Fault error={defaults.error} retry={defaults.refresh}/> :
-      providers.error ? <Fault error={providers.error} retry={providers.refresh}/> :
-      !state.data || !defaults.data || (isNative && !providers.data) ? <Loading>Reading repository defaults…</Loading> :
-      !state.data.assessment_run_id ? <div className="review-start"><h3>Gather the documentation</h3><p>Read the current revision to prepare the passages. This step uses no credits.</p>
-        <Button disabled={pending} onClick={onAssess}>{pending ? 'Gathering passages…' : 'Gather passages'}</Button></div> :
-      !defaults.data.available || (isNative && !native?.credential) ?
-        <p className="notice">{defaults.data.reason || 'The saved model needs a provider connection.'} <Link href={settingsLink}>Open review settings</Link></p> :
-      <ReviewPreview usageLink={usageLink} scope={scope} currentPageLink={choosePage} key={[scope?.page_path,scope?.page_revision,state.data.assessment_run_id, id, defaults.data.revision, native?.credential?.revision, reload].join('/')} base={base} state={state.data} defaults={defaults.data}
-        task={task} setTask={setTask} native={native} repository={repository} historyLink={historyLink} settingsLink={settingsLink} onAssess={onAssess} pending={pending} reloadSettings={reloadSettings}/>}
+      <PrepareReview key={JSON.stringify([base,path,revision,reload])}
+        base={base} revision={scope?.page_revision} currentPageLink={choosePage}>{(prepared,recover)=>
+      <PreparedPreview prepared={prepared} base={base} usageLink={usageLink} scope={scope} currentPageLink={choosePage}
+        task={task} setTask={setTask} repository={repository} historyLink={historyLink} settingsLink={settingsLink}
+        onRecover={recover} reloadSettings={reloadSettings}/>}</PrepareReview>}
   </section>
 }

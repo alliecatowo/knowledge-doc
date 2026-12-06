@@ -33,7 +33,9 @@ import {
   type NativeModel,
 } from './reader-providers'
 import { readBudget, reserveUsage, settleUsage } from './metering'
-import { currentAssessment, findRun, getArtifact } from './runs'
+import { prepareReview } from './review-preparation'
+import { body } from './input'
+import { currentAssessment, findRun, getArtifact, preparationPrefix } from './runs'
 import { headSha, snapshots } from './snapshot'
 import {
   audit,
@@ -830,10 +832,11 @@ export async function scheduledHostedReview(env: Bindings, runId: string) {
   // Only the scheduler stamps this field at run creation. Client-supplied request keys cannot opt a run in.
   const run = await sql(
     env.DB,
-    "SELECT * FROM run WHERE id=? AND mode='check' AND status='succeeded' AND scheduled_ai_grant IS NOT NULL AND writer_until>? AND expires_at>?",
+    "SELECT * FROM run WHERE id=? AND mode='check' AND status='succeeded' AND scheduled_ai_grant IS NOT NULL AND writer_until>? AND expires_at>? AND instr(request_key,?)!=1",
     runId,
     Date.now(),
     Date.now(),
+    preparationPrefix,
   ).first<Run>()
   if (!run) return
   const grant = await sql(
@@ -957,6 +960,14 @@ export function registerHostedInference(app: Hono<Service>) {
     const {reviews} = await retainedInboxReviews(c.env, repo, undefined, c.req.param('reviewId'))
     if (!reviews[0]) throw new Fault(404, 'NOT_FOUND', 'The findings are no longer available for this revision.')
     return c.json(reviews[0])
+  })
+  app.post(route + '/prepare', async (c) => {
+    const input = await body(c, 'HostedReviewPreparationRequest')
+    if (input.retry_run_id && !input.expected_head)
+      throw invalid('Select the current commit before gathering fresh passages for a previous review.')
+    const scope = {workspace_id:c.req.param('workspaceId')!, id:c.req.param('repoId')!}
+    const result = await prepareReview(c.env,scope,c.get('actor').id,input.expected_head,input.retry_run_id)
+    return c.json(result,result.state==='ready' ? 200 : 202)
   })
   app.get(route + '/context', async (c) => {
     const r = await requireReviewableRepo(c)
