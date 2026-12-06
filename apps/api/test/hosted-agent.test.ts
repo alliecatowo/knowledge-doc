@@ -84,6 +84,18 @@ test('no second provider dispatch after revocation, and an unrecognized page can
   assert.deepEqual(prompt.requested_page, [])
 })
 
+test('an included review receives verified relationships among approved passages without embedding or indexing them', async () => {
+  const {binding,calls} = transport('{"findings":[]}')
+  const link = {from:'d1', to:'d3', relation:'links'} as const
+  await runHostedModel(binding, hostedModels[0], approved, 'navigation', async () => {}, {
+    graph:[link, {...link, to:'outside-consent'}],
+  })
+  assert.equal(calls.length, 1)
+  const input = JSON.parse(calls[0].messages.find(m => m.role === 'user')!.content)
+  assert.deepEqual(input.review.relationships, [link])
+  assert.equal(calls[0].tools?.length ?? 0, 0)
+})
+
 test('indexed reviews can follow an approved guide link and give the editor its immutable target', async () => {
   const generation = transport(JSON.stringify({ name: 'graphNeighbors', parameters: { id: 'd1' } }))
   const providerCalls: string[] = []
@@ -102,7 +114,7 @@ test('indexed reviews can follow an approved guide link and give the editor its 
   } as unknown as Ai
   await runHostedModel(binding, hostedModels[0], approved, 'navigation', async () => {
     authorized = true
-  }, [{from:'d1', to:'d3', relation:'links'}])
+  }, {graph:[{from:'d1', to:'d3', relation:'links'}], index:{}})
   assert.deepEqual(providerCalls, ['@cf/baai/bge-base-en-v1.5', hostedModels[0].model, hostedModels[0].model])
   assert.deepEqual(generation.calls[0].tools?.map(t => t.function.name).sort(),
     ['graphNeighbors','pagePassages','semanticNeighbors'])
@@ -113,13 +125,15 @@ test('indexed reviews can follow an approved guide link and give the editor its 
 
 test('a grounded correction survives alongside suggestions which misquote the source', async () => {
   const {parseHostedOutput, InvalidReviewOutput} = await import('../src/hosted-model')
+  const refs = [passage('d1','docs/start.md',1,'Create a workspace before installing the tool.'),
+    passage('d2','docs/setup.md',1,'Install the tool before creating a workspace.')]
   const edit = {doc:'d1',source:'d2',kind:'supported_edit',summary:'Clarify the order of the setup steps.',
-    recommendation:'Finish installation before starting the workspace.',original:approved[0].excerpt,replacement:approved[1].excerpt}
+    recommendation:'Finish installation before starting the workspace.',original:refs[0].excerpt,replacement:refs[1].excerpt}
   const misquoted = {...edit,original:'This sentence is not in the approved guide.'}
-  const findings = await parseHostedOutput(JSON.stringify({findings:[misquoted,edit]}),approved)
+  const findings = await parseHostedOutput(JSON.stringify({findings:[misquoted,edit]}),refs)
   assert.equal(findings.length,1)
   assert.equal(findings[0].original,edit.original)
-  await assert.rejects(parseHostedOutput(JSON.stringify({findings:[misquoted]}),approved),InvalidReviewOutput)
+  await assert.rejects(parseHostedOutput(JSON.stringify({findings:[misquoted]}),refs),InvalidReviewOutput)
 })
 
 test('the paid Gemma editor reserves its completion budget for the review', async () => {
@@ -131,7 +145,7 @@ test('the paid Gemma editor reserves its completion budget for the review', asyn
 
 test('a paraphrase needs independent corroboration, including the exact supporting line', async () => {
   const original = 'Restart the cluster before rotating its signing key.'
-  const support = 'Rotate the signing key while the cluster is online.'
+  const support = 'Rotate the signing key without restarting the cluster.'
   const refs = [passage('d1','docs/maintenance.md',8,original), passage('d2','docs/rotation.md',4,support)]
   const draft = (replacement: string) => JSON.stringify({findings:[{doc:'d1',source:'d2',kind:'supported_edit',
     summary:'Clarify whether rotation requires a restart.',recommendation:'Update the rotation instructions.',original,replacement}]})
@@ -179,7 +193,7 @@ test('even a positive verifier cannot reintroduce a disputed prerequisite absent
 
 test('the second reading can correct a blended instruction only with a complete applicable quoted line', async () => {
   const original = 'Restart the database before rotating the key.'
-  const support = 'Rotate the key while the database is running.'
+  const support = 'Rotate the key without restarting the database.'
   const refs = [passage('d1','docs/setup.md',1,'# Rotation\n\n'+original),passage('d2','docs/keys.md',5,'# Keys\n\n'+support)]
   const draft = JSON.stringify({findings:[{doc:'d1',source:'d2',kind:'supported_edit',original,
     replacement:'Restart the database and rotate the key while it is running.',summary:'Check the rotation order.',recommendation:'Restart the database.'}]})
@@ -191,7 +205,109 @@ test('the second reading can correct a blended instruction only with a complete 
     if (!accepted) {
       assert.equal(result.documentation.line,3)
       assert.equal(result.source.line,7)
-      assert.equal(result.recommendation,'Should readers follow “Restart the database before rotating the key” or “Rotate the key while the database is running”?')
+      assert.equal(result.recommendation,'Should readers follow “Restart the database before rotating the key” or “Rotate the key without restarting the database”?')
     }
   }
+})
+
+test('a navigation verifier can confirm a compatible destination without manufacturing a question',async()=>{
+  const target='Read [Getting started](./start) before connecting a repository.'
+  const support='Connect a repository after you create a workspace.'
+  const refs=[passage('d1','docs/index.md',1,target),passage('d2','docs/start.md',1,support)]
+  const first=JSON.stringify({readings:[{pair:'p1',verdict:'mismatch',evidence:'L1'}]})
+  const verdict={pair:'p1',verdict:'aligned',evidence:'L1'}
+  const graph=[{from:'d1',to:'d2',relation:'links' as const}]
+  const {InvalidReviewOutput}=await import('../src/hosted-model')
+  for (const result of [[verdict],[{...verdict,evidence:'L8'}],[{...verdict,pair:'p2'}],[],[verdict,verdict]]) {
+    const {binding,calls}=transport(first,hostedModels[0].model,JSON.stringify({readings:result}))
+    const review=runHostedModel(binding,hostedModels[0],refs,'navigation',async()=>{},{graph})
+    if (result.length===1 && result[0]===verdict) assert.deepEqual(await review,[])
+    else await assert.rejects(review,InvalidReviewOutput)
+    assert.equal(calls.length,2)
+  }
+})
+
+test('a misdirected link opens a question using the exact source lines and never proposes an unverified URL',async()=>{
+  const target='To deploy to production, follow [Production deployments](./preview).'
+  const support='Use this guide to create a temporary preview. Preview deployments cannot serve production traffic.'
+  const refs=[passage('d1','site/guide/preview.md',1,'# Preview deployments\n\n'+support),
+    passage('d2','site/guide/release.md',1,'# Release a project\n\n'+target),
+    passage('d3','site/guide/production.md',1,'# Production deployments\n\nUse this guide to deploy a release to production.')]
+  const graph=[{from:'d2',to:'d1',relation:'links' as const}]
+  const inspect=(line:string,passages=refs)=>{
+    const first=JSON.stringify({readings:[{pair:'p1',verdict:'mismatch',evidence:'L1'}]})
+    const second=JSON.stringify({readings:[{pair:'p1',verdict:'mismatch',evidence:line}]})
+    const {binding,calls}=transport(first,hostedModels[0].model,second)
+    return {review:runHostedModel(binding,hostedModels[0],passages,'navigation',async()=>{},{graph}),calls}
+  }
+  const {review,calls}=inspect('L3')
+  const [finding]=await review
+  assert.equal(finding.kind,'editorial_question')
+  assert.equal(finding.replacement,null)
+  assert.deepEqual([finding.documentation.line,finding.documentation.excerpt,finding.source.line,finding.source.excerpt],[3,target,3,support])
+  assert.ok(finding.recommendation.includes('“Production deployments” opens “Preview deployments”'))
+  for (const call of calls) {
+    const input=JSON.parse(call.messages.find(m=>m.role==='user')!.content)
+    assert.equal(input.pairs[0].actual_destination,'site/guide/preview.md')
+    assert.equal(input.pairs[0].destination_evidence[1].text,support)
+    assert.ok(!JSON.stringify(input).includes('site/guide/production.md'))
+  }
+  const {InvalidReviewOutput}=await import('../src/hosted-model')
+  await assert.rejects(inspect('L1').review,InvalidReviewOutput)
+  await assert.rejects(inspect('L99').review,InvalidReviewOutput)
+  const {navigationPairs}=await import('../src/hosted-navigation')
+  assert.deepEqual(navigationPairs([refs[0],{...refs[1],excerpt:'Read [A](./preview) or [B](./preview).'}],graph),[])
+  assert.deepEqual(navigationPairs(refs,[]),[])
+})
+
+test('a repeatedly malformed navigation draft cannot become a successful clean review',async()=>{
+  const broken=JSON.stringify({findings:[{doc:'d1',source:'d2',kind:'editorial_question',summary:'Check this step.',
+    recommendation:'Which guide should readers follow?',original:'wrong field',replacement:null}]})
+  const {binding,calls}=transport(broken,hostedModels[0].model,broken)
+  const {InvalidReviewOutput}=await import('../src/hosted-model')
+  await assert.rejects(runHostedModel(binding,hostedModels[0],approved,'navigation'),InvalidReviewOutput)
+  assert.equal(calls.length,2)
+})
+
+test('navigation abstains per pair and requires at least one assessed destination',async()=>{
+  const {InvalidReviewOutput}=await import('../src/hosted-model')
+  const {assessNavigationPairs,navigationPairs}=await import('../src/hosted-navigation')
+  const refs=[
+    passage('d1','docs/index.md',1,'Read the [Usage guide](./usage).'),
+    passage('d2','docs/usage.md',6,'Review usage for the current workspace.'),
+    passage('d3','docs/release.md',4,'Read the [Production guide](./preview).'),
+    passage('d4','docs/preview.md',8,'Use a preview deployment to test changes before release.'),
+  ]
+  const pairs=navigationPairs(refs,[{from:'d1',to:'d2',relation:'links'},{from:'d3',to:'d4',relation:'links'}])
+  const result=await assessNavigationPairs(pairs,async(cases,verify)=>{
+    if (verify) assert.deepEqual(cases.map(p=>p.id),['p2'])
+    return verify ? [{pair:'p2',verdict:'mismatch',evidence:'L8'}] : [
+      {pair:'p1',verdict:'insufficient',evidence:'L6'},{pair:'p2',verdict:'mismatch',evidence:'L8'}]
+  },()=>new InvalidReviewOutput())
+  assert.deepEqual(result.coverage,{assessed:1,total:2})
+  assert.equal(result.findings.length,1)
+  assert.equal(result.findings[0].documentation.path,'docs/release.md')
+  assert.deepEqual(await assessNavigationPairs(pairs,async()=>[{pair:'p1',verdict:'insufficient',evidence:'none'},{pair:'p2',verdict:'aligned',evidence:'L8'}],
+    ()=>new InvalidReviewOutput()),{findings:[],coverage:{assessed:1,total:2}})
+  const corroborated=await assessNavigationPairs(pairs,async(_cases,verify)=>[
+    {pair:'p1',verdict:verify?'insufficient':'mismatch',evidence:'L6'},
+    {pair:'p2',verdict:verify?'aligned':'mismatch',evidence:'L8'},
+  ],()=>new InvalidReviewOutput())
+  assert.deepEqual(corroborated,{findings:[],coverage:{assessed:1,total:2}})
+  await assert.rejects(assessNavigationPairs(pairs,async()=>pairs.map(p=>({pair:p.id,verdict:'insufficient',evidence:'none'})),()=>new InvalidReviewOutput()),InvalidReviewOutput)
+})
+
+test('anchor evidence stays in its observed section and indexed page context fits the prompt budget',async()=>{
+  const {navigationPairs,navigationPrompt}=await import('../src/hosted-navigation')
+  const whole=passage('d1','guide/start.md',3,'[Accounts](./reference)')
+  const anchor=passage('d2','guide/setup.md',4,'[Deletion](./reference#account-deletion)')
+  const section=passage('d3','guide/reference.md',10,'## Account deletion\nTo delete your account, open Settings.')
+  const outside=passage('d4','guide/reference.md',71,'## Billing\nMonthly billing is available to administrators.')
+  const extra=Array.from({length:120},(_,i)=>passage('d'+(i+10),'guide/reference.md',100+i,
+    'Documentation evidence contains bounded workspace instructions. '.repeat(4)+i))
+  const pairs=navigationPairs([whole,anchor,section,outside,...extra],[{from:'d1',to:'d3',relation:'links'},{from:'d2',to:'d3',relation:'links'}])
+  assert.equal(pairs.length,2)
+  assert.ok(pairs[0].lines.some(line=>line.ref.line===72))
+  assert.deepEqual(pairs[1].lines.map(line=>line.ref.line),[10,11])
+  assert.ok(new TextEncoder().encode(navigationPrompt(pairs)).length<=8000)
 })

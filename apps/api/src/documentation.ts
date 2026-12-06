@@ -1,5 +1,5 @@
 import type { Hono } from "hono";
-import { documentPage, documentationSources, inScope, POLICY_PATHS, readPolicy, safePath, secretOrVendor, siteConfiguration } from "@doc-maintain/engine";
+import { documentPage, documentationSources, publicationNavigation, inScope, POLICY_PATHS, readPolicy, safePath, secretOrVendor } from "@doc-maintain/engine";
 import { authorizeRepo, requireMember, requireRepo } from "./access";
 import { ghRepoPath, repositoryClient, type Git } from "./github";
 import { headSha } from "./snapshot";
@@ -35,10 +35,12 @@ async function documentationTree(env: Bindings, repo: Repository, expected?: str
   const config = tree.tree.filter(e => POLICY_PATHS.includes(e.path));
   if (config.length > 1) throw invalid("Keep exactly one repository policy file to browse documentation.");
   const policy = readPolicy(await Promise.all(config.map(async e => ({path:e.path,text:await boundedBlob(git,root,e,65536)}))));
-  const files = tree.tree.filter(e => e.type === "blob" && ["100644","100755"].includes(e.mode) && safePath(e.path) && !secretOrVendor(e.path));
-  const allPages = files.filter(e => /\.mdx?$/i.test(e.path) && inScope(e.path,policy.docs) &&
-    (!policy.docs.formats || policy.docs.formats.includes(/\.mdx$/i.test(e.path) ? "mdx" : "markdown")));
-  return {git, root, sha, policy, files, allPages};
+  const entries = tree.tree.filter(entry => entry.type !== "tree" && safePath(entry.path) && !secretOrVendor(entry.path));
+  const files = entries.filter(e => e.type === "blob" && ["100644","100755"].includes(e.mode));
+  const allowedPage = (path:string) => inScope(path,policy.docs) &&
+    (!policy.docs.formats || policy.docs.formats.includes(/\.mdx$/i.test(path) ? "mdx" : "markdown"));
+  const allPages = files.filter(entry => /\.mdx?$/i.test(entry.path) && allowedPage(entry.path));
+  return {git, root, sha, policy, files, allPages, entries, allowedPage};
 }
 
 export function registerDocumentation(app:Hono<Service>) {
@@ -87,26 +89,27 @@ export function registerDocumentation(app:Hono<Service>) {
   });
   app.get(rr+"/documentation",async c=>{
     const r = await requireRepo(c);
-    const {git,root,sha,policy,files,allPages} = await documentationTree(c.env,r,c.req.query("revision"));
-    const roots = files.flatMap(file => {
-      const site = siteConfiguration(file.path);
-      return site?.format === "vitepress" ? [site.root] : [];
-    });
+    const {git,root,sha,policy,files,allPages,entries,allowedPage} = await documentationTree(c.env,r,c.req.query("revision"));
     const pages=allPages.map(e=>e.path).sort();
-    const pageSet=new Set(pages);
     const start=pages.find(p=>/^home\.md$/i.test(p))??pages.find(p=>/^(?:docs\/)?index\.md$/i.test(p))??pages.find(p=>/^readme\.md$/i.test(p))??pages[0]??null;
     const asked=c.req.query("page"), chosen=allPages.find(e=>e.path===(asked??start));
     if(asked&&!chosen)throw denied();
     const cap=2000, selectedPaths=pages.slice(0,cap);
     if(chosen && !selectedPaths.includes(chosen.path))selectedPaths.push(chosen.path);
-    const siteRoots=roots.filter(p=>!p || chosen?.path.startsWith(p+"/")).sort((a,b)=>b.length-a.length);
-    const kind=roots.length?"vitepress":pages.some(p=>/^home\.md$/i.test(p))?"wiki":"markdown";
+    const opaque = new Set(entries.filter(entry => entry.type !== "blob" || !["100644","100755"].includes(entry.mode)).map(entry => entry.path));
+    const navigation = publicationNavigation(files.map(file => file.path), {
+      opaquePaths: opaque,
+      allowed: path => !secretOrVendor(path) && (!/\.mdx?$/i.test(path) || allowedPage(path)),
+      complete: true,
+    });
+    const format = chosen && navigation.rootFor(chosen.path)?.format;
+    const kind = format === "vitepress" || format === "wiki" ? format : "markdown";
     const data={revision:sha,kind,default_page:start,pages:selectedPaths,total_pages:pages.length,limited:pages.length>cap};
     if(!chosen)return c.json({...data,selected:null});
     const limit=Math.min(65536,policy.limits?.max_file_bytes??65536,policy.limits?.max_fetched_bytes??65536);
     if(chosen.size>limit)return c.json({...data,selected:{path:chosen.path,title:chosen.path,headings:[],links:[],dynamic:false,truncated:true,limitation:"This page exceeds the configured size limit."}});
     const text=await boundedBlob(git,root,chosen,limit);
-    const selected={path:chosen.path,...documentPage(chosen.path,text,files.filter(e=>!(/\.mdx?$/i.test(e.path))||pageSet.has(e.path)).map(e=>e.path),siteRoots[0]??""),limitation:null};
+    const selected={path:chosen.path,...documentPage(chosen.path,text,navigation),limitation:null};
     return c.json({...data,selected});
   });
 }

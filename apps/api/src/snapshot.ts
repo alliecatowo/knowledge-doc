@@ -146,6 +146,8 @@ export async function snapshots(
       origin: "commit",
       files: [],
       paths: [],
+      opaquePaths: [],
+      pathsComplete: tree.truncated === false,
       limitations: [],
     };
     const limited = (reason: string) => {
@@ -158,10 +160,20 @@ export async function snapshots(
       );
     if (tree.truncated) limited("GitHub returned a partial tree.");
     let total = 0;
+    let pathBytes = 0;
     for (const entry of tree.tree) {
       if (!safePath(entry.path) || secretOrVendor(entry.path)) continue;
-      if (entry.type === "blob" && ["100644", "100755"].includes(entry.mode))
-        result.paths!.push(entry.path);
+      if (entry.type !== "tree") {
+        pathBytes += entry.path.length;
+        if (result.paths!.length + result.opaquePaths!.length >= 50_000 || pathBytes > 2_000_000) {
+          result.pathsComplete = false;
+          limited("The hosted path inventory limit was reached.");
+        } else if (entry.type === "blob" && ["100644", "100755"].includes(entry.mode) && sha.test(entry.sha)) {
+          result.paths!.push(entry.path);
+        } else {
+          result.opaquePaths!.push(entry.path);
+        }
+      }
       if (
         !inScope(entry.path, policy.docs) &&
         !inScope(entry.path, policy.source) &&

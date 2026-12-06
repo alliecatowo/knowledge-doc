@@ -88,12 +88,14 @@ function ReviewResult({base, id, repository, historyLink, proposalsLink, canMain
 }) {
   const result = useResource<Model<'HostedReview'>>(base + '/inference/hosted/history/' + encodeURIComponent(id))
   const review = result.data
+  const coverage = review?.navigation_coverage
   return <section className="review-page"><Link className="back" href={historyLink}><ArrowLeft size={14}/>Reviews</Link>
     {result.error ? <Fault error={result.error} retry={result.refresh}/> : !review ? <Loading>Loading review…</Loading> : <>
       <header className="review-heading"><div><h2>{taskNames[review.reader_task]}</h2>
-        <p><time dateTime={review.created_at}>{date(review.created_at)}</time> · <code>{review.head_sha.slice(0, 8)}</code></p></div>
+        <p><time dateTime={review.created_at}>{date(review.created_at)}</time> · <code>{review.head_sha.slice(0, 8)}</code></p>
+        {coverage && <p>{coverage.assessed} of {coverage.total} supplied {coverage.total === 1 ? 'link' : 'links'} assessed</p>}</div>
         <span className="review-total">{findingCount(review.findings.length)}</span></header>
-      {review.findings.length === 0 && <div className="review-empty"><FileCheck2 size={28} aria-hidden/><h3>No findings</h3><p>The agent found no changes to suggest in the passages it reviewed.</p></div>}
+      {review.findings.length === 0 && <div className="review-empty"><FileCheck2 size={28} aria-hidden/><h3>{coverage ? 'No findings in the assessed links' : 'No findings'}</h3>{!coverage && <p>The agent found no changes to suggest in the passages it reviewed.</p>}</div>}
       {review.findings.map(f => <ReviewFinding key={review.id + '/' + f.id} finding={f} review={review} repository={repository}
         base={base} proposalsLink={proposalsLink} canMaintain={canMaintain} canPrepare={canPrepare} refresh={result.refresh}/>)}
       <footer className="review-receipt">{modelNames[review.model_id]} · {review.billing_mode === 'byok' ?

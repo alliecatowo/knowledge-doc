@@ -1998,6 +1998,11 @@ export interface components {
             /** @enum {string} */
             billing_mode: "included" | "byok";
             cost_micro_usd: number;
+            /** @description How many supplied link destinations the hosted navigation review assessed. Present when paired-link coverage was recorded. */
+            navigation_coverage?: {
+                assessed: number;
+                total: number;
+            };
         };
         HostedReviewState: {
             enabled: boolean;

@@ -2,21 +2,42 @@ import {
   namedImports,
   declarations,
   markdownFacts,
+  documentPage,
+  publicationNavigation,
+  inScope,
+  reservedWritePath,
   relativeTarget,
   selectedSourceLanguage,
   type Snapshot,
   type Policy,
 } from '@doc-maintain/engine'
+import type { PassageRelationship } from '@doc-maintain/engine/reader-review'
 import type { Excerpt, ReaderTask } from './hosted-model'
 import { unavailable } from './types'
 
-export type EvidenceEdge = { from: string; to: string; relation: 'documents' | 'links' | 'imports' }
+export type EvidenceEdge = PassageRelationship & {link?: {line:number; label:string; anchored:boolean; href?:string}}
 export function evidenceGraph(head: Snapshot, refs: Excerpt[], policy: Policy): EvidenceEdge[] {
   const symbols = new Map<string, Excerpt[]>()
   const edges: EvidenceEdge[] = []
   const files = new Map(head.files.map((file) => [file.path, file]))
   const groups = new Map<string, Excerpt[]>()
-  for (const ref of refs) groups.set(ref.path, [...(groups.get(ref.path) ?? []), ref])
+  for (const ref of refs) {
+    if (ref.blob_id !== files.get(ref.path)?.blobId || reservedWritePath(ref.path, policy) ||
+        !inScope(ref.path, ref.kind === 'source' ? policy.source : policy.docs)) continue
+    groups.set(ref.path, [...(groups.get(ref.path) ?? []), ref])
+  }
+  // Resolve against the actual publication tree; only approved documentation
+  // passages may become either end of a navigation edge.
+  const nav = publicationNavigation(head.paths ?? [...files.keys()], {
+    allowed: path => groups.get(path)?.[0].kind === 'documentation',
+    complete: head.pathsComplete === undefined ? !head.limitations?.length : head.pathsComplete && !!head.paths,
+    opaquePaths: head.opaquePaths,
+  })
+  const pages = new Map<string, ReturnType<typeof documentPage>>()
+  for (const [path, rows] of groups) {
+    const file = files.get(path)
+    if (file && rows[0].kind === 'documentation') pages.set(path, documentPage(path, file.text, nav))
+  }
   const lineAt = (text: string, at: number) => text.slice(0, at).split('\n').length
   for (const [path, rows] of groups) {
     const file = files.get(path)
@@ -60,21 +81,43 @@ export function evidenceGraph(head: Snapshot, refs: Excerpt[], policy: Policy): 
     if (!file || rows[0].kind !== 'documentation') continue
     const facts = markdownFacts(file)
     if (!facts.staticMdx) continue
-    for (const span of [...facts.code, ...facts.links]) {
-      const isLink = facts.links.includes(span)
-      const targets = isLink
-        ? groups.get(relativeTarget(path, span.value) ?? '')?.slice(0, 1)
-        : symbols.get(span.value.replace(/\(\)$/, ''))
+    for (const span of facts.code) {
+      const targets = symbols.get(span.value.replace(/\(\)$/, ''))
       if (targets?.length !== 1) continue
       const line = lineAt(file.text, span.start)
       const from = rows.find((row) => row.line <= line && row.line + row.excerpt.split('\n').length > line)
-      if (
-        from &&
-        from.id !== targets[0].id &&
-        from.excerpt.includes(span.value) &&
-        !edges.some((edge) => edge.from === from.id && edge.to === targets[0].id)
-      )
-        edges.push({ from: from.id, to: targets[0].id, relation: isLink ? 'links' : 'documents' })
+      if (from && from.id !== targets[0].id && from.excerpt.includes(span.value) &&
+          !edges.some(edge => edge.from === from.id && edge.to === targets[0].id))
+        edges.push({from: from.id, to: targets[0].id, relation: 'documents'})
+    }
+
+    const lines = file.text.split('\n')
+    for (const link of pages.get(path)!.links) {
+      if (link.status !== 'page' || !link.path) continue
+      const targetPage = pages.get(link.path)
+      if (!targetPage || targetPage.dynamic) continue
+      // A reference-style link may not spell its destination on the link line.
+      // Require the actual authored line to be in the approved source excerpt.
+      const from = rows.find(row => {
+        const approved = row.excerpt.split('\n')[link.line - row.line]
+        return approved !== undefined && approved.trimEnd() === lines[link.line - 1]?.trimEnd()
+      })
+      if (!from) continue
+      let candidates = groups.get(link.path)!
+      if (link.anchor) {
+        const index = targetPage.headings.findIndex(heading => heading.anchor === link.anchor)
+        if (index < 0) continue
+        const start = targetPage.headings[index].line
+        const end = targetPage.headings[index + 1]?.line ?? (targetPage.truncated ? start + 1 : Infinity)
+        candidates = candidates.filter(row =>
+          row.line >= start && row.line + row.excerpt.split('\n').length <= end)
+      }
+      const to = candidates.reduce<Excerpt | undefined>((first, row) => !first || row.line < first.line ? row : first, undefined)
+      // The full-page parser can see the publication format and reference definitions
+      // outside this excerpt. Pass only the label visible in the approved link line.
+      if (to && to.id !== from.id && lines[link.line-1]?.includes(link.label))
+        edges.push({from:from.id,to:to.id,relation:'links',link:{line:link.line,label:link.label,anchored:!!link.anchor,
+          ...(lines[link.line-1].includes(link.target) ? {href:link.target} : {})}})
     }
   }
   return edges

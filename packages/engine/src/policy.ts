@@ -1,7 +1,7 @@
 import { parseDocument, stringify, isScalar, type Document } from "yaml";
 import validate from "./generated/validated-policy.mjs";
 import type { DocKind, Finding, Policy, Scope, SourceFile } from "./types.ts";
-export const ENGINE_VERSION = "0.1.0";
+export const ENGINE_VERSION = "0.1.1";
 export const defaultPolicy: Policy = {
   schema_version: "1",
   docs: { include: ["**/*.md", "**/*.mdx"] },
@@ -216,16 +216,16 @@ export function classify(file: SourceFile, policy: Policy) {
   const boundary =
     kind === "adr" || match(file.path, policy.docs.protected) || source_mode !== "handwritten";
   const versionedPath = /(?:^|\/)(?:v?\d+(?:\.\d+){0,2}|archive|historical|legacy)(?:\/|$)/i.test(file.path);
+  const currentRevision = !versionedPath && sections.every(s =>
+    (!s.lifecycle || s.lifecycle === "current") && (!s.version_scope || s.version_scope.kind === "default_branch"));
   const editable =
-    !versionedPath &&
+    currentRevision &&
     !boundary &&
     ["how_to", "reference", "tutorial"].includes(kind) &&
     sections.length <= 1 &&
     inScope(file.path, policy.docs) &&
     !section?.heading &&
     !["human_decision", "operational_policy", "unknown"].includes(section?.authority ?? "") &&
-    (!section?.lifecycle || section.lifecycle === "current") &&
-    (!section?.version_scope || section.version_scope.kind === "default_branch") &&
     (!section?.allowed_mutations || section.allowed_mutations.includes("propose_patch"));
-  return { doc_kind: kind, source_mode, importance: section?.importance ?? "normal", boundary, editable };
+  return { doc_kind: kind, source_mode, importance: section?.importance ?? "normal", boundary, editable, currentRevision };
 }

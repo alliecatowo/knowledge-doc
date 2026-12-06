@@ -77,12 +77,14 @@ interface Entry {
   path: string;
   id: string;
   mode: string;
+  opaquePath?: string;
+  metadataOnly?: boolean;
 }
 function inventory(root: string, revision: string, paths: readonly string[] = []): Entry[] {
   const origin = revision === "index" || revision === "worktree" ? revision : "commit";
   const command = origin === "commit" ? ["ls-tree", "-rz", revision] : ["ls-files", "--stage", "-z"];
   const output = git(root, [...command, "--", ...paths]);
-  const entries = utf8
+  const entries: Entry[] = utf8
     .decode(output)
     .split("\0")
     .filter(Boolean)
@@ -98,11 +100,25 @@ function inventory(root: string, revision: string, paths: readonly string[] = []
     const newPaths = utf8
       .decode(git(root, ["ls-files", "--others", "--exclude-standard", "-z", "--", ...paths]))
       .split("\0")
-      .filter((p) => /\.mdx?$/.test(p) && safePath(p));
-    for (const path of newPaths) entries.push({ path, id: "", mode: "100644" });
+      .filter(Boolean);
+    for (const name of newPaths) {
+      const directory = name.endsWith("/"), path = directory ? name.slice(0,-1) : name;
+      if (safePath(path) && !secretOrVendor(path)) entries.push({path, id:"", mode:directory ? "160000" : "100644",
+        metadataOnly: !/\.mdx?$/.test(path)});
+    }
   }
   if (entries.length > 50_000) throw new Error("repository_tree_limit");
-  return entries;
+  if (origin !== "worktree") return entries;
+  const probed = entries.filter(e => e.mode !== "160000");
+  const kinds: (true | string | null)[] = readLocal(root,{op:"inventory",paths:probed.map(entry => entry.path)});
+  let index = 0;
+  return entries.flatMap(entry => {
+    // A Git submodule is a distinct repository even when its files are checked out.
+    if (entry.mode === "160000") return [entry];
+    const kind = kinds[index++];
+    if (kind === null) return [];
+    return [kind === true ? {...entry,mode:"100644"} : {...entry,mode:"120000",opaquePath:kind}];
+  });
 }
 function readLocal(root: string, data: Record<string, unknown>) {
   return JSON.parse(
@@ -121,11 +137,13 @@ function readEntries(
   entries: Entry[],
   select: (p: string) => boolean,
   policy?: Policy,
+  pathsComplete = true,
 ): Omit<Snapshot, "sha"> {
   const files: SourceFile[] = [],
-    paths = new Set(entries.map((e) => e.path)),
+    paths = new Set(entries.filter(e => /^100(?:644|755)$/.test(e.mode)).map(e => e.path)),
+    opaquePaths = new Set(entries.filter(e => !/^100(?:644|755)$/.test(e.mode)).map(e => e.opaquePath ?? e.path)),
     limitations: NonNullable<Snapshot["limitations"]> = [];
-  const candidates = entries.filter((e) => !secretOrVendor(e.path) && select(e.path));
+  const candidates = entries.filter((e) => !e.metadataOnly && !secretOrVendor(e.path) && select(e.path));
   const max = policy?.limits?.max_candidate_files ?? maxFiles;
   if (candidates.length > max) limitations.push({ scope: "inventory", reason: "file_count_limit" });
   const eligible = candidates.slice(0, max).filter((e) => {
@@ -148,9 +166,7 @@ function readEntries(
     for (const p of result.deleted) paths.delete(p);
     for (const p of result.skipped)
       limitations.push({ scope: p, reason: "unreadable_opaque_or_oversized_file" });
-    // Confirm non-candidate tracked targets exist without following symlinks. This
-    // matters when a worktree deletion invalidates an unchanged guide link.
-    for (const p of utf8.decode(git(root, ["ls-files", "--deleted", "-z"])).split("\0")) paths.delete(p);
+    for (const p of result.opaque) opaquePaths.add(p);
   } else if (eligible.length) {
     if (!eligible.every((e) => oid.test(e.id))) throw new Error("invalid_object_id");
     const lines = git(
@@ -199,7 +215,7 @@ function readEntries(
       offset += Number(n) + 1;
     }
   }
-  return { origin, files, paths: [...paths], limitations };
+  return {origin, files, paths:[...paths], opaquePaths:[...opaquePaths], pathsComplete, limitations};
 }
 function trustedPolicy(root: string, entries: Entry[]) {
   const config = readEntries(root, "commit", entries, (p) => policyName.test(p));
@@ -255,10 +271,10 @@ export function capture(rootArg: string, baseRef?: string, headRef = "HEAD",
   const policy = trustedPolicy(root, policyEntries);
   const policyPath = policyEntries.find(entry => POLICY_PATHS.includes(entry.path))?.path ?? null;
   const select = (p: string) => policyName.test(p) || inScope(p, policy.docs) || inScope(p, policy.source);
-  const base = { sha: baseSha, ...readEntries(root, "commit", baseEntries, select, policy) };
+  const base = { sha: baseSha, ...readEntries(root, "commit", baseEntries, select, policy, !selectedPaths) };
   const head = origin === "commit" && baseSha === headSha ? base : {
     sha: headSha,
-    ...readEntries(root, origin, inventory(root, origin === "commit" ? headSha : origin, paths), select, policy),
+    ...readEntries(root, origin, inventory(root, origin === "commit" ? headSha : origin, paths), select, policy, !selectedPaths),
   };
   return {policy, policyPath, base, head};
 }

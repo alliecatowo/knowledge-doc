@@ -588,6 +588,33 @@ for (const width of [320, 1440]) {
   })
 }
 
+test('navigation results report the number of supplied links assessed', async ({page}) => {
+  const {review} = await reviewAccount(page)
+  await page.setViewportSize({width:320,height:850})
+  const results = [
+    {...review, navigation_coverage:{assessed:1,total:2}},
+    {...review, findings:[], navigation_coverage:{assessed:1,total:2}},
+    {...review, findings:[], navigation_coverage:{assessed:1,total:1}},
+    {...review, findings:[]},
+  ]
+  await page.route('**/hosted/history/coverage-*', route => {
+    const index=Number(route.request().url().split('coverage-').pop())
+    return route.fulfill({json:{...results[index], reader_task:'navigation'}})
+  })
+  await page.goto(reviewsUrl+'&review=coverage-0')
+  await expect(page.getByText('1 of 2 supplied links assessed')).toBeVisible()
+  await expect(page.getByRole('article',{name:review.findings[0].summary})).toBeVisible()
+  await page.goto(reviewsUrl+'&review=coverage-1')
+  await expect(page.getByText('1 of 2 supplied links assessed')).toBeVisible()
+  await expect(page.getByRole('heading',{name:'No findings in the assessed links'})).toBeVisible()
+  await page.goto(reviewsUrl+'&review=coverage-2')
+  await expect(page.getByText('1 of 1 supplied link assessed')).toBeVisible()
+  await expect(page.getByRole('heading',{name:'No findings in the assessed links'})).toBeVisible()
+  await page.goto(reviewsUrl+'&review=coverage-3')
+  await expect(page.getByRole('heading',{name:'No findings',exact:true})).toBeVisible()
+  await expect(page.getByText(/supplied links? assessed/)).toHaveCount(0)
+})
+
 test('an undelivered included review can gather fresh passages without resending the model request', async ({page}) => {
   await reviewAccount(page)
   let dispatches = 0, assessments = 0
@@ -660,6 +687,7 @@ for (const width of [320, 1440]) {
     await page.keyboard.press('Escape')
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(page).toHaveURL(/tab=findings$/)
+    await expect(page.getByRole('heading',{level:1})).toBeFocused()
     const sources = inbox.getByRole('group',{name:'Source'})
     await expect(sources.getByRole('radio',{name:'All',exact:true})).toBeChecked()
     await sources.getByRole('radio',{name:'All',exact:true}).press('ArrowRight')

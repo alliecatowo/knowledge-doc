@@ -14,6 +14,10 @@ export interface Snapshot {
   origin: Origin;
   files: SourceFile[];
   paths?: string[];
+  /** Regular paths were enumerated independently of blob hydration. */
+  pathsComplete?: boolean;
+  /** Symlinks and submodules are never traversed. */
+  opaquePaths?: string[];
   limitations?: Limitation[];
 }
 export interface Coverage {

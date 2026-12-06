@@ -12,6 +12,7 @@ import {
   stableId,
 } from "./policy.ts";
 import { declarations, selectedSourceLanguage, markdownFacts, relativePath, relativeTarget, type Span, type Declaration } from "./parse.ts";
+import { publicationNavigation } from "./documentation.ts";
 import { cliChanges } from "./cli-options.ts";
 import { withinProposalLimits } from "./write-policy.ts";
 export { reservedWritePath, withinProposalLimits } from "./write-policy.ts";
@@ -28,7 +29,7 @@ import type {
 } from "./types.ts";
 export * from "./types.ts";
 export { replaceGuideProse } from "./guide-edit.ts";
-export { documentPage, documentationSources, siteConfiguration } from "./documentation.ts";
+export { documentPage, documentationSources, publicationNavigation, siteConfiguration, type PublicationNavigation } from "./documentation.ts";
 export { policyDiagnostics } from "./policy-diagnostics.ts";
 export {
   classify,
@@ -110,9 +111,23 @@ async function snapshotData(
     if(pathSize>2_000_000){limitations.push({scope:"inventory",reason:"tree_path_byte_limit"});break}
     pathSet.add(p);
   }
+  if (s.pathsComplete === false && !limitations.length) limitations.push({scope:"inventory",reason:"partial_tree"});
+  const opaquePaths = new Set<string>();
+  const inventoryTrimmed = (s.paths?.length ?? 0) + (s.opaquePaths?.length ?? 0) > 50_000;
+  for (const path of (s.opaquePaths ?? []).slice(0,Math.max(0,50_000-(s.paths?.length ?? 0)))) {
+    if (!safePath(path)) throw new Error("invalid_repository_path");
+    pathSize += path.length;
+    if (pathSize > 2_000_000) break;
+    opaquePaths.add(path);
+  }
+  if (s.opaquePaths?.length && (inventoryTrimmed || pathSize > 2_000_000))
+    limitations.push({scope:"inventory",reason:"opaque_path_limit"});
+  const pathsComplete = !inventoryTrimmed && pathSize <= 2_000_000 &&
+    (s.pathsComplete === undefined ? !limitations.length : s.pathsComplete && !!s.paths);
   const paths=[...pathSet].sort();
-  const hash = await digest(canonical({ files: [...hashes].sort(([a], [b]) => (a < b ? -1 : 1)), paths }));
-  return { source: s, files, hashes, hash, paths: new Set(paths), limitations };
+  const hash = await digest(canonical({ files: [...hashes].sort(([a], [b]) => (a < b ? -1 : 1)), paths,
+    ...(pathsComplete !== !limitations.length || opaquePaths.size ? {pathsComplete, opaquePaths:[...opaquePaths].sort()} : {}) }));
+  return { source: s, files, hashes, hash, paths: new Set(paths), opaquePaths, pathsComplete, limitations };
 }
 type Captured = Awaited<ReturnType<typeof snapshotData>>;
 function evidence(s: Captured, f: SourceFile, offset = 0): Evidence {
@@ -185,7 +200,7 @@ async function evaluateSnapshot(
   const known = new Set<string>();
   let checksDone = 0,
     comparisons = 0;
-  const inventoryComplete = limits.size === 0;
+  const inventoryComplete = !old.limitations.length && !now.limitations.length;
   async function add(
     f: SourceFile,
     rule: string,
@@ -265,14 +280,14 @@ async function evaluateSnapshot(
       paths.push(p);
       addedByHash.set(h, paths);
     }
-  const treeTargets = new Set(now.paths);
-  for (const path of now.paths) {
-    let i = path.lastIndexOf("/");
-    while (i > 0) {
-      treeTargets.add(path.slice(0, i));
-      i = path.lastIndexOf("/", i - 1);
-    }
-  }
+  const linkScope = {
+    allowed: (target: string) => !secretOrVendor(target) && (
+      (!match(target, policy.docs.exclude) && !match(target, policy.source.exclude)) ||
+      inScope(target, policy.docs) || inScope(target, policy.source)
+    ),
+  };
+  const beforeNavigation = publicationNavigation(old.paths, {...linkScope, complete:old.pathsComplete, opaquePaths:old.opaquePaths});
+  const afterNavigation = old === now ? beforeNavigation : publicationNavigation(now.paths, {...linkScope, complete:now.pathsComplete, opaquePaths:now.opaquePaths});
   const allDocs = [...new Set([...old.files.keys(), ...now.files.keys()])]
     .filter((p) => /\.mdx?$/i.test(p) && inScope(p, policy.docs))
     .sort();
@@ -316,9 +331,9 @@ async function evaluateSnapshot(
     }
     if (
       checks.links === false ||
-      !inventoryComplete ||
-      is?.boundary ||
-      ["changelog", "policy"].includes(is?.doc_kind ?? "")
+      !old.pathsComplete || !now.pathsComplete ||
+      !is?.currentRevision || is.boundary ||
+      ["changelog", "policy"].includes(is.doc_kind)
     )
       continue;
     let previousLinks: Set<string> | undefined;
@@ -327,26 +342,27 @@ async function evaluateSnapshot(
         limit("candidates", "comparison_limit");
         break;
       }
-      const target = relativeTarget(path, link.value);
-      if (!target || treeTargets.has(target)) continue;
-      if (base.sha !== head.sha || old.hash !== now.hash) {
-        if (policy.quality_gates?.scope !== "all" && before && !old.paths.has(target)) {
-          previousLinks ??= new Set(markdownFacts(before).links.map((l) => l.value));
-          if (previousLinks.has(link.value)) continue;
-        }
+      const current = afterNavigation.resolve(path, link.value);
+      if (current.status !== "missing") continue;
+      const previousTarget = beforeNavigation.resolve(path, link.value).path;
+      if ((base.sha !== head.sha || old.hash !== now.hash) && policy.quality_gates?.scope !== "all" && before && !previousTarget) {
+        previousLinks ??= new Set(markdownFacts(before).links.map(l => l.value));
+        if (previousLinks.has(link.value)) continue;
       }
-      let patch: string | undefined;
-      const previous = old.files.get(target);
       const refs = [evidence(now, after, link.start)];
-      if (previous && !/[?#]/.test(link.value)) {
-        const hash = old.hashes.get(target)!,
-          moved = addedByHash.get(hash) ?? [];
+      const previous = previousTarget ? old.files.get(previousTarget) : undefined;
+      if (previous) refs.push(evidence(old, previous));
+      let patch: string | undefined;
+      // Repair only literal relative file names. Rewriting a published route requires evidence about its public URL.
+      if (inventoryComplete && previous && relativeTarget(path, link.value) === previous.path && !/[?#]/.test(link.value)) {
+        const hash = old.hashes.get(previous.path)!;
+        const moved = addedByHash.get(hash) ?? [];
         if (moved.length === 1 && oldHashCounts.get(hash) === 1) {
           const dest = moved[0]!;
           const destination = relativePath(path, dest);
-          if (/^[\w./-]+$/.test(destination)) {
+          if (/^[\w./-]+$/.test(destination) && afterNavigation.resolve(path, destination).path === dest) {
             patch = after.text.slice(0, link.start) + destination + after.text.slice(link.end);
-            refs.push(evidence(old, previous), evidence(now, now.files.get(dest)!));
+            refs.push(evidence(now, now.files.get(dest)!));
           }
         }
       }
@@ -354,7 +370,7 @@ async function evaluateSnapshot(
         after,
         "links.missing",
         "The relative link to " + link.value.slice(0, 400) + " has no target.",
-        "The repository tree has no entry at the resolved path.",
+        "The complete repository tree contains no source file or asset at this relative destination.",
         "Follow the referenced documentation.",
         refs,
         patch,

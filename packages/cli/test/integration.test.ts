@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
-import { checkLocal, applyLocal } from "../src/local.ts";
+import { capture, checkLocal, applyLocal } from "../src/local.ts";
 const entry = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 function git(root: string, ...args: string[]) {
   return execFileSync(
@@ -76,6 +76,50 @@ test("Symlinks, missing semantic capability and malicious MDX remain incomplete,
   assert.equal(cli(root, "check", "--head", "worktree", "--format", "json").status, 3);
   assert.equal(cli(root, "check", "--semantic", "--format", "json").status, 3);
   assert.equal(cli(root, "check", "--head", "missing-local-ref", "--format", "json").status, 2);
+});
+test("Git inventory isolates opaque subtrees and still checks unrelated links across commit, index and worktree", async t => {
+  const root = mkdtempSync(join(tmpdir(),"doc-paths-")), external = mkdtempSync(join(tmpdir(),"doc-external-"));
+  t.after(() => {rmSync(root,{recursive:true,force:true}); rmSync(external,{recursive:true,force:true});});
+  git(root,"init","-q","--template=");
+  git(root,"config","user.name","Test");
+  git(root,"config","user.email","test@example.invalid");
+  writeFileSync(join(root,"README.md"),"# Start\n");
+  git(root,"add","."); git(root,"commit","-qm","Baseline");
+  const base = git(root,"rev-parse","HEAD");
+  writeFileSync(join(external,"private.md"),"Outside content must remain unread.");
+  symlinkSync(external,join(root,"mount"));
+  symlinkSync(join(external,"private.md"),join(root,"skipped.md"));
+  // Insert a Git link without cloning or initializing another repository.
+  git(root,"update-index","--add","--cacheinfo","160000,"+base+",submodule");
+  writeFileSync(join(root,"README.md"),"# Start\n[Mounted](mount/private.md)\n[Submodule](submodule/manual.md)\n[Missing](absent.md)\n");
+  mkdirSync(join(root,"notes"));
+  writeFileSync(join(root,"notes","tracked.txt"),"tracked content");
+  git(root,"add","README.md","mount","skipped.md","notes/tracked.txt");
+  git(root,"commit","-qm","Opaque sources");
+  for (const revision of ["HEAD","index","worktree"]) {
+    const data=capture(root,base,revision);
+    assert.equal(data.head.pathsComplete,true);
+    assert.deepEqual(data.head.opaquePaths?.sort(),["mount","skipped.md","submodule"]);
+    assert.ok(!data.head.paths?.includes("mount"));
+    assert.ok(!data.head.files.some(f => f.text.includes("Outside content")));
+    const check=await checkLocal(root,base,revision);
+    assert.deepEqual(check.findings.filter(f => f.rule_id==="links.missing").map(f=>f.evidence[0]?.locator),["L4"]);
+  }
+  assert.equal(capture(root,base,"HEAD",undefined,["README.md"]).head.pathsComplete,false);
+
+  // Replace a tracked parent directory in the unstaged worktree. The index
+  // remains a regular tree and the filesystem adapter never traverses the symlink.
+  rmSync(join(root,"notes"),{recursive:true});
+  symlinkSync(external,join(root,"notes"));
+  writeFileSync(join(root,"image.png"),"local untracked asset");
+  writeFileSync(join(root,"README.md"),"# Guide\n[Mounted](notes/private.md)\n[Image](image.png)\n[Missing](absent.md)\n");
+  const unstaged=capture(root,base,"worktree").head;
+  assert.ok(unstaged.opaquePaths?.includes("notes"));
+  assert.ok(unstaged.paths?.includes("image.png"));
+  assert.ok(!unstaged.files.some(f => f.path==="image.png" || f.text.includes("Outside content")));
+  const checks=await checkLocal(root,base,"worktree");
+  assert.deepEqual(checks.findings.filter(f=>f.rule_id==="links.missing").map(f=>f.evidence[0]?.locator),["L4"]);
+  assert.ok(capture(root,base,"index").head.paths?.includes("notes/tracked.txt"));
 });
 test(
   "MCP discovery, schema-validated parity, scoped job replay and absence of default write grants",

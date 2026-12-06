@@ -1,75 +1,240 @@
 import { parser } from "@lezer/markdown";
-import { safePath } from "./policy.ts";
+import type { SyntaxNode } from "@lezer/common";
+import { markdownBodyStart, markdownDestinations } from "./parse.ts";
+import { safePath, secretOrVendor } from "./policy.ts";
 
-const safeFragment = (value:string) => value.length <= 180 && !/\p{Cc}/u.test(value);
-export function documentPage(path:string, text:string, files:readonly string[], root:string) {
-  const paths = new Set(files);
-  const headings:{title:string; level:number; line:number; anchor:string}[] = [];
-  const links:{offset:number;label:string; target:string; line:number; path:string|null; anchor:string|null; status:"page"|"asset"|"missing"|"external"|"unverified"}[]=[];
+type Format = NonNullable<ReturnType<typeof siteConfiguration>>["format"] | "wiki" | "ambiguous";
+type Publication = {format: Format; root: string};
+type Destination = {path: string | null; anchor: string | null; status: "page" | "asset" | "missing" | "external" | "unverified"};
+export type PublicationNavigation = {
+  rootFor(source: string): Publication | null;
+  resolve(source: string, rawTarget: string): Destination;
+};
+type NavigationOptions = {allowed?: (path: string) => boolean; complete?: boolean; opaquePaths?: Iterable<string>};
+const unresolved = (): Destination => ({path:null, anchor:null, status:"unverified"});
+const join = (dir: string, file: string) => dir ? dir + "/" + file : file;
+const pageFile = /\.mdx?$/i;
+// VitePress 1.6 treats other suffixes (including ".v1") as page routes by
+// default. Deployments may register additional asset extensions.
+const viteAssetExtensions = new Set((
+  "3g2,3gp,aac,ai,apng,au,avif,bin,bmp,cer,class,conf,crl,css,csv,dll,doc,eps,epub,exe,gif,gz,ics,ief,jar,jpe,jpeg,jpg,js,json,jsonld," +
+  "m4a,man,mid,midi,mjs,mov,mp2,mp3,mp4,mpe,mpeg,mpg,mpp,oga,ogg,ogv,ogx,opus,otf,p10,p7c,p7m,p7s,pdf,png,ps,qt,roff,rtf,rtx,ser," +
+  "svg,t,tif,tiff,tr,ts,tsv,ttf,txt,vtt,wav,weba,webm,webp,woff,woff2,xhtml,xml,yaml,yml,zip"
+).split(","));
+const safeInput = (path: string) => safePath(path) && !secretOrVendor(path);
+const fragmentAllowed = (value: string) => value.length <= 180 && !/[\p{Cc}\p{Cf}]/u.test(value);
+
+export function publicationNavigation(files: Iterable<string>, options: NavigationOptions = {}): PublicationNavigation {
+  return buildNavigation(files, options);
+}
+
+function buildNavigation(files: Iterable<string>, {allowed = () => true, complete = true, opaquePaths = []}: NavigationOptions, legacyRoot?: string): PublicationNavigation {
+  const opaque = new Set(opaquePaths);
+  function blocked(path: string) {
+    while (path) {
+      if (opaque.has(path)) return true;
+      const separator = path.lastIndexOf("/");
+      if (separator < 0) break;
+      path = path.slice(0,separator);
+    }
+    return false;
+  }
+  const paths = new Set<string>();
+  const directories = new Set<string>();
+  const wikiHomePages: string[] = [];
+  const roots = new Map<string, Publication>();
+  for (const path of files) {
+    if (!safeInput(path) || blocked(path)) continue;
+    paths.add(path);
+    let slash = path.lastIndexOf("/");
+    while (slash > 0) {
+      const directory = path.slice(0,slash);
+      if (directories.has(directory)) break;
+      directories.add(directory);
+      slash = directory.lastIndexOf("/");
+    }
+    if (/^home\.md$/i.test(path)) wikiHomePages.push(path);
+    const site = siteConfiguration(path);
+    if (!site) continue;
+    const prior = roots.get(site.root);
+    roots.set(site.root, prior && prior.format !== site.format ? {root:site.root, format:"ambiguous"} : site);
+  }
+  if (legacyRoot && safeInput(legacyRoot) && !roots.has(legacyRoot)) roots.set(legacyRoot, {root:legacyRoot,format:"vitepress"});
+  if (wikiHomePages.length && !roots.has("")) roots.set("", {root:"", format:"wiki"});
+
+  const directoryRoots = new Map<string,Publication | null>();
+  function rootFor(source: string): Publication | null {
+    const directory = source.split("/").slice(0,-1).join("/");
+    if (directoryRoots.has(directory)) return directoryRoots.get(directory)!;
+    let dir = directory;
+    while (!roots.has(dir) && dir) {
+      const separator = dir.lastIndexOf("/");
+      dir = separator < 0 ? "" : dir.slice(0,separator);
+    }
+    const publication = roots.get(dir) ?? null;
+    directoryRoots.set(directory, publication);
+    return publication;
+  }
+
+  function resolve(source: string, rawTarget: string): Destination {
+    if (!paths.has(source) || !allowed(source)) return unresolved();
+    const target = rawTarget.replace(/^<([^<>]*)>$/, "$1");
+    if (target.length > 500 || target !== target.trim() || /[\\\p{Cc}\p{Cf}]/u.test(target)) return unresolved();
+    if (/^(?:https?:\/\/|mailto:)/i.test(target)) return {path:null,anchor:null,status:"external"};
+    if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(target)) return unresolved();
+    const hash = target.indexOf("#");
+    const encodedPath = (hash < 0 ? target : target.slice(0,hash)).split("?")[0]!;
+    // Encoded separators, controls or a second layer of escaping have no single file interpretation.
+    if (/%(?:2f|5c|25)/i.test(encodedPath)) return unresolved();
+    let anchor: string | null, local: string;
+    try {
+      anchor = hash < 0 ? null : decodeURIComponent(target.slice(hash+1));
+      local = decodeURIComponent(encodedPath);
+    } catch { return unresolved(); }
+    if ((anchor !== null && !fragmentAllowed(anchor)) || /[\\:\p{Cc}\p{Cf}<>]/u.test(local)) return unresolved();
+    if (!local) return {path:source, anchor, status:"page"};
+    const publication = rootFor(source);
+    const root = publication?.root ?? "";
+    const absolute = local.startsWith("/");
+    if (absolute && publication?.format !== "vitepress" && publication?.format !== "wiki") return unresolved();
+    const segments = absolute ? root.split("/").filter(Boolean) : source.split("/").slice(0,-1);
+    const floor = root ? root.split("/").length : 0;
+    for (const part of local.split("/")) {
+      if (part === "..") {
+        if (segments.length <= floor) return unresolved();
+        segments.pop();
+      } else if (part && part !== ".") segments.push(part);
+    }
+    const base = segments.join("/");
+    if (base && !safeInput(base)) return unresolved();
+    if (publication?.format === "vitepress" && /[{}[\]*]/.test(base)) return unresolved();
+    // A site's public URL space cannot establish a route into an independent nested site.
+    if (publication && rootFor(join(base,"_")) !== publication) return unresolved();
+    const directory = /(?:\/|(?:^|\/)\.{1,2})$/.test(local);
+    const extensionless = !/\.[^./]+$/.test(base.split("/").at(-1) ?? "");
+    const html = /\.html$/i.test(base);
+    const suffix = base.split("/").at(-1)?.split(".").at(-1)?.toLowerCase() ?? "";
+    const knownAsset = !extensionless && viteAssetExtensions.has(suffix);
+    const dottedRoute = publication?.format === "vitepress" && !extensionless && !knownAsset && !html && !pageFile.test(base);
+    const publicPath = join(join(root,"public"),base.slice(root ? root.length+1 : 0));
+    const candidates = new Set<string>();
+    if (base && !directory) candidates.add(base);
+    if (publication?.format === "vitepress") {
+      if (directory || extensionless) candidates.add(join(base,"index.md"));
+      if (!directory && (extensionless || dottedRoute)) candidates.add(base + ".md");
+      if (!directory && html) candidates.add(base.slice(0,-5) + ".md");
+      if (!directory && (absolute || knownAsset || html || dottedRoute)) candidates.add(publicPath);
+      if (!directory && dottedRoute) candidates.add(publicPath + ".html");
+    } else if (publication?.format === "wiki") {
+      if (!directory && extensionless) candidates.add(base + ".md");
+      if (!base && directory) for (const home of wikiHomePages) candidates.add(home);
+    }
+    if ([...candidates].some(blocked)) return unresolved();
+    const matches = [...candidates].filter(candidate => paths.has(candidate));
+    if (matches.length > 1 || (!complete && candidates.size > 1)) return unresolved();
+    if (matches.length === 1) {
+      const path = matches[0]!;
+      if (!allowed(path) || (publication && rootFor(path) !== publication)) return unresolved();
+      // A bare dotted source asset may require a custom extension registration.
+      if (dottedRoute && (path === base || path === publicPath)) return unresolved();
+      const publicAsset = publication?.format === "vitepress" && path.startsWith(join(root,"public/"));
+      return {path, anchor, status: pageFile.test(path) && !publicAsset ? "page" : "asset"};
+    }
+    // Clean, deployed and directory URLs may be served by static hosting or framework rewrites.
+    // Only an explicit, allowed relative file in a complete Git tree can be called missing.
+    if (!complete || absolute || directory || directories.has(base) || extensionless || dottedRoute || html || !allowed(base) || !base) return unresolved();
+    return {path:null, anchor, status:"missing"};
+  }
+  return {rootFor, resolve};
+}
+
+type PageLink = Destination & {label: string; target: string; line: number};
+
+function linkLabel(node: SyntaxNode, text: string) {
+  const [start,end] = node.getChildren("LinkMark");
+  return start && end ? text.slice(start.to,end.from) : "";
+}
+
+function headingText(node: SyntaxNode, text: string): string {
+  let result = "", cursor = node.from;
+  for (let child=node.firstChild; child; child=child.nextSibling) {
+    result += text.slice(cursor,child.from);
+    if (child.name === "Link" || child.name === "Image") result += linkLabel(child,text);
+    else if (!["HeaderMark","EmphasisMark","CodeMark"].includes(child.name)) result += headingText(child,text);
+    cursor = child.to;
+  }
+  return result + text.slice(cursor,node.to);
+}
+
+function headingAnchor(title: string, format?: Format) {
+  if (format === "vitepress") {
+    const normalized = title.normalize("NFKD").replace(/[\u0300-\u036f]/g,"").replace(/\p{Cc}/gu,"");
+    return normalized.trim().toLowerCase().replace(/[\s~`!@#$%^&*()_+=[\]{}|\\;:"'“”‘’<>,.?/-]+/g,"-")
+      .replace(/^-+|-+$/g,"").replace(/^(\d)/,"_$1");
+  }
+  return title.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu,"").trim().replace(/\s+/g,"-");
+}
+
+export function documentPage(path: string, text: string, input: PublicationNavigation | readonly string[], root?: string) {
+  const navigation = "resolve" in input ? input : buildNavigation(input,{},root);
+  const headings: {title:string; level:number; line:number; anchor:string}[] = [];
+  const links: (PageLink & {offset:number})[] = [];
   const slugs = new Set<string>();
   const starts = [0];
   for (let i=0; i<text.length; i++) if (text[i]==="\n") starts.push(i+1);
-  function line(offset:number) { let lo=0,hi=starts.length; while(lo+1<hi){const m=(lo+hi)>>>1; if(starts[m]!<=offset)lo=m;else hi=m} return lo+1; }
-  // Front matter is configuration. Its values do not describe headings or reader navigation.
-  const front = /^---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)(?:\r?\n|$)/.exec(text)?.[0].length ?? 0;
-  const body=text.slice(front);
-  let truncated=false;
-  function destination(raw:string) {
-    const none={path:null,anchor:null};
-    if (/^https?:\/\//i.test(raw) || /^mailto:/i.test(raw)) return {...none,status:"external" as const};
-    if (/^(?:[a-z][\w+.-]*:|\/\/)/i.test(raw)) return {...none,status:"unverified" as const};
-    const hash=raw.indexOf("#");
-    try {
-      const anchor=hash<0?null:decodeURIComponent(raw.slice(hash+1));
-      const local=decodeURIComponent((hash<0?raw:raw.slice(0,hash)).split("?")[0]!);
-      if ((anchor && !safeFragment(anchor)) || /[\\\p{Cc}]/u.test(local)) return {...none,status:"unverified" as const};
-      if (!local) return {path,anchor,status:"page" as const};
-      const parts=local.startsWith("/") ? root.split("/").filter(Boolean) : path.split("/").slice(0,-1);
-      for (const part of local.split("/")) {
-        if(part===".."){if(!parts.length)return {...none,status:"unverified" as const};parts.pop()}
-        else if(part && part!==".")parts.push(part);
-      }
-      const base=parts.join("/").replace(/\.html$/i,"");
-      const candidates=[base,base+".md",base+".mdx",...[ "index.md","README.md","Home.md"].map(p=>base?base+"/"+p:p)];
-      const match=candidates.find(candidate=>safePath(candidate)&&paths.has(candidate));
-      if(!match)return {path:null,anchor,status:"missing" as const};
-      return {path:match,anchor,status:/\.mdx?$/i.test(match)?"page" as const:"asset" as const};
-    } catch { return {...none,status:"unverified" as const}; }
+  function line(offset: number) {
+    let lo=0,hi=starts.length;
+    while (lo+1<hi) {const mid=(lo+hi)>>>1; if(starts[mid]!<=offset)lo=mid;else hi=mid}
+    return lo+1;
   }
-  parser.parse(body).iterate({enter(n){
-    const raw=body.slice(n.from,n.to);
+  const front = markdownBodyStart(text), body = text.slice(front);
+  const tree = parser.parse(body);
+  const wiki = navigation.rootFor(path)?.format === "wiki";
+  const destination = markdownDestinations(tree,body,wiki);
+  let truncated=false;
+  function addLink(offset:number,label:string,raw:string) {
+    if (links.length >= 300) {truncated=true;return}
+    const target=raw.replace(/^<([^<>]*)>$/,"$1");
+    links.push({offset,label:label.slice(0,240),target:target.slice(0,500),line:line(front+offset),...navigation.resolve(path,target)});
+  }
+  tree.iterate({enter(n) {
     const h=/^(?:ATX|Setext)Heading([1-6])$/.exec(n.name);
-    if(h) {
-      if(headings.length>=180){truncated=true;return false}
-      const title=raw.replace(/^#{1,6}[ \t]+/,"").replace(/\n[=-]+\s*$/,"").replace(/\s+#+\s*$/,"").trim();
+    if (h) {
+      if (headings.length>=180) {truncated=true;return false}
+      const title=headingText(n.node,body).trim();
       const explicit=/\s*\{#([\w.-]+)\}\s*$/.exec(title);
-      const clean=title.slice(0,explicit?.index??title.length).replace(/!?(?:\[([^\]]+)\])\([^)]*\)/g,"$1").replace(/[`*_~]/g,"").trim();
-      const base=explicit?.[1]??clean.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu,"").trim().replace(/\s+/g,"-");
-      let anchor=base, index=0;while(slugs.has(anchor))anchor=base+"-"+(++index);slugs.add(anchor);
+      const clean=title.slice(0,explicit?.index??title.length).trim();
+      const base=explicit?.[1]??headingAnchor(clean,navigation.rootFor(path)?.format);
+      let anchor=base,index=0;
+      while(slugs.has(anchor)) anchor=base+"-"+(++index);
+      slugs.add(anchor);
       headings.push({title:clean.slice(0,240),level:Number(h[1]),line:line(front+n.from),anchor});
-    } else if(n.name==="URL" && n.node.parent?.name==="Link") {
-      if(links.length>=300){truncated=true;return false}
-      const target=raw.replace(/^<|>$/g,"");
-      const parent=n.node.parent, label=body.slice(parent.from,n.from).match(/^\[([^\]]*)\]/)?.[1]??target;
-      links.push({offset:n.from,label:label.slice(0,240),target:target.slice(0,500),line:line(front+n.from),...destination(target)});
-    } else if(n.name==="Paragraph") {
-      // GitHub Wiki's bracket syntax is plain text to CommonMark. Ignore code and standard links.
+    }
+    if (n.name === "LinkReference" || n.name === "Image") return false;
+    if (n.name === "Link") {
+      const target=destination(n.node);
+      if (target) addLink(n.from,linkLabel(n.node,body),target.value);
+      return false;
+    }
+    if (n.name==="Paragraph" && wiki) {
+      const raw=body.slice(n.from,n.to);
+      if (!raw.includes("[[")) return;
       const protectedRanges:{from:number;to:number}[]=[];
       n.node.toTree().iterate({enter(v){if(["InlineCode","Link","Image","Escape"].includes(v.name))protectedRanges.push({from:v.from,to:v.to})}});
-      for(const match of raw.matchAll(/(?<!\\)\[\[([^\]\n]{1,240})\]\]/g)){
+      for(const match of raw.matchAll(/(?<!\\)\[\[([^\]\n]{1,240})\]\]/g)) {
         if(protectedRanges.some(r=>match.index>=r.from&&match.index<r.to))continue;
-        if(links.length>=300){truncated=true;break}
-        const [label,dest] = match[1]!.split("|");const target=(dest??label)!.trim().replaceAll(" ","-");
-        links.push({offset:n.from+match.index,label:label!.trim(),target,line:line(front+n.from+match.index),...destination(target)});
+        const [page,label] = match[1]!.split("|");
+        addLink(n.from+match.index,(label??page)!.trim(),page!.trim().replaceAll(" ","-"));
       }
     }
   }});
-  return {title:headings.find(h=>h.level===1)?.title??path.split("/").at(-1)!.replace(/\.mdx?$/i,""),headings,links:links.sort((a,b)=>a.offset-b.offset).map(({offset:_offset,...link})=>link),truncated,
+  return {title:headings.find(h=>h.level===1)?.title??path.split("/").at(-1)!.replace(/\.mdx?$/i,""),
+    headings,links:links.sort((a,b)=>a.offset-b.offset).map(({offset:_offset,...link})=>link),truncated,
     dynamic:/\.mdx$/i.test(path)&&/(^\s*(?:import|export)\s|\{|<[A-Za-z])/m.test(body)};
 }
 
 const siteMarkers = [
-  ["vitepress", /(?:^|\/)\.vitepress\/config\.[cm]?[jt]s$/],
+  ["vitepress", /(?:^|\/)\.vitepress\/config(?:\/index)?\.[cm]?[jt]s$/],
   ["zola", /(?:^|\/)zola\.toml$/],
   ["sphinx", /(?:^|\/)conf\.py$/],
   ["mkdocs", /(?:^|\/)mkdocs\.ya?ml$/],

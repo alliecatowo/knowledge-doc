@@ -2,6 +2,14 @@
 
 **Decision: limited evaluation release. Production sales are closed.** Both Cloudflare installations serve the application. The GitHub App has opened draft PRs from deterministic checks and from an approved edit by the hosted AI documentation editor. The commercial release still requires live merchant configuration and independent quality and usability review.
 
+## Publication navigation
+
+A routing check used VitePress 1.6.4’s English getting-started guide and the Knowledge Doc handbook index at commit `0f49464`. The two pages contained 16 relative links to other guides. All 15 distinct destinations returned a published page, including the requested heading where applicable. Engine 0.1.0 reported all 16 as missing. Engine 0.1.1 reported zero missing links on the same source and Git inventories. [Pinned VitePress source](https://github.com/vuejs/vitepress/blob/1fc537b78cda287fa23c1129a815ad9455fd8106/docs/en/guide/getting-started.md) · [Published VitePress guide](https://vuejs.github.io/vitepress/v1/guide/getting-started) · [Pinned Knowledge Doc source](https://github.com/alliecatowo/knowledge-doc/blob/0f4946465b50de326491d6c3e7d8fc9c164dce05/apps/web/handbook/index.md)
+
+For each guide and its directly linked pages, the ordinary review context contained two verified page links, up from zero. The indexed contexts contained seven each, up from zero for VitePress and seven for Knowledge Doc.
+
+With a live Workers AI binding, the included Llama model found both selected VitePress links consistent with their destinations. It found one handbook link consistent and had insufficient evidence for the other. A synthetic link labeled “Production deployments” opened a preview-only guide. The editor flagged it after a second model reading and cited line 3 in both guides. With that link pointing to the production guide, the editor returned zero findings. The four checks used pinned passages. Independent evaluation with maintainers is pending.
+
 ## Repository review workflow
 
 The repository’s Reviews page lists recent review attempts. The history includes scheduled and manual work, completion state, the assessed revision and finding count. The workspace findings inbox links directly to the corresponding result. Source-bearing findings are available only while the current repository access, head, policy, generation and retention window all match. Previous eligible revisions expose receipt metadata only.

@@ -13,7 +13,13 @@ Knowledge Doc maintains documentation on GitHub. Its AI editor reads guides alon
 
 ## Start with a repository
 
-Sign in with GitHub, select a repository and open its first assessment. Free workspaces include one repository and 20 hosted AI reviews each month. Pick a reader task and review the passages before sending them to the model. Each supported edit links back to the commit it used. You can also connect a provider key or run a review locally with your Codex subscription. [First repository](https://knowledge-doc.alliecatowo.workers.dev/docs/connect) · [AI review and credits](https://knowledge-doc.alliecatowo.workers.dev/docs/inference)
+Sign in with GitHub and select the repository that holds your guides. Knowledge Doc reads the committed files and opens a review with the included model. Inspect the selected passages, then run the review. Free workspaces include one repository and 20 hosted AI reviews each month. [Connect a repository](https://knowledge-doc.alliecatowo.workers.dev/docs/connect) · [Models and credits](https://knowledge-doc.alliecatowo.workers.dev/docs/inference)
+
+- **Reviews** holds completed reviews and their evidence. Open **New review** to check the guides again. A navigation review can flag a working link that takes readers to instructions for a different task.
+- **Findings** in the workspace shows items across the repositories you can access. Open a citation to read its passage at the reviewed commit. A supported correction can become a draft pull request for a maintainer to review.
+- **Settings → AI and scheduling** in a repository holds its default model, provider connection and schedule. You can also run a local review using an eligible ChatGPT plan. [Codex device sign-in](https://knowledge-doc.alliecatowo.workers.dev/docs/codex)
+
+The hosted app is open for free evaluation. Production checkout is closed. [Release record](docs/release.md)
 
 ## Download the CLI
 
@@ -45,20 +51,11 @@ The staged policy can be validated even before the repository’s first commit. 
 node "$CLI" check --base HEAD --head index
 ```
 
-The report identifies the affected passage, shows the supporting code, and records any limits on coverage. JSON, SARIF, guarded local fixes, Git hooks and stdio MCP are also available. The same policy controls protected files, scheduling and pull request rules in the hosted workspace. Its **Policy** tab shows the assessed version. [Configuration guide](docs/repository-configuration.md) · [Example policy](docs-maintenance.yaml) · [CLI and stdio MCP guide](docs/local-tools.md)
+The report identifies the affected passage, shows the supporting code, and records any limits on coverage. JSON, SARIF, guarded local fixes, Git hooks and stdio MCP are also available. The same policy controls protected files, scheduling and pull request rules in the hosted workspace. Open **Settings → Policy** in the repository to see the assessed version. [Configuration guide](docs/repository-configuration.md) · [Example policy](docs-maintenance.yaml) · [CLI and stdio MCP guide](docs/local-tools.md)
 
 ### Check pull requests on GitHub
 
 Download `documentation-check.yml` from the release and commit it as `.github/workflows/documentation.yml` in your repository. The workflow pins the checker to the release commit and needs only read access. On a pull request, the job summary shows the evaluated commits, the repository policy, and the result. Application code and tests in the repository are read as text. [Release downloads](https://github.com/alliecatowo/knowledge-doc/releases) · [Action inputs and outputs](docs/local-tools.md#github-actions)
-
-## Hosted workflow
-
-1. Sign in with GitHub, choose the workspace and install the App on selected repositories.
-2. Select a repository to assess. The service reads immutable GitHub objects, applies the policy, and records coverage.
-3. Inspect evidence and the proposed patch. A repository administrator can approve maintenance after the first assessment. Every external edit goes through a reviewable pull request.
-4. Use workspace settings for grants, budgets, exports and deletion. Stripe-hosted Checkout and the customer portal operate separately from repository access.
-
-Production sales are closed. The initial deployment is available for evaluation. See the [release record](docs/release.md) for evidence, available categories, and outstanding release gates.
 
 ## Develop
 
@@ -76,7 +73,7 @@ mise run dev     # Vite on 127.0.0.1:5173; local Worker on 127.0.0.1:8787
 mise run check   # lint, type checking, behavioral tests and production build
 ```
 
-Install the Playwright Chromium binary before the first browser test using `mise exec -- pnpm --filter @docmaint/web exec playwright install chromium`. Local database operations use Wrangler's local storage. GitHub callbacks require registered App credentials. The browser checker, fixture, CLI and stdio MCP work without a hosted account.
+Install the Playwright Chromium binary before the first browser test using `mise exec -- pnpm --filter @docmaint/web exec playwright install chromium`. Local database operations use Wrangler's local storage. GitHub callbacks require registered App credentials. The fixture, local Git checks and stdio MCP server run without a hosted account.
 
 | Directory | Responsibility |
 | --- | --- |
