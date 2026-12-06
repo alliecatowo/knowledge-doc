@@ -61,11 +61,24 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       assert.deepEqual(params.environments, []);
       assert.equal(params.threadId, "fixture-thread");
       const input = JSON.parse(params.input[0].text);
-      assert.deepEqual(input.map((s) => s.kind), ["documented", "previous", "current"]);
-      assert.ok(input.every((s) => Object.keys(s).length === 2 && s.declaration.startsWith("createClient(")));
+      let text;
+      if (Array.isArray(input)) {
+        assert.deepEqual(input.map((s) => s.kind), ["documented", "previous", "current"]);
+        assert.ok(input.every((s) => Object.keys(s).length === 2 && s.declaration.startsWith("createClient(")));
+        text = '{"decision":"review_reference"}';
+      } else {
+        assert.equal(input.reader_task, "setup");
+        assert.deepEqual(input.excerpts.map(e => e.path), ["docs/start.md", "docs/setup.md"]);
+        assert.ok(input.excerpts.every(e => Object.keys(e).sort().join(",") === "excerpt,id,line,path"));
+        assert.ok(params.outputSchema.properties.findings);
+        text = JSON.stringify({ findings: [{doc: "d1", source: "d2", kind: "supported_edit",
+          summary: "The two guides disagree about the first setup step.",
+          recommendation: "Open the setup page before creating a project.",
+          original: input.excerpts[0].excerpt, replacement: input.excerpts[1].excerpt}] });
+      }
       reply({ turn: { id: "fixture-turn" } });
       const keys = { threadId: "fixture-thread", turnId: "fixture-turn" };
-      emit("item/completed", { ...keys, item: { type: "agentMessage", text: '{"decision":"review_reference"}' } });
+      emit("item/completed", { ...keys, item: { type: "agentMessage", text } });
       emit("turn/completed", { ...keys, turn: { id: "fixture-turn", status: "completed" } });
       break;
     }
@@ -113,8 +126,28 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   assert.equal(result.decision, "review_reference");
   assert.match(result.reader_note, /before editing/);
   assert.match(run(...review, "--accept-disclosure", preview.disclosure_digest).stderr, /codex_review_already_attempted/);
+  assert.match(run(...review.map((arg) => arg === "HEAD^" ? apiChange : arg)).stderr, /incomplete_snapshot|repository_inference_policy_denied|finding_unavailable_recheck/);
+  mkdirSync(join(root, "docs"), { recursive: true });
+  writeFileSync(join(root, "docs", "start.md"), "# Getting started\n\nCreate the project before opening setup.\n");
+  writeFileSync(join(root, "docs", "setup.md"), "# Setup\n\nOpen setup before creating a project.\n");
+  writeFileSync(join(root, "docs-maintenance.yaml"), JSON.stringify({...defaultPolicy,
+    inference: {enabled: true, profile_ref: "codex-editor-v1", max_units_per_run: 1}}));
+  git("add", "docs", "docs-maintenance.yaml");
+  git("commit", "-qm", "Authorize two-page guide review");
+  git("commit", "--allow-empty", "-qm", "Stable guides with no deterministic finding");
+  const editorArgs = ["review", "--page", "docs/start.md", "--page", "docs/setup.md", "--task", "setup"];
+  const guidePreview = run(...editorArgs);
+  assert.equal(guidePreview.status, 0, guidePreview.stderr);
+  const guide = JSON.parse(guidePreview.stdout);
+  assert.equal(guide.profile, "codex-editor-v1");
+  const accepted = run(...editorArgs, "--accept-disclosure", guide.disclosure_digest);
+  assert.equal(accepted.status, 0, accepted.stderr);
+  const edit = JSON.parse(accepted.stdout).findings[0];
+  assert.equal(edit.documentation.line, 3);
+  assert.equal(edit.replacement, "Open setup before creating a project.");
+  assert.equal(edit.source.path, "docs/setup.md");
+  assert.match(run(...editorArgs, "--accept-disclosure", guide.disclosure_digest).stderr, /already_attempted/);
   assert.deepEqual(JSON.parse(run("logout").stdout), { connected: false });
   assert.deepEqual(JSON.parse(run("status").stdout), { connected: false });
-  assert.match(run(...review.map((arg) => arg === "HEAD^" ? apiChange : arg)).stderr, /incomplete_snapshot|repository_inference_policy_denied|finding_unavailable_recheck/);
   assert.equal(git("status", "--porcelain"), "");
 });

@@ -22,6 +22,7 @@ export default defineConfig({
         { text: 'Open a documentation PR', link: '/publishing' }] },
       { text: 'Configuration', items: [
         { text: 'Repository policy', link: '/policy' }, { text: 'AI models and credits', link: '/inference' }, { text: 'Use your ChatGPT plan locally', link: '/codex' },
+        { text: 'Use a local provider', link: '/local-provider' },
         { text: 'Plans and billing', link: '/billing' }, { text: 'Troubleshooting', link: '/troubleshooting' }] }
     ],
     outline: { level: [2, 3], label: 'On this page' },

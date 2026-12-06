@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "tsc --noEmit && vite build && vitepress build handbook",
+    "build": "tsc --noEmit && vite build && vitepress build handbook && node scripts/prerender.mjs",
     "typecheck": "tsc --noEmit",
     "test": "playwright test",
     "contracts": "openapi-typescript ../../contracts/openapi.json -o src/generated/contracts.ts"

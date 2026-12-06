@@ -13,6 +13,7 @@ export interface Bindings extends BillingBindings, InferenceBindings, Marketplac
   HOSTED_AI_ENABLED?: string;
   SCHEDULED_DRAFT_QUALIFICATION?: string;
   APP_ORIGIN?: string;
+  PUBLIC_CRAWL?: string;
   RELEASE_SHA?: string;
   PAGES_PUBLISHER_APP_ID?: string;
   PAGES_PUBLISHER_PRIVATE_KEY?: string;

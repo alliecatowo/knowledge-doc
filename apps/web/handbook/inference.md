@@ -4,22 +4,24 @@ Each workspace starts with included hosted inference. One completed hosted revie
 
 ## Run a hosted review
 
-Choose an assessed repository and a reader task. Inspect the preview of the passages that will go to Cloudflare Workers AI. Confirm the model and credit cost, then start the review. The free tier uses Llama. An eligible paid workspace can choose an additional model.
+Open a repository and choose **Reviews → New review**. Inspect the passages from the current revision, then select **Send passages and run review**. The result links each finding to the documentation or code that supports it. The History tab lists manual and scheduled attempts.
+
+Every new repository starts with the included Llama model. Administrators can save a different model in **Settings → AI and scheduling**. New reviews use that choice automatically. A committed inference policy can restrict which models the repository may use.
 
 Citations refer to the supplied material. A model can misunderstand a passage. Read its proposed edit in the full page before using it. A repository policy can turn off inference.
 
 ## Schedule a recurring review
 
-Enable maintenance for the repository and commit `inference.enabled: true`. In **Recurring AI reviews**, a workspace owner can select a task and model, allow 1–20 attempts, and set an expiry up to 90 days away. The schedule reviews changed revisions of the default branch after their assessment completes.
+Enable maintenance for the repository and commit `inference.enabled: true`. In repository **Settings → AI and scheduling → Recurring AI reviews**, a workspace owner can select a task and model, allow 1–20 attempts, and set an expiry up to 90 days away. The schedule reviews changed revisions of the default branch after their assessment completes.
 
 The grant shows both attempts and credits used. Each delivered review costs one included credit. A failed attempt counts toward the attempt limit and costs zero credits. Revoke or renew the grant to change the schedule.
 
 ## Use a provider key
 
-Workspace administrators can connect OpenAI, Anthropic, or Google Gemini API credentials under **Settings → Providers**. A repository administrator controls the repository grant. Read the provider name, model, data disclosure and cost before authorizing a request. The provider bills work done with your own credentials under your account.
+Open **Settings → AI and scheduling** in the repository. Under **Provider connections**, connect an OpenAI, Anthropic, or Google Gemini project key. Save that provider as the repository’s default model. Read the provider name, model, data disclosure and cost before authorizing a request. The provider bills work done with your own credentials under your account.
 
 <a href="/data-handling.html" target="_self">How the service handles repository data</a>
 
-## Use a ChatGPT plan locally
+## Run from a local checkout
 
-[Connect Codex with a device code](./codex) to review a supported finding from your terminal using your eligible ChatGPT plan or credits.
+Use [Codex with device sign-in](./codex#review-a-guide) and your eligible ChatGPT plan, or [choose a compatible endpoint](./local-provider) with a model and credential you control. Both workflows support reviewing selected guides without a deterministic finding and preview the excerpts before any model call. They use no hosted workspace credits or workspace spending cap. Enable the corresponding committed repository profile and use a CLI version with guide review support.

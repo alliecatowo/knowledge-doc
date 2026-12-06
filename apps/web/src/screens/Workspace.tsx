@@ -417,7 +417,7 @@ function WorkspaceShell({
                     workspace={w}
                     selected={(id) => {
                       list.refresh()
-                      navigate(go('repos', id,'ai'))
+                      navigate(go('repos', id, 'ai') + '&action=new')
                     }}
                   />
                 ) : view === 'billing' ? (

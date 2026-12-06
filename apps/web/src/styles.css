@@ -2457,3 +2457,11 @@ html[data-theme='dark'] .logo .brand-dark {
   .workspace-top > svg,
   .workspace-top > span:nth-of-type(2) { display: none; }
 }
+
+@media (max-width: 420px) {
+  .repository-tabs, .repository-section-links { column-gap: 5px; }
+  .repository-tabs { justify-content: space-between; }
+  .repository-tabs a, .repository-section-links a { font-size: 12px; min-height: 38px; }
+  .repository-section-links { margin-bottom: 12px; }
+  .repository-section-links a { padding-inline: 4px; }
+}

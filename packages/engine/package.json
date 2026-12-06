@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./advisory": "./src/advisory.ts"
+    "./advisory": "./src/advisory.ts",
+    "./reader-review": "./src/reader-review.ts"
   },
   "scripts": {
     "test": "node --test test/*.test.ts",

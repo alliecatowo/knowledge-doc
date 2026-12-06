@@ -64,10 +64,11 @@ type Credential = { id: string; revision: number; label: string; envelope: strin
 export const readerCredential = (env: Bindings, r: Repository, m: NativeModel) =>
   sql(
     env.DB,
-    'SELECT id,label,revision,envelope FROM reader_credential WHERE workspace_id=? AND repository_id=? AND provider=?',
+    'SELECT id,label,revision,envelope FROM reader_credential WHERE workspace_id=? AND repository_id=? AND provider=? AND generation=?',
     r.workspace_id,
     r.id,
     m.id,
+    r.generation,
   ).first<Credential>()
 const aad = (r: Repository, m: NativeModel) => 'reader/' + r.id + '/' + m.id
 const metadata = (key: Credential) => ({ id: key.id, revision: key.revision, label: key.label })
@@ -128,13 +129,15 @@ export function registerReaderCredentials(app: Hono<Service>) {
     revision(c, old?.revision ?? 0)
     // Credential validation contacts only the provider metadata endpoint; never include repository context here.
     await verifyNativeKey(m, b.secret)
-    await requireRepo(c, 'admin')
+    if ((await requireRepo(c, 'admin')).generation !== r.generation) throw stale()
     const kid = old?.id ?? id(),
       crypt = await seal(c.env, r.workspace_id, kid, b.secret, aad(r, m))
     const row = old
       ? await sql(
           c.env.DB,
-          `UPDATE reader_credential SET label=?,envelope=?,revision=revision+1 WHERE workspace_id=? AND repository_id=? AND provider=? AND id=? AND revision=? RETURNING id,revision,label`,
+          `UPDATE reader_credential SET label=?,envelope=?,revision=revision+1 WHERE workspace_id=? AND repository_id=? AND provider=? AND id=? AND revision=? AND generation=?
+          AND EXISTS(SELECT 1 FROM repository r WHERE r.id=reader_credential.repository_id AND r.workspace_id=reader_credential.workspace_id AND r.generation=reader_credential.generation)
+          RETURNING id,revision,label`,
           b.label,
           crypt,
           r.workspace_id,
@@ -142,16 +145,15 @@ export function registerReaderCredentials(app: Hono<Service>) {
           m.id,
           kid,
           old.revision,
+          r.generation,
         ).first<Credential>()
       : await sql(
           c.env.DB,
-          `INSERT OR IGNORE INTO reader_credential(id,workspace_id,repository_id,provider,label,envelope) VALUES (?,?,?,?,?,?) RETURNING id,label,revision`,
-          kid,
-          r.workspace_id,
-          r.id,
-          m.id,
-          b.label,
-          crypt,
+          `INSERT INTO reader_credential(id,workspace_id,repository_id,provider,label,envelope,generation)
+           SELECT ?,r.workspace_id,r.id,?,?,?,r.generation FROM repository r WHERE r.workspace_id=? AND r.id=? AND r.generation=?
+           ON CONFLICT(workspace_id,repository_id,provider) DO UPDATE SET id=excluded.id,label=excluded.label,envelope=excluded.envelope,
+             revision=1,generation=excluded.generation WHERE reader_credential.generation!=excluded.generation RETURNING id,label,revision`,
+          kid, m.id, b.label, crypt, r.workspace_id, r.id, r.generation,
         ).first<Credential>()
     if (!row) throw stale()
     await audit(c.env.DB, r.workspace_id, c.get('actor').id, 'reader_credential.saved', kid).run()

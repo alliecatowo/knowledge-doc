@@ -4,9 +4,9 @@ on:
     inputs:
       action:
         type: choice
-        description: Open or close new production subscriptions
-        options: [close, open]
-        default: close
+        description: Verify billing readiness or change new production subscriptions
+        options: [verify, open, close]
+        default: verify
         required: true
 permissions:
   contents: read
@@ -25,12 +25,12 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4
       - run: mise run setup
-      - name: Change checkout availability
+      - name: Verify or change checkout availability
         env:
           ACTION: ${{ inputs.action }}
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ inputs.action != 'verify' && secrets.CLOUDFLARE_API_TOKEN || '' }}
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
-          STRIPE_PROVISION_KEY: ${{ secrets.STRIPE_CATALOG_READ_KEY }}
+          STRIPE_PROVISION_KEY: ${{ inputs.action != 'close' && secrets.STRIPE_CATALOG_READ_KEY || '' }}
           STRIPE_ACCOUNT_ID: ${{ vars.STRIPE_ACCOUNT_ID }}
           AUTOMATIC_TAX: ${{ vars.STRIPE_AUTOMATIC_TAX }}
           TAX_BEHAVIOR: ${{ vars.STRIPE_TAX_BEHAVIOR }}
@@ -43,5 +43,7 @@ jobs:
             [[ "$AUTOMATIC_TAX" == true || "$AUTOMATIC_TAX" == false ]]
             flags=(--tax-behavior "$TAX_BEHAVIOR")
             if [[ "$AUTOMATIC_TAX" == true ]]; then flags+=(--automatic-tax); fi
-            node scripts/stripe-setup.mjs --env prod --open-sales --approved-release "$GITHUB_SHA" "${flags[@]}"
+            operation=--check-sales
+            if [[ "$ACTION" == open ]]; then operation=--open-sales; fi
+            node scripts/stripe-setup.mjs --env prod "$operation" --approved-release "$GITHUB_SHA" "${flags[@]}"
           fi

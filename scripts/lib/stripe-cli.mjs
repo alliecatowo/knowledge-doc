@@ -22,7 +22,8 @@ export function cliStripe(mode) {
     } catch(err) {
       let data
       try {data=JSON.parse(err.stdout)} catch { /* The CLI may require fresh account authorization. */ }
-      return Response.json({error:{type:'cli_error',code:data?.error?.code||'cli_request_failed',message:'Stripe CLI request failed.'}},{status:400})
+      const sandboxOnly=mode==='live' && /you're in a sandbox/i.test(String(err.stdout)+' '+String(err.stderr))
+      return Response.json({error:{type:'cli_error',code:sandboxOnly?'sandbox_cli_session':data?.error?.code||'cli_request_failed',message:'Stripe CLI request failed.'}},{status:400})
     }
   })
   return new Stripe(null,{authenticator:async()=>{},httpClient,maxNetworkRetries:0})

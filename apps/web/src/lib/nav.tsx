@@ -1,8 +1,9 @@
-import { useLayoutEffect, useSyncExternalStore, type ComponentProps } from 'react'
+import { createContext, useContext, useLayoutEffect, useSyncExternalStore, type ComponentProps } from 'react'
 import { brand } from './brand'
 
 const pageKey = () => location.pathname + location.search
-let previousPage = pageKey()
+export const RouteSnapshot = createContext<string | undefined>(undefined)
+let previousPage = typeof location === 'undefined' ? null : pageKey()
 let navigationCount = 0
 let pendingFocus: string | null = null
 let renderedPage: string | null = null
@@ -64,7 +65,8 @@ const subscribe = (fn: () => void) => {
   return () => window.removeEventListener('popstate', onPop)
 }
 export function useRoute() {
-  const href = useSyncExternalStore(subscribe, () => location.href)
+  const initialHref = useContext(RouteSnapshot)
+  const href = useSyncExternalStore(subscribe, () => location.href, () => initialHref ?? location.href)
   return new URL(href)
 }
 export function Link({ href = '/', onClick, ...props }: ComponentProps<'a'>) {

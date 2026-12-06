@@ -5,17 +5,19 @@ import { GitHub, Logo, useAction } from '../components/common'
 import { ThemeSelect } from '../components/ThemeSelect'
 import { Link, useRoute } from '../lib/nav'
 import { brand } from '../lib/brand'
-import { signInWithGitHub, type Catalog } from '../lib/api'
+import { monthlyAIReviews } from '../../../api/src/plans'
+import { signInWithGitHub } from '../lib/api'
 import '../marketing.css'
 
 export function Signup({ compact = false }: { compact?: boolean }) {
   const action = useAction()
-  return <div className={compact ? 'mast-signup' : 'market-signup'}>
-    <Button className={compact ? 'mast-start' : undefined} disabled={action.pending} onClick={() => void action.execute(signInWithGitHub)}>
-      <GitHub size={16}/>{action.pending ? 'Connecting…' : 'Sign up with GitHub'}
+  return <form method="post" action="/sign-in/github" className={compact ? 'mast-signup' : 'market-signup'}
+    onSubmit={event => { event.preventDefault(); void action.execute(signInWithGitHub) }}>
+    <Button type="submit" className={compact ? 'mast-start' : undefined} disabled={action.pending}>
+      <GitHub size={16}/>{action.pending ? 'Connecting…' : 'Sign up free with GitHub'}
     </Button>
     {action.feedback}
-  </div>
+  </form>
 }
 export function PublicHeader() {
   const [open, setOpen] = useState(false)
@@ -63,48 +65,41 @@ export function Footer() {
     </nav>
   </div></footer>
 }
-export const previewPlans: Catalog['plans'] = [
-  { plan_id: 'free', monthly_cents: 0, active_repositories: 1 },
-  { plan_id: 'plus', monthly_cents: 500, active_repositories: 3 },
-  { plan_id: 'pro', monthly_cents: 1000, active_repositories: 10 },
-  { plan_id: 'team', monthly_cents: 3900, active_repositories: 25 },
-]
 export const planTitle = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 
 export function Landing() {
   return <div className="marketing">
     <PublicHeader />
     <main id="main">
-      <section className="market-width market-hero">
-        <div className="hero-editorial">
-          <h1>Keep your guides<br /><em>worth following.</em></h1>
-          <p>An AI maintainer for the docs you publish from GitHub. It catches conflicting instructions across guides, checks the evidence, and proposes a fix your team can review.</p>
-          <div className="editorial-actions">
-            <Signup />
-            <Link href="/pricing" className="market-text-link">Compare plans <ArrowRight size={15}/></Link>
+      <section className="market-hero" aria-labelledby="home-title">
+        <div className="market-width hero-editorial">
+          <h1 id="home-title">An AI maintainer<br/><em>for your docs.</em></h1>
+          <div className="hero-details">
+            <p>Knowledge Doc reads your VitePress guides, handbooks, and repository wikis. When two pages give conflicting instructions, it cites the passages and drafts a fix for your team to review in GitHub.</p>
+            <div className="hero-offer"><Signup/>
+              <p className="hero-fineprint">One repository · {monthlyAIReviews.free} hosted AI reviews per month</p>
+            </div>
           </div>
-          <p className="hero-fineprint">Free for one repository · 20 hosted AI reviews a month</p>
         </div>
-        <figure className="hero-manual"><img src="/reference-manual.webp" srcSet="/reference-manual-small.webp 700w, /reference-manual.webp 1400w" sizes="(max-width: 700px) 92vw, (max-width: 1280px) 44vw, 590px" alt="" width={1400} height={1120} fetchPriority="high" /></figure>
       </section>
       <section className="market-process" id="workflow" aria-labelledby="workflow-title">
         <div className="market-width">
-          <div className="process-head"><h2 id="workflow-title">How a fix reaches your docs.</h2>
+          <div className="process-head"><h2 id="workflow-title">From conflicting instructions to a pull request.</h2>
             <Link href="/product" className="market-text-link">See how it works <ArrowRight size={15}/></Link>
           </div>
           <div className="process-columns">
-            <article><FileCode2/><h3>Choose what to maintain</h3><p>Connect the repository behind your guides, VitePress site, or wiki. Set the documentation paths, sources, and schedule in repository policy.</p></article>
-            <article><BookOpen/><h3>Review the evidence</h3><p>Follow a reader task, such as connecting a first project. When the editor finds a problem, it shows the instruction and the passage that supports a change.</p></article>
-            <article><GitPullRequest/><h3>Get a documentation PR</h3><p>Approve a schedule for recurring maintenance. When a check finds a supported correction, your team can review and merge the documentation pull request on GitHub.</p></article>
+            <article><FileCode2/><h3>Connect your docs</h3><p>Choose a GitHub repository and the paths where your team writes. Keep generated pages and historical decisions out of scope.</p></article>
+            <article><BookOpen/><h3>Trace a reader’s steps</h3><p>Give the hosted AI a task, like setting up a first project. Inspect the passages it used to identify a missing step or a contradiction.</p></article>
+            <article><GitPullRequest/><h3>Review the patch</h3><p>Check the suggested wording against the source, then authorize a pull request. Your team decides what to merge and whether to schedule future reviews.</p></article>
           </div>
         </div>
       </section>
       <section className="market-width market-faq">
-        <div><h2>Before you<br /><em>connect.</em></h2><a className="market-text-link" href="/docs/policy">Read the configuration guide <ArrowUpRight size={15}/></a></div>
+        <div><h2>Before you connect</h2><a className="market-text-link" href="/docs/policy">Read the configuration guide <ArrowUpRight size={15}/></a><Link className="market-text-link faq-pricing" href="/pricing">Compare plans <ArrowRight size={15}/></Link></div>
         <div>{[
           ['Which docs can I bring?', 'Connect the GitHub repository that holds your Markdown or MDX. That includes VitePress guide pages and wiki pages kept as files in the repository. For a Zola site, connect the repository containing its content.'],
           ['What does the GitHub App read?', 'You choose the repositories during installation. The first assessment reads source and documentation within your configured scope. Recurring writes require separate approval.'],
-          ['What comes with a free workspace?', 'Connect one repository and run 20 hosted AI reviews each month. Knowledge Doc supplies the model.'],
+          ['What comes with a free workspace?', `Connect one repository and run ${monthlyAIReviews.free} hosted AI reviews each month. Knowledge Doc supplies the model.`],
           ['Who sees the text I review?', 'The included AI review sends approved repository excerpts to Cloudflare Workers AI. If you connect your own provider, the review preview identifies the provider and the excerpts it will receive.'],
         ].map(([question, answer]) => <details key={question}><summary>{question}<ChevronDown size={18}/></summary><p>{answer}</p></details>)}</div>
       </section>

@@ -232,11 +232,10 @@ export function Connection({
           <GitHub size={16} />
           GitHub App
         </span>
-        <h2>Choose the repositories to assess.</h2>
+        <h2>Connect your documentation repository</h2>
         <p>
-          GitHub grants content access across each selected repository. The application limits its own writes
-          to policy-approved changes. Your first assessment reads the repository, and recurring writes require
-          separate approval.
+          Select the GitHub repository where your team maintains its guides or wiki. The first assessment reads
+          the repository and prepares passages for your review. You approve the passages before the agent receives them.
         </p>
         {hint && <div className="button-row">
           <Button disabled={action.pending} onClick={() => void action.execute(() => connectExisting(hint))}>

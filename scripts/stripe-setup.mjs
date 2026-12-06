@@ -11,12 +11,14 @@ const { values: opt } = parseArgs({
     apply: { type: 'boolean' },
     cli: { type: 'boolean' },
     'open-sales': { type: 'boolean' },
+    'check-sales': { type: 'boolean' },
     'close-sales': { type: 'boolean' },
     'tax-behavior': { type: 'string' },
     'automatic-tax': { type: 'boolean' },
     'approved-release': { type: 'string' },
   },
 })
+const checkingSales = !!(opt['open-sales'] || opt['check-sales'])
 async function setup() {
   const { env, config, file } = deployment(opt.env)
   const mode = config.vars.STRIPE_MODE,
@@ -32,14 +34,14 @@ async function setup() {
   const expected = process.env.STRIPE_ACCOUNT_ID
   console.log(
     JSON.stringify(
-      { deployment: env, mode, namespace, origin, plans, events: eventTypes, write: !!opt.apply },
+      { deployment: env, mode, namespace, origin, plans, events: eventTypes, write: !!(opt.apply || opt['open-sales']) },
       null,
       2,
     ),
   )
   if (!apiKey && !opt.cli) {
-    if (opt.apply || opt['open-sales'])
-      throw new Error('Set STRIPE_PROVISION_KEY and STRIPE_SECRET_KEY securely for the intended account.')
+    if (checkingSales) throw new Error('Supply a restricted catalog-read credential or authorize the intended account with --cli.')
+    if (opt.apply) throw new Error('Set STRIPE_PROVISION_KEY and STRIPE_SECRET_KEY securely for the intended account.')
     console.log('Offline plan. No authorized Stripe credential was supplied.')
     return
   }
@@ -60,7 +62,7 @@ async function setup() {
       api_version: Stripe.API_VERSION,
     }),
   )
-  if (opt['open-sales']) {
+  if (checkingSales) {
     if (!expected || expected !== account.id) throw new Error('Supply the inspected STRIPE_ACCOUNT_ID.')
     if (
       mode === 'live' &&
@@ -88,7 +90,12 @@ async function setup() {
         const response = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(10000) })
         if (!response.ok || !response.url.startsWith('https://'))
           throw new Error('Public ' + label + ' URL is unavailable.')
-        await response.body?.cancel()
+        if (label === 'terms' && new URL(response.url).origin === origin) {
+          const terms = await response.text()
+          if (terms.includes('<meta name="subscription-terms" content="free-preview">') ||
+              terms.includes('Live subscription checkout is closed during the preview.'))
+            throw new Error('Publish the merchant-approved subscription terms. The current terms apply only to the free preview.')
+        } else await response.body?.cancel()
       }
     }
   }
@@ -103,7 +110,7 @@ async function setup() {
       'Set the verified STRIPE_ACCOUNT_ID and matching restricted STRIPE_SECRET_KEY before applying.',
     )
   const taxBehavior = opt['tax-behavior'] ?? (mode === 'test' ? 'exclusive' : undefined)
-  if ((opt.apply || opt['open-sales']) && !['exclusive', 'inclusive'].includes(taxBehavior))
+  if ((opt.apply || checkingSales) && !['exclusive', 'inclusive'].includes(taxBehavior))
     throw new Error('Supply the merchant-approved --tax-behavior inclusive or exclusive.')
   if (opt.apply && runtimeKey) {
     const runtime = new Stripe(runtimeKey)
@@ -161,7 +168,7 @@ async function setup() {
         (taxBehavior && price.tax_behavior !== taxBehavior))
     )
       throw new Error('Existing Price differs from catalog for ' + p.plan_id)
-    if (opt['open-sales']) {
+    if (checkingSales) {
       if (!product || !price) throw new Error('Missing active product or Price for ' + p.plan_id)
       prices[p.plan_id] = price.id
       productPrices.push({ product: product.id, prices: [price.id] })
@@ -189,7 +196,7 @@ async function setup() {
     prices[p.plan_id] = price.id
     productPrices.push({ product: product.id, prices: [price.id] })
   }
-  if (opt['open-sales']) {
+  if (checkingSales) {
     const portal =
       configurations[0] &&
       (await stripe.billingPortal.configurations.retrieve(configurations[0].id, {
@@ -247,6 +254,10 @@ async function setup() {
       deployed.headers.get('x-catalog-fingerprint') !== fingerprint
     )
       throw new Error('The deployed catalog or tax settings differ from the inspected Stripe resources.')
+    if (opt['check-sales']) {
+      console.log('Checkout readiness verified for ' + env + '. Current checkout is ' + (before.checkout_enabled ? 'open.' : 'closed.'))
+      return
+    }
     bindSecrets(file, { CHECKOUT_ENABLED: 'true' })
     console.log('Checkout switch enabled for ' + env + '.')
     return
@@ -328,6 +339,8 @@ async function setup() {
 }
 let lock
 try {
+  if ([opt.apply, opt['check-sales'], opt['open-sales'], opt['close-sales']].filter(Boolean).length > 1)
+    throw new Error('Choose one operation: check, provision, open, or close.')
   if (opt.apply || opt['open-sales'] || opt['close-sales']) {
     deployment(opt.env)
     mkdirSync('.local', { recursive: true, mode: 0o700 })
@@ -338,7 +351,9 @@ try {
   await setup()
 } catch (e) {
   console.error(
-    e.type
+    e.code === 'sandbox_cli_session'
+      ? 'Stripe CLI is using a sandbox. Authorize the intended live merchant with stripe login, then select it with stripe switch LIVE_ACCOUNT_ID --live. Discovery does not change checkout.'
+      : e.type
       ? 'Stripe rejected the operation (' + (e.code || e.type) + '). Inspect the request in Stripe Workbench.'
       : e.message,
   )

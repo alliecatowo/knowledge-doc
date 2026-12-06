@@ -387,7 +387,7 @@ export function Settings({ workspace }: { workspace: Model<'Workspace'> }) {
         <>
           <section className="settings-local-provider">
             <h2>Repository review providers</h2>
-            <p>Open a repository and choose <strong>Review → AI review</strong> to use included Cloudflare credits or connect an OpenAI, Anthropic or Gemini project key for that repository.</p>
+            <p>Open a repository and go to <strong>Settings → AI and scheduling</strong> to set its default model or connect a project key.</p>
             <Link className="text-link" href={'/workspace?workspace='+workspace.id+'&view=overview'}>Open workspace repositories</Link>
           </section>
           <section className="settings-local-provider">

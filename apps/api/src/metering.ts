@@ -1,3 +1,4 @@
+import { monthlyAIReviews } from './plans'
 import { type Bindings, Fault, sql } from './types'
 const period = () => new Date().toISOString().slice(0, 7)
 const totals = `SELECT coalesce(sum(CASE WHEN status='reserved' THEN max_cost ELSE 0 END),0) AS reserved_micro_usd,
@@ -6,7 +7,8 @@ const totals = `SELECT coalesce(sum(CASE WHEN status='reserved' THEN max_cost EL
   coalesce(sum(CASE WHEN status='reserved' AND billing_kind='hosted' THEN units ELSE 0 END),0) AS units_reserved
   FROM usage_reservation WHERE workspace_id=? AND period=?`
 const allowance = `SELECT CASE coalesce((SELECT plan_id FROM billing_projection WHERE workspace_id=?),'free')
-  WHEN 'team' THEN 1000 WHEN 'pro' THEN 300 WHEN 'plus' THEN 100 ELSE 20 END`
+  ${Object.entries(monthlyAIReviews).map(([plan, units]) => `WHEN '${plan}' THEN ${units}`).join(' ')}
+  ELSE ${monthlyAIReviews.free} END`
 export async function readBudget(env: Bindings, workspace: string) {
   const result = await sql(
     env.DB,
@@ -30,6 +32,7 @@ export async function readBudget(env: Bindings, workspace: string) {
   return {
     budget: { ...budget, analysis_units_remaining: Math.max(0, capacity - units_used - units_reserved) },
     units_used,
+    allowance: capacity,
   }
 }
 export async function setSpendLimit(env: Bindings, workspace: string, value: number, revision: number) {

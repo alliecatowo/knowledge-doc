@@ -69,8 +69,8 @@ export function FindingsInbox({workspace, repoLink}: {workspace:string; repoLink
     {items.length > 0 && <ul className="findings-list">{items.map(f => {
       const deterministic = f.origin === 'deterministic'
       const details = repoLink(f.repository_id, deterministic ? 'findings' : 'ai') +
-        (deterministic ? '&finding=' + encodeURIComponent(f.id) + '&run=' + encodeURIComponent(f.run_id) : '')
-      return <li key={f.repository_id+'/'+f.run_id+'/'+f.origin+'/'+f.id}>
+        (deterministic ? '&finding=' + encodeURIComponent(f.id) + '&run=' + encodeURIComponent(f.run_id) : f.review_id ? '&review=' + encodeURIComponent(f.review_id) : '')
+      return <li key={f.repository_id+'/'+(f.review_id ?? f.run_id)+'/'+f.origin+'/'+f.id}>
         <details className="finding-disclosure">
           <summary>
             <div>

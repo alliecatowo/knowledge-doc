@@ -373,6 +373,24 @@ const hook = (
     env,
   );
 };
+test("the public signup form creates GitHub state and rejects foreign origins before redirecting", async () => {
+  const signUp = (headers: Record<string, string>) =>
+    workerApp.request(env.APP_ORIGIN + "/sign-in/github", { method: "POST", headers }, env);
+  for (const headers of [
+    { Origin: env.APP_ORIGIN! },
+    { Origin: "null", "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "navigate" },
+  ]) {
+    const response = await signUp(headers as Record<string, string>);
+    assert.equal(response.status, 303);
+    const target = new URL(response.headers.get("Location")!);
+    assert.equal(target.origin + target.pathname, "https://github.com/login/oauth/authorize");
+    assert.ok(target.searchParams.get("state"));
+    assert.match(response.headers.get("set-cookie") ?? "", /HttpOnly/);
+  }
+  for (const origin of ["null", "https://elsewhere.example"]) {
+    assert.equal((await signUp({ Origin: origin, "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate" })).status, 403);
+  }
+});
 test("Better Auth uses D1 state for GitHub sign-in and decrypts the authorized account's token", async () => {
   const r = await auth(env).handler(
     new Request(env.APP_ORIGIN + "/api/auth/sign-in/social", {

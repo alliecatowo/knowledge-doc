@@ -14,7 +14,7 @@ pageClass: engineering-blog blog-article
 
 Imagine arriving with one repository to connect. The onboarding guide asks you to choose a paid plan. You might leave before you ever open the plans page, where the first repository is listed as free.
 
-That contradiction appeared in a staging review of two guides. Both passages made sense in isolation. Together they gave different answers to a question the reader had to settle before taking the next step.
+That contradiction appeared in a staging review of two guides in a test repository. Both passages made sense in isolation. Together they gave different answers to a question the reader had to settle before taking the next step.
 
 ## Reconstruct the reader’s decision
 
@@ -34,6 +34,6 @@ Knowledge Doc attaches a documentation passage and supporting passage to a suppo
 
 ## Review the change at the size of the problem
 
-In this case, the proposed replacement fits in one sentence. Before opening a documentation PR, the service re-reads the target guide and checks that the quoted wording can be replaced at its cited location. If another maintainer has already fixed the line, refresh the assessment. You can inspect the suggestion in Findings while the review is retained, even when it cannot become a patch.
+The maintainer approved the one-sentence edit. The resulting GitHub draft pull request added one line and removed one line. [Read the staging release notes](https://github.com/alliecatowo/knowledge-doc/blob/main/docs/release.md). Before opening a documentation PR, the service re-reads the target guide and checks that the quoted wording can be replaced at its cited location. If another maintainer has already fixed the line, refresh the assessment. You can inspect the suggestion in Findings while the review is retained, even when it cannot become a patch.
 
 A good closing question for the review is, “Can someone with one repository now find the next action?” That question is narrow enough to answer by reading the changed guide and trying the connection flow. [Read how to inspect a finding](../findings).

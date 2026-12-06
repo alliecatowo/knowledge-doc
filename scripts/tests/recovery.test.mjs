@@ -36,6 +36,8 @@ async function fixture(t) {
               ('purged','survivor','1','12','synthetic/purged','private','main','active',1,1),
               ('private','erased','2','13','synthetic/private','private','main','active',1,1);
       INSERT INTO repo_grant SELECT workspace_id,id,'owner','admin',0 FROM repository;
+      INSERT INTO repository_review_defaults(workspace_id,repository_id,generation,revision,model_id,index_repository)
+        SELECT workspace_id,id,generation,1,'llama',1 FROM repository;
       INSERT INTO run(id,workspace_id,repository_id,actor_id,request_key,request_hash,status,created_at,artifact_key,expires_at)
         SELECT 'run-'||id,workspace_id,id,'owner','request','digest','succeeded','fixture',workspace_id||'/'||id||'/report',9999999999999 FROM repository;
       INSERT INTO proposal(id,workspace_id,repository_id,run_id,engine_id,proposal_digest,expected_head_sha,policy_digest,summary,finding_ids,status)
@@ -138,7 +140,7 @@ test('an old backup cannot serve purged evidence or resume queued effects after 
   assert.deepEqual(db.prepare('SELECT id,state FROM repository').all().map((r) => [r.id,r.state]), [['kept','paused']])
   assert.equal(db.prepare('SELECT count(*) n FROM inference_credential').get().n, 0)
   assert.equal(db.prepare('SELECT count(*) n FROM inference_consent').get().n, 0)
-  for (const table of ['reader_credential','scheduled_review_grant','hosted_review','proposal','marketplace_delivery','marketplace_account']) {
+  for (const table of ['reader_credential','repository_review_defaults','scheduled_review_grant','hosted_review','proposal','marketplace_delivery','marketplace_account']) {
     assert.equal(db.prepare('SELECT count(*) n FROM ' + table).get().n, 0, table)
   }
   assert.equal(db.prepare("SELECT status FROM usage_reservation WHERE effect_id='dispatch-kept'").get().status, 'reserved')
