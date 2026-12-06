@@ -15,7 +15,7 @@ Knowledge Doc maintains documentation on GitHub. Its AI editor reads guides alon
 
 Sign in with GitHub and select the repository that holds your guides. Knowledge Doc reads the committed files and opens a review with the included model. Inspect the selected passages, then run the review. Free workspaces include one repository and 20 hosted AI reviews each month. [Connect a repository](https://knowledge-doc.alliecatowo.workers.dev/docs/connect) · [Models and credits](https://knowledge-doc.alliecatowo.workers.dev/docs/inference)
 
-- **Reviews** holds completed reviews and their evidence. Open **New review** to check the guides again. A navigation review can flag a working link that takes readers to instructions for a different task.
+- **Reviews** holds completed reviews and their evidence. Open **New review** to check your guides, or select **Review this page** from a guide in the documentation map. A navigation review can flag a working link that takes readers to instructions for a different task.
 - **Findings** in the workspace shows items across the repositories you can access. Open a citation to read its passage at the reviewed commit. A supported correction can become a draft pull request for a maintainer to review.
 - **Settings → AI and scheduling** in a repository holds its default model, provider connection and schedule. You can also run a local review using an eligible ChatGPT plan. [Codex device sign-in](https://knowledge-doc.alliecatowo.workers.dev/docs/codex)
 

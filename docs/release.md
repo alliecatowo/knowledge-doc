@@ -2,6 +2,20 @@
 
 **Decision: limited evaluation release. Production sales are closed.** Both Cloudflare installations serve the application. The GitHub App has opened draft PRs from deterministic checks and from an approved edit by the hosted AI documentation editor. The commercial release still requires live merchant configuration and independent quality and usability review.
 
+## Review a selected guide
+
+The repository documentation map can open a hosted review for the selected page and revision. In a pinned local evaluation against VitePress 1.6.4, the ordinary repository snapshot read 18 files and contained zero passages from `docs/en/guide/deploy.md`. Selecting that page read two verified Git blobs. The ordinary preview supplied nine deployment passages and a passage from the linked asset guide. The indexed preview supplied 22 deployment passages and the same supporting guide. The verified link led to line 29, where VitePress documents how it copies public assets. [Published deployment guide](https://vuejs.github.io/vitepress/v1/guide/deploy) · [Pinned supporting passage](https://github.com/vuejs/vitepress/blob/1fc537b78cda287fa23c1129a815ad9455fd8106/docs/en/guide/asset-handling.md#L29)
+
+The included Workers AI model assessed the outgoing link and returned zero findings in both modes. The indexed binding returned a provider error on one attempt, then completed on retry. These checks used the public Git revision and a real model binding. They measure this page and link only.
+
+A broader indexed editorial review of the same guide initially failed validation. An observed model response proposed a multiline replacement and attributed a quotation to the wrong passage. The editor now gives its final model call line identifiers from the approved evidence after a focused index lookup. On a repeat with the same public guide, the model read additional passages and returned zero findings. A separate synthetic guide contained conflicting payment instructions. Using the same indexed workflow, the included model identified the paid-plan requirement on line 6 of the setup guide and the Free allowance on line 12 of the plans guide. Both citations landed in the middle of their respective passages.
+
+In a signed-in staging workspace, a maintainer opened **Connect your first project** in the documentation map at fixture commit `47080231`, selected **Review this page**, and approved two passages. The included Llama model asked which instruction readers should follow: the setup guide required payment before adding a repository, while the plans guide allowed one repository on Free. The finding linked line 3 of each guide. Reloading the receipt preserved the selected page and citations. The monthly balance moved from 14 credits to 13.
+
+Selecting **Navigation** on a different fixture page with zero outgoing guide links explained the missing evidence and offered a change of focus or page before any provider request.
+
+All 27 explicitly defined indexes and triggers on staging matched the local migrations byte for byte, including the trigger that clears the page path when findings expire. The recovery suite exercised databases from before and after migration 0028. [Recovery procedure](recovery.md)
+
 ## Publication navigation
 
 A routing check used VitePress 1.6.4’s English getting-started guide and the Knowledge Doc handbook index at commit `0f49464`. The two pages contained 16 relative links to other guides. All 15 distinct destinations returned a published page, including the requested heading where applicable. Engine 0.1.0 reported all 16 as missing. Engine 0.1.1 reported zero missing links on the same source and Git inventories. [Pinned VitePress source](https://github.com/vuejs/vitepress/blob/1fc537b78cda287fa23c1129a815ad9455fd8106/docs/en/guide/getting-started.md) · [Published VitePress guide](https://vuejs.github.io/vitepress/v1/guide/getting-started) · [Pinned Knowledge Doc source](https://github.com/alliecatowo/knowledge-doc/blob/0f4946465b50de326491d6c3e7d8fc9c164dce05/apps/web/handbook/index.md)

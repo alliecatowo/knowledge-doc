@@ -13,7 +13,7 @@ const migrations = new URL('../../apps/api/migrations/', import.meta.url)
 const { Hono } = createRequire(new URL('../../apps/api/package.json', import.meta.url))('hono')
 const digest = (path) => createHash('sha256').update(readFileSync(path)).digest('hex')
 
-async function fixture(t) {
+async function fixture(t, {beforePageScope=false}={}) {
   const dir = mkdtempSync(join(tmpdir(), 'docmaint-recovery-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
   const old = join(dir, 'old.sqlite'), current = join(dir, 'current.sqlite')
@@ -21,7 +21,7 @@ async function fixture(t) {
   try {
     source.exec('PRAGMA foreign_keys=ON')
     for (const name of readdirSync(migrations).filter((name) => name.endsWith('.sql')).sort()) {
-      source.exec(readFileSync(new URL(name, migrations), 'utf8'))
+      if (!beforePageScope || name<'0028') source.exec(readFileSync(new URL(name, migrations), 'utf8'))
     }
     source.exec(`
       INSERT INTO user(id,name,email,createdAt,updatedAt) VALUES('owner','Test owner','test@example.invalid',1,1);
@@ -79,6 +79,7 @@ async function fixture(t) {
         VALUES('17:live:42','123','Organization','free',1);
       INSERT INTO audit VALUES('key-history','survivor','owner','credential.created','key','fixture');
     `)
+    if (!beforePageScope) source.exec("UPDATE hosted_review SET page_path='docs/private-recovery-fixture.md',page_patch_allowed=0 WHERE state='completed'")
     await backup(source, current)
   } finally { source.close() }
   const store = join(dir, 'old-artifacts')
@@ -133,7 +134,7 @@ test('an old backup cannot serve purged evidence or resume queued effects after 
   const file = join(options.output,'candidate.sqlite')
   assert.equal(digest(file), receipt.candidateSha256)
   const candidate = readFileSync(file)
-  for (const marker of ['fixture-key-envelope','fixture-native-envelope','fixture-project-label','fixture-private-review-quote']) {
+  for (const marker of ['fixture-key-envelope','fixture-native-envelope','fixture-project-label','fixture-private-review-quote','docs/private-recovery-fixture.md']) {
     assert.equal(candidate.includes(Buffer.from(marker)), false, marker)
   }
   const db = new DatabaseSync(file)
@@ -225,3 +226,66 @@ test('a rotated credential, changed role and new repository generation retire th
     }
   } finally { db.close() }
 })
+
+const retentionName = 'erase_review_page_with_findings'
+
+async function copyDatabase(file, target) {
+  const db = new DatabaseSync(file, {readOnly:true})
+  try { await backup(db,target) } finally { db.close() }
+}
+
+test('capture and restore reject altered retention code and unknown schema objects', async t => {
+  const options = await fixture(t)
+  const db = new DatabaseSync(options.backup,{readOnly:true})
+  const reviewed = db.prepare('SELECT sql FROM sqlite_schema WHERE name=?').get(retentionName).sql
+  db.close()
+  const cases = [
+    'DROP TRIGGER '+retentionName+'; '+reviewed.replace('NEW.page_path IS NOT NULL','NEW.page_path IS NULL'),
+    'CREATE TRIGGER extra_retention AFTER UPDATE ON hosted_review BEGIN SELECT 1; END;',
+    'CREATE VIEW extra_receipts AS SELECT id FROM hosted_review;',
+    'CREATE INDEX extra_lookup ON hosted_review(created_at);',
+    'DROP INDEX hosted_review_expiry; CREATE INDEX hosted_review_expiry ON hosted_review(created_at);',
+  ]
+  for (const [index,sql] of cases.entries()) {
+    const source = join(options.dir,'unreviewed-'+index+'.sqlite')
+    await copyDatabase(options.backup,source)
+    const changed = new DatabaseSync(source)
+    try { changed.exec(sql) } finally { changed.close() }
+    const manifest = join(options.dir,'rejected-'+index+'.json')
+    assert.throws(()=>capture({source,manifest,environment:options.environment,through:options.after}),/schema review/)
+    assert.equal(existsSync(manifest),false)
+    await assert.rejects(restore({...options,backup:source}),/schema review/)
+    assert.equal(existsSync(options.output),false)
+  }
+})
+
+for (const version of ['current','omitted trigger','before page scope']) {
+  test('restored review retention works for '+version,async t=>{
+    const options = await fixture(t,{beforePageScope:version==='before page scope'})
+    if (version==='omitted trigger') {
+      const db = new DatabaseSync(options.backup)
+      try { db.exec('DROP TRIGGER '+retentionName) } finally { db.close() }
+    }
+    await restore(options)
+    const candidate = new DatabaseSync(join(options.output,'candidate.sqlite'))
+    try {
+      const trigger = candidate.prepare('SELECT sql FROM sqlite_schema WHERE type=? AND name=?')
+      if (version==='before page scope') {
+        assert.equal(trigger.get('trigger',retentionName),undefined)
+        candidate.exec(readFileSync(new URL('0028_review_page_scope.sql',migrations),'utf8'))
+      }
+      assert.ok(trigger.get('trigger',retentionName))
+      candidate.exec(`PRAGMA foreign_keys=ON; BEGIN;
+        INSERT INTO run(id,workspace_id,repository_id,actor_id,request_key,request_hash,status,created_at)
+        VALUES('new-run','survivor','kept','owner','new-key','digest','succeeded','fixture');
+        INSERT INTO hosted_review(id,workspace_id,repository_id,run_id,actor_id,model_id,reader_task,generation,head_sha,
+          policy_digest,context_digest,disclosure_digest,request_key,state,created_at,expires_at,findings_json,page_path,page_patch_allowed)
+        VALUES('new-review','survivor','kept','new-run','owner','llama','setup',1,'head','policy','context','disclosure',
+          'new-review','completed','fixture',123,'[]','docs/retention-test.md',0);
+        UPDATE hosted_review SET findings_json=NULL WHERE id='new-review'`)
+      assert.deepEqual({...candidate.prepare("SELECT findings_json,page_path,page_patch_allowed FROM hosted_review WHERE id='new-review'").get()},
+        {findings_json:null,page_path:null,page_patch_allowed:null})
+      candidate.exec('ROLLBACK')
+    } finally { candidate.close() }
+  })
+}

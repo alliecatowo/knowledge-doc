@@ -8177,6 +8177,25 @@
               "type": "boolean"
             },
             "in": "query"
+          },
+          {
+            "name": "page_path",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 190,
+              "description": "Exact repository-relative Markdown or MDX page selected for this review."
+            }
+          },
+          {
+            "name": "page_revision",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$",
+              "description": "Optional commit pin for a selected page. The assessment and current default branch must match."
+            }
           }
         ],
         "responses": {
@@ -13440,6 +13459,12 @@
                 "minimum": 1
               }
             }
+          },
+          "page_path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 190,
+            "description": "Exact repository-relative Markdown or MDX page selected for this review."
           }
         },
         "required": [
@@ -13583,6 +13608,16 @@
             "items": {
               "type": "string"
             }
+          },
+          "page_path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 190,
+            "description": "Exact repository-relative Markdown or MDX page selected for this review."
+          },
+          "can_review_navigation": {
+            "type": "boolean",
+            "description": "For a page-specific navigation review, whether an outgoing link to another supplied guide can be assessed."
           }
         },
         "required": [
@@ -13639,6 +13674,17 @@
             "type": "integer",
             "minimum": 0,
             "description": "When starting a review with the saved repository preferences, pin this revision to reject changed preferences before dispatch."
+          },
+          "page_path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 190,
+            "description": "Exact repository-relative Markdown or MDX page selected for this review."
+          },
+          "page_revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{40}$",
+            "description": "Optional commit pin for a selected page. The assessment and current default branch must match."
           }
         },
         "required": [
@@ -14021,6 +14067,17 @@
             "type": "integer",
             "minimum": 0,
             "description": "When starting a review with the saved repository preferences, pin this revision to reject changed preferences before dispatch."
+          },
+          "page_path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 190,
+            "description": "Exact repository-relative Markdown or MDX page selected for this review."
+          },
+          "page_revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{40}$",
+            "description": "Optional commit pin for a selected page. The assessment and current default branch must match."
           }
         },
         "required": [

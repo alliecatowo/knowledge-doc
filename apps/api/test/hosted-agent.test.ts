@@ -327,3 +327,95 @@ test('anchor evidence stays in its observed section and indexed page context fit
   assert.deepEqual(pairs[1].lines.map(line=>line.ref.line),[10,11])
   assert.ok(new TextEncoder().encode(navigationPrompt(pairs)).length<=8000)
 })
+
+test('a selected guide is the only finding target and can cite other approved guides', async () => {
+  const {hostedPrompt, parseHostedOutput, InvalidReviewOutput} = await import('../src/hosted-model')
+  const original = 'Create a workspace before installing the tool.'
+  const support = 'Install the tool before creating a workspace.'
+  const refs = [passage('d1','docs/quickstart.md',7,original),passage('d2','docs/install.md',13,support)]
+  const target = refs[0].path
+  const focused = hostedPrompt(refs,'setup',[],target)
+  assert.equal(JSON.parse(focused.prompt).target_page,target)
+  assert.equal(JSON.parse(hostedPrompt(refs,'setup').prompt).target_page,undefined)
+  assert.throws(() => hostedPrompt(refs,'setup',[],'docs/absent.md'))
+  const edit = {doc:'d1',source:'d2',kind:'supported_edit',summary:'Clarify the setup order.',
+    recommendation:'Finish installation before creating the workspace.',original,replacement:support}
+  const otherEdit = {...edit,doc:'d2',source:'d1',original:support,replacement:original}
+  const mixed = JSON.stringify({findings:[otherEdit,edit]})
+  const [finding] = await parseHostedOutput(mixed,refs,'setup',false,target)
+  assert.deepEqual([finding.documentation.path,finding.source.path],[target,refs[1].path])
+  await assert.rejects(parseHostedOutput(JSON.stringify({findings:[otherEdit]}),refs,'setup',false,target),InvalidReviewOutput)
+  const {binding,calls} = transport('{"findings":[]}')
+  assert.deepEqual(await runHostedModel(binding,hostedModels[0],refs,'setup',undefined,{pagePath:target,graph:[]}),[])
+  const request = JSON.parse(calls[0].messages.find(m => m.role === 'user')!.content)
+  assert.equal(request.review.target_page,target)
+})
+
+test('scoped navigation assesses only links starting on the selected page', async () => {
+  const pages = [passage('d1','docs/index.md',1,'Open the [release guide](./release.md).'),
+    passage('d2','docs/release.md',1,'To release to production, read [Production](./preview.md).'),
+    passage('d3','docs/preview.md',7,'Preview environments cannot serve production traffic.')]
+  const graph = [{from:'d1',to:'d2',relation:'links' as const},{from:'d2',to:'d3',relation:'links' as const}]
+  const reply=JSON.stringify({readings:[{pair:'p1',verdict:'mismatch',evidence:'L7'}]})
+  const {binding,calls} = transport(reply,hostedModels[0].model,reply)
+  const [finding] = await runHostedModel(binding,hostedModels[0],pages,'navigation',undefined,{graph,pagePath:'docs/release.md'})
+  assert.equal(finding.documentation.path,'docs/release.md')
+  assert.equal(finding.source.path,'docs/preview.md')
+  const sent = JSON.parse(calls[0].messages.find(m => m.role === 'user')!.content)
+  assert.deepEqual(sent.pairs.map((p:{source_page:string}) => p.source_page),['docs/release.md'])
+  const terminal = transport('{"findings":[]}')
+  await assert.rejects(runHostedModel(terminal.binding,hostedModels[0],pages,'navigation',undefined,{graph,pagePath:'docs/preview.md'}))
+  assert.equal(terminal.calls.length,0)
+})
+
+function indexedTransport(final:unknown, page:number) {
+  const generation=transport(JSON.stringify({name:'pagePassages',parameters:{page}}),hostedModels[0].model,
+    JSON.stringify({findings:[final]}))
+  const binding = {run:async (model:string, input:Payload & {text?:string[]}, options:unknown) => {
+    if (input.text) return {data:input.text.map(() => Array.from({length:768},(_,i)=>Number(i===0)))}
+    return Reflect.apply(generation.binding.run,generation.binding,[model,input,options])
+  }} as unknown as Ai
+  return {binding,calls:generation.calls}
+}
+
+test('scoped index ranking sends only citable passages and can retrieve a displaced passage on the next call', async () => {
+  const refs = Array.from({length:7},(_,i) => passage('d'+(i+1),'docs/guide-'+i+'.md',3,'Install and configure the workspace for guide '+(i+1)+'.'))
+  const targetLine='Configure the startup timeout before running the application.'
+  const supportLine='The startup timeout unit varies by runtime environment.'
+  refs[6].excerpt='Prepare the application settings.\n'+targetLine
+  refs[4].excerpt='Configure the runtime environment.\n\n'+supportLine
+  const target = refs[6].path
+  const question={documentation_line:'d7:4',evidence_line:'d5:5',kind:'editorial_question',summary:'Clarify the startup timeout unit.',
+    recommendation:'Which timeout unit applies to this environment?',replacement:null}
+  const {binding,calls}=indexedTransport(question,5)
+  const link={from:'d5',to:'d7',relation:'links' as const}
+  const [finding] = await runHostedModel(binding,hostedModels[0],refs,'guide',async()=>{},
+    {graph:[link,{...link,from:'d6'}],pagePath:target,index:{}})
+  const [first,followup]=calls.map(call=>call.messages.find(m=>m.role==='user')!.content)
+  const body=JSON.parse(first)
+  assert.equal(body.review.target_page,target)
+  assert.equal(body.review.excerpts[0].path,target)
+  assert.deepEqual(body.review.excerpts.map((ref:{id:string})=>ref.id),['d7','d1','d2','d3','d4'])
+  assert.deepEqual(body.ranked_passage_ids,['d1','d2','d3','d4'])
+  assert.equal(first.includes(supportLine),false)
+  const evidence=JSON.parse(followup).evidence as {path:string;lines:[string,string][]}[]
+  assert.deepEqual(JSON.parse(followup).relationships,[link])
+  assert.deepEqual(evidence.filter(row=>row.path===refs[4].path).flatMap(row=>row.lines).at(-1),['d5:5',supportLine])
+  assert.deepEqual(finding.documentation,{...refs[6],id:'d7:4',line:4,excerpt:targetLine})
+  assert.deepEqual(finding.source,{...refs[4],id:'d5:5',line:5,excerpt:supportLine})
+})
+
+test('an indexed tool follow-up keeps invalid citations and uncorroborated changes undelivered',async()=>{
+  const {InvalidReviewOutput}=await import('../src/hosted-model')
+  const refs=[passage('d1','docs/start.md',7,'Install the tool before starting a workspace.'),
+    passage('d2','docs/profile.md',15,'Choose a name for the workspace in your profile.')]
+  const edit={kind:'supported_edit',documentation_line:'d1:7',evidence_line:'d2:15',summary:'Restart the database first.',
+    recommendation:'Require a database restart before starting the workspace.',replacement:'Restart the database before starting a workspace.'}
+  for (const row of [edit,{...edit,documentation_line:'d2:15'},{...edit,evidence_line:'d2:99'},
+    {...edit,evidence_line:'d1:7'}, {...edit,kind:'editorial_question'}]) {
+    const {binding,calls}=indexedTransport(row,1)
+    await assert.rejects(runHostedModel(binding,hostedModels[0],refs,'guide',async()=>{},
+      {graph:[],pagePath:refs[0].path,index:{}}),InvalidReviewOutput)
+    assert.equal(calls.length,2)
+  }
+})

@@ -1,4 +1,5 @@
-import type { NavigationCoverage } from './hosted-navigation'
+import { focusedPageContext } from './focused-page-context'
+import { pageNavigationEdges, type NavigationCoverage } from './hosted-navigation'
 import { initialDisposition, receiptDispositions, type ReviewDisposition } from './review-dispositions'
 import { allowPolicy, hostedEnabled as enabled, repositoryReviewDefaults, updateReviewDefaults, verifyReviewDefaults } from './review-defaults'
 import { page, slicePage } from './pagination'
@@ -53,7 +54,7 @@ import {
   type Run,
   type Service,
 } from './types'
-import { policyDigest } from '@doc-maintain/engine'
+import { policyDigest, safePath, secretOrVendor } from '@doc-maintain/engine'
 
 const route = '/api/v1/workspaces/:workspaceId/repos/:repoId/inference/hosted'
 const requireEnabled = (env: Bindings) => {
@@ -70,6 +71,9 @@ const conflict = () =>
 type Provider = 'cloudflare' | NativeModel['id']
 type ModelId = NativeModel['id'] | HostedModel['id']
 type Receipt = {
+  page_path: string | null
+  page_patch_allowed: number | null
+  expires_at: number
   navigation_assessed: number | null
   navigation_total: number | null
   dispositions_json?: string
@@ -88,6 +92,7 @@ type Receipt = {
   disclosure_digest: string
 }
 export type HostedReview = {
+  page_path?: string
   navigation_coverage?: NavigationCoverage
   provider: Provider
   billing_mode: 'included' | 'byok'
@@ -102,12 +107,12 @@ export type HostedReview = {
   units: number
   findings: (ReturnType<typeof presentFinding> & {disposition: ReviewDisposition})[]
 }
-function presentReviewFindings(findings: HostedFinding[], decisions: Record<string, ReviewDisposition> = {}): HostedReview['findings'] {
+function presentReviewFindings(findings: HostedFinding[], decisions: Record<string, ReviewDisposition> = {}, allowPatches = true): HostedReview['findings'] {
   return findings.flatMap(finding => {
     const result = presentFinding(finding)
     if (!result) return []
     const disposition = Object.hasOwn(decisions, finding.id) ? decisions[finding.id] : initialDisposition
-    return [{...result, disposition, can_prepare_patch: result.can_prepare_patch && disposition.status === 'open'}]
+    return [{...result, disposition, can_prepare_patch: allowPatches && result.can_prepare_patch && disposition.status === 'open'}]
   })
 }
 function reviewFields(row: Receipt): HostedReview {
@@ -117,6 +122,7 @@ function reviewFields(row: Receipt): HostedReview {
   const decisions = JSON.parse(row.dispositions_json ?? '{}') as Record<string,ReviewDisposition>
   return {
     ...(row.navigation_assessed != null && row.navigation_total != null ? {navigation_coverage:{assessed:row.navigation_assessed,total:row.navigation_total}} : {}),
+    ...(row.page_path ? {page_path:row.page_path} : {}),
     provider: row.provider,
     cost_micro_usd: row.cost_micro_usd,
     billing_mode: row.provider === 'cloudflare' ? 'included' : 'byok',
@@ -128,7 +134,7 @@ function reviewFields(row: Receipt): HostedReview {
     status: 'completed',
     created_at: row.created_at,
     units: row.provider === 'cloudflare' ? 1 : 0,
-    findings: presentReviewFindings(JSON.parse(row.findings_json), decisions),
+    findings: presentReviewFindings(JSON.parse(row.findings_json), decisions, !row.page_path || row.page_patch_allowed===1),
   }
 }
 export type ReviewPosition = {created_at:string; id:string}
@@ -200,7 +206,18 @@ function readerTask(value: unknown): ReaderTask {
   if (!selected) throw invalid('Choose one of the available reader tasks.')
   return selected
 }
-async function preview(env: Bindings, r: Repository, runId: string, task: ReaderTask, native?: NativeModel, indexed = false) {
+type PageScope = { path:string; revision?:string }
+
+function selectedPage(path:unknown, revision:unknown):PageScope | undefined {
+  if (path === undefined && revision === undefined) return
+  if (typeof path !== 'string' || !safePath(path) || path.length > 190 || secretOrVendor(path) || !/\.mdx?$/i.test(path))
+    throw invalid('Choose a repository-relative Markdown or MDX page.')
+  if (revision !== undefined && (typeof revision !== 'string' || !/^[a-f0-9]{40}$/.test(revision)))
+    throw invalid('Choose a page at a valid repository revision.')
+  return {path, revision}
+}
+
+async function preview(env: Bindings, r: Repository, runId: string, task: ReaderTask, native?: NativeModel, indexed = false, scope?: PageScope) {
   if (!uuid.test(runId)) throw invalid('Select a current repository assessment.')
   const run = await findRun(env, r, runId),
     artifact = await getArtifact(env, run)
@@ -209,6 +226,7 @@ async function preview(env: Bindings, r: Repository, runId: string, task: Reader
     run.mode !== 'check' ||
     !head ||
     r.source_sha !== head ||
+    (scope?.revision !== undefined && scope.revision !== head) ||
     artifact.policyComparisonOnly ||
     artifact.report.policy_digest !== r.policy_digest ||
     !['succeeded', 'incomplete'].includes(run.status)
@@ -220,7 +238,9 @@ async function preview(env: Bindings, r: Repository, runId: string, task: Reader
   const git = await repositoryClient(env, r.installation_id, r.github_repo_id)
   if ((await headSha(git, r.full_name, r.default_branch)) !== head) throw stale()
   let context = artifact.hostedContext
-  if (!context || indexed) {
+  if (scope) {
+    context = await focusedPageContext(env, r, run, artifact.policy, scope.path, indexed, git, artifact.hostedContext, task)
+  } else if (!context || indexed) {
     // Assessments made before this release have no excerpt cache. Read the same committed objects.
     const snapshot = await snapshots(git, r.full_name, head, undefined, !run.request_key.startsWith('push/'))
     if (snapshot.policyChanged || (await policyDigest(snapshot.policy)) !== r.policy_digest) throw stale()
@@ -236,18 +256,27 @@ async function preview(env: Bindings, r: Repository, runId: string, task: Reader
       r.policy_digest,
       native?.id ?? 'cloudflare',
       task,
+      ...(scope ? [{page_path:scope.path, index_repository:indexed}] : []),
       context,
     ]),
   )
   const graph = context.graph ?? []
-  const limitations = task === 'navigation' && !graph.some(edge => edge.relation === 'links')
-    ? [...context.limitations, 'No link between two guide passages could be verified in this selection.']
+  if (scope && !context.excerpts.some(ref=>ref.kind==='documentation' && ref.path===scope.path))
+    throw invalid('No eligible committed passages were found on the selected page.')
+  const reviewGraph = scope && task==='navigation' ? pageNavigationEdges(context.excerpts,graph,scope.path) : graph
+  const hasLinks = reviewGraph.some(edge=>edge.relation==='links')
+  const limitations = task === 'navigation' && !hasLinks
+    ? [...context.limitations, scope ? 'No outgoing link from the selected page to another supplied guide could be verified.' :
+      'No link between two guide passages could be verified in this selection.']
     : context.limitations
   return {
     run,
     policy: artifact.policy,
-    data: { reader_task: task, run_id: run.id, head_sha: head, context_digest, excerpts: context.excerpts, limitations },
-    graph,
+    data: { reader_task: task, run_id: run.id, head_sha: head, context_digest, excerpts: context.excerpts, limitations,
+      ...(scope ? {page_path:scope.path} : {}),
+      ...(scope && task==='navigation' ? {can_review_navigation:hasLinks} : {}) },
+    hasLinks, graph: reviewGraph,
+    allowPagePatch: artifact.report.completed === true && artifact.policy.enabled !== false && artifact.policy.pull_requests?.maintenance !== false,
   }
 }
 async function prior(
@@ -273,6 +302,7 @@ async function prior(
       model,
       context,
     ).first<Receipt>())
+  if (found && found.expires_at <= Date.now()) throw stale()
   return found ? reviewFields(found) : null
 }
 async function requireReviewableRepo(c: Ctx) {
@@ -307,6 +337,7 @@ async function performReview(
     'disclosure_digest',
     'reader_task',
     'defaults_revision',
+    ...(grant ? [] : ['page_path','page_revision']),
     ...(native ? ['credential_id', 'credential_revision', 'max_cost_micro_usd'] : ['model_id', 'index_repository']),
   ]
   if (
@@ -336,7 +367,8 @@ async function performReview(
       !Number.isSafeInteger(b.credential_revision))
   )
     throw invalid('Approve the disclosed operation cap and current credential.')
-  const { run, policy, data, graph } = await preview(env, r, b.run_id, readerTask(b.reader_task), native, b.index_repository === true)
+  const scope = selectedPage(b.page_path, b.page_revision)
+  const { run, policy, data, graph, hasLinks, allowPagePatch } = await preview(env, r, b.run_id, readerTask(b.reader_task), native, b.index_repository === true, scope)
   allowPolicy(policy, hosted, native, b.credential_id)
   if (b.defaults_revision !== undefined)
     await verifyReviewDefaults(env, r, policy, b.defaults_revision, modelId, b.index_repository === true)
@@ -356,6 +388,8 @@ async function performReview(
   )
     throw stale()
   if (b.context_digest !== data.context_digest) throw stale()
+  if (scope && data.reader_task === 'navigation' && !hasLinks)
+    throw invalid('No outgoing link from this page to another supplied guide could be verified. Choose a different reader task.')
   if (hosted?.paid && (await planId(env, r.workspace_id)) === 'free')
     throw new Fault(403, 'PLAN_REQUIRED', 'This model requires a paid workspace plan.')
   if (!data.excerpts.some((e) => e.kind === 'documentation'))
@@ -460,6 +494,11 @@ async function performReview(
         run.expires_at! <= Date.now()
       )
         throw stale()
+      if (scope) {
+        const live = await findRun(env, fresh, run.id)
+        if (live.artifact_key!==run.artifact_key || !live.expires_at || live.expires_at<=Date.now() ||
+            !['succeeded','incomplete'].includes(live.status)) throw stale()
+      }
       if (grant) {
         const current = await loadScheduleGrant(env, fresh)
         if (
@@ -486,7 +525,7 @@ async function performReview(
     if (native) {
       const result = await nativeGeneration(native, data.excerpts, data.reader_task, recheck, () => {
         dispatched = true
-      }, graph)
+      }, graph, scope?.path)
       findings = result.findings
       cost = result.cost
     } else {
@@ -496,13 +535,13 @@ async function performReview(
         expires: run.expires_at!,
         identity: await digest(JSON.stringify([
           'bge-base-en-v1.5-v1', r.workspace_id, r.id, r.generation, run.id,
-          data.head_sha, r.policy_digest, disclosureDigest, data.excerpts, graph,
+          data.head_sha, r.policy_digest, disclosureDigest, data.excerpts, graph, ...(scope ? [scope.path] : []),
         ])),
       } : undefined
       const result = await runHostedReview(env.AI!, hosted!, data.excerpts, data.reader_task, async () => {
         await recheck()
         dispatched = true
-      }, {graph, index: cache ? {cache, authorize: async () => { await recheck() }} : undefined})
+      }, {graph, pagePath:scope?.path, index: cache ? {cache, authorize: async () => { await recheck() }} : undefined})
       findings = result.findings
       coverage = result.navigation_coverage
     }
@@ -512,8 +551,10 @@ async function performReview(
     const results = await env.DB.batch([
       sql(
         env.DB,
-        `UPDATE hosted_review SET state='completed',cost_micro_usd=?,findings_json=?,finding_count=?,navigation_assessed=?,navigation_total=? WHERE id=? AND state='dispatched'
+        `UPDATE hosted_review SET state='completed',cost_micro_usd=?,findings_json=?,finding_count=?,navigation_assessed=?,navigation_total=?,page_path=?,page_patch_allowed=? WHERE id=? AND state='dispatched'
         AND expires_at>? AND EXISTS(SELECT 1 FROM repository WHERE id=? AND workspace_id=? AND generation=? AND source_sha=? AND policy_digest=? AND state IN ('active','preview'))
+        AND EXISTS(SELECT 1 FROM run a WHERE (a.workspace_id,a.repository_id,a.id,a.generation)=(hosted_review.workspace_id,hosted_review.repository_id,hosted_review.run_id,hosted_review.generation)
+          AND a.artifact_key=? AND a.expires_at>? AND a.status IN ('succeeded','incomplete'))
         AND EXISTS(SELECT 1 FROM usage_reservation u WHERE u.workspace_id=hosted_review.workspace_id
           AND u.effect_id=hosted_review.id AND u.status=? AND u.billing_kind=?)`,
         cost,
@@ -521,6 +562,8 @@ async function performReview(
         findings.length,
         coverage?.assessed ?? null,
         coverage?.total ?? null,
+        scope?.path ?? null,
+        scope ? Number(allowPagePatch) : null,
         reviewId,
         Date.now(),
         r.id,
@@ -528,6 +571,8 @@ async function performReview(
         r.generation,
         data.head_sha,
         r.policy_digest,
+        run.artifact_key,
+        Date.now(),
         native ? 'settled' : 'reserved',
         native ? 'byok' : 'hosted',
       ),
@@ -554,8 +599,9 @@ async function performReview(
         status: 'completed',
         created_at: time,
         units: native ? 0 : 1,
-        findings: presentReviewFindings(findings),
+        findings: presentReviewFindings(findings, {}, !scope || allowPagePatch),
         ...(coverage ? {navigation_coverage:coverage} : {}),
+        ...(scope ? {page_path:scope.path} : {}),
       } satisfies HostedReview,
       status: 201 as const,
     }
@@ -924,6 +970,7 @@ export function registerHostedInference(app: Hono<Service>) {
       c.req.query('run_id') ?? '',
       readerTask(c.req.query('reader_task')),
       native, !native && c.req.query('index_repository') === 'true',
+      selectedPage(c.req.query('page_path'),c.req.query('page_revision')),
     )
     return c.json(data)
   })

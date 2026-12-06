@@ -2003,6 +2003,8 @@ export interface components {
                 assessed: number;
                 total: number;
             };
+            /** @description Exact repository-relative Markdown or MDX page selected for this review. */
+            page_path?: string;
         };
         HostedReviewState: {
             enabled: boolean;
@@ -2033,6 +2035,10 @@ export interface components {
             context_digest: string;
             excerpts: components["schemas"]["HostedExcerpt"][];
             limitations: string[];
+            /** @description Exact repository-relative Markdown or MDX page selected for this review. */
+            page_path?: string;
+            /** @description For a page-specific navigation review, whether an outgoing link to another supplied guide can be assessed. */
+            can_review_navigation?: boolean;
         };
         HostedReviewRequest: {
             /** Format: uuid */
@@ -2049,6 +2055,10 @@ export interface components {
             index_repository?: true;
             /** @description When starting a review with the saved repository preferences, pin this revision to reject changed preferences before dispatch. */
             defaults_revision?: number;
+            /** @description Exact repository-relative Markdown or MDX page selected for this review. */
+            page_path?: string;
+            /** @description Optional commit pin for a selected page. The assessment and current default branch must match. */
+            page_revision?: string;
         };
         DocumentationHeading: {
             title: string;
@@ -2133,6 +2143,10 @@ export interface components {
             max_cost_micro_usd: number;
             /** @description When starting a review with the saved repository preferences, pin this revision to reject changed preferences before dispatch. */
             defaults_revision?: number;
+            /** @description Exact repository-relative Markdown or MDX page selected for this review. */
+            page_path?: string;
+            /** @description Optional commit pin for a selected page. The assessment and current default branch must match. */
+            page_revision?: string;
         };
         ReaderProviderList: {
             providers: {
@@ -8337,6 +8351,8 @@ export interface operations {
                 reader_task?: "guide" | "setup" | "usage" | "troubleshooting" | "navigation";
                 provider?: "cloudflare" | "openai" | "anthropic" | "gemini";
                 index_repository?: boolean;
+                page_path?: string;
+                page_revision?: string;
             };
             header?: never;
             path: {

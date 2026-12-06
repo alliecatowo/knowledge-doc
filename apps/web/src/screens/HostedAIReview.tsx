@@ -93,6 +93,7 @@ function ReviewResult({base, id, repository, historyLink, proposalsLink, canMain
     {result.error ? <Fault error={result.error} retry={result.refresh}/> : !review ? <Loading>Loading review…</Loading> : <>
       <header className="review-heading"><div><h2>{taskNames[review.reader_task]}</h2>
         <p><time dateTime={review.created_at}>{date(review.created_at)}</time> · <code>{review.head_sha.slice(0, 8)}</code></p>
+        {review.page_path && <p className="review-scope-path">Reviewed page · <a href={evidenceLink(repository,review.head_sha,review.page_path,'')} target="_blank" rel="noreferrer">{review.page_path}</a></p>}
         {coverage && <p>{coverage.assessed} of {coverage.total} supplied {coverage.total === 1 ? 'link' : 'links'} assessed</p>}</div>
         <span className="review-total">{findingCount(review.findings.length)}</span></header>
       {review.findings.length === 0 && <div className="review-empty"><FileCheck2 size={28} aria-hidden/><h3>{coverage ? 'No findings in the assessed links' : 'No findings'}</h3>{!coverage && <p>The agent found no changes to suggest in the passages it reviewed.</p>}</div>}

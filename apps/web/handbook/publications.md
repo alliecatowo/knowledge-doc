@@ -8,6 +8,8 @@ Select the repository containing the site's Markdown. If the site lives under a 
 
 Open **Documentation → Documentation map** to follow a link such as `./configuration#credentials` to its section in the committed guide. The map understands VitePress page names, `.html` links, directory indexes, and static Markdown reference links. The same routing rules inform repository checks and AI reviews. A custom rewrite, generated page, or Vue component can supply a route that Git alone cannot verify.
 
+To review a particular guide, open it in the map and choose **Review this page**. The preview identifies the file and commit and shows the passages the model will receive. Findings point to the selected guide. A linked page or a related instruction can supply the evidence. You can also choose a page from **Reviews → New review**. Running the review uses the repository’s saved model.
+
 ## A wiki maintained in Git
 
 GitHub stores its built-in Wiki in a separate Git repository. To review those pages, keep a copy in a repository the GitHub App can select. Put `Home.md` at its root so Knowledge Doc can recognize the wiki. In the documentation map, a link such as `[[Getting Started|Install the CLI]]` opens the committed `Getting-Started.md` page. [GitHub’s wiki link formats](https://docs.github.com/en/communities/documenting-your-project-with-wikis/editing-wiki-content#adding-links)

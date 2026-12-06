@@ -556,4 +556,4 @@ async function evaluateSnapshot(
   };
 }
 
-export { namedImports, declarations, markdownFacts, relativeTarget, selectedSourceLanguage } from "./parse.ts";
+export { namedImports, declarations, markdownFacts, markdownProseLines, relativeTarget, selectedSourceLanguage } from "./parse.ts";

@@ -119,3 +119,17 @@ test("existing reader and deterministic proposals keep their identities when rev
     assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   } finally {db.close();}
 });
+
+test("selected page filenames erase when a previous Worker expires the receipt", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec("CREATE TABLE hosted_review(id TEXT PRIMARY KEY, state TEXT, findings_json TEXT)");
+    db.exec("INSERT INTO hosted_review VALUES ('old','completed','[]')");
+    db.exec(migration("0028_review_page_scope"));
+    const fields = () => db.prepare("SELECT page_path,page_patch_allowed FROM hosted_review").get();
+    assert.deepEqual({...fields()}, {page_path:null,page_patch_allowed:null});
+    db.exec("UPDATE hosted_review SET page_path='docs/first-project.md',page_patch_allowed=0");
+    db.exec("UPDATE hosted_review SET findings_json=NULL");
+    assert.deepEqual({...fields()}, {page_path:null,page_patch_allowed:null});
+  } finally { db.close(); }
+});

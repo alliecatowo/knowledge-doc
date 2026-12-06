@@ -257,8 +257,9 @@ export async function nativeGeneration(
   recheck: () => Promise<string>,
   dispatched: () => void,
   graph?: EvidenceEdge[],
+  pagePath?: string,
 ) {
-  const { system, prompt } = hostedPrompt(excerpts, task, graph)
+  const { system, prompt } = hostedPrompt(excerpts, task, graph, pagePath)
   const anthropic = { model: m.model, system, messages: [{ role: 'user', content: prompt }] }
   const gemini = {
     systemInstruction: { parts: [{ text: system }] },
@@ -333,6 +334,6 @@ export async function nativeGeneration(
     output > maxOutput
   )
     throw unavailable('The provider did not confirm bounded usage.')
-  return { findings: await parseHostedOutput(source, excerpts, task), cost: costFor(m, input, output) }
+  return { findings: await parseHostedOutput(source, excerpts, task, false, pagePath), cost: costFor(m, input, output) }
 }
 export const nativeReviewRoute = root + '/:provider/reviews'

@@ -9,6 +9,12 @@ Knowledge Doc runs the included AI editor on Cloudflare Workers AI. The Worker u
 3. The validator resolves each citation against the approved passages. An editorial question can ask for a missing detail. A proposed edit must supply verifiable evidence and a literal preimage before it can become a patch. A clean result is valid.
 4. A request receipt and an atomic reservation limit concurrent usage. The service checks access again before provider calls and records the outcome. An ambiguous dispatch is retained for reconciliation. The workspace's plan determines the available hosted models and monthly allowance.
 
+## Review a selected page
+
+From a committed page in the repository’s documentation map, choose **Review this page**. The request identifies its repository-relative path and the commit shown in the map. The preview can read a page that fell outside the repository assessment’s file limit. The Worker verifies the immutable Git blob, validates the current repository policy, and selects bounded passages from the page and its supporting material. The model can cite another page or source file as evidence. Each finding must identify the selected page as its subject. A focused navigation review follows outgoing links to guides where destination evidence is available.
+
+The confirmation applies to the selected page, revision, task, indexing choice, provider, and passages. The retained result links back to that page at the reviewed commit. The page path expires with the source-bearing findings and is omitted from the history list. A partial parent assessment can support a read-only review. Preparing a patch still requires the writer’s full assessment and policy checks.
+
 ## Repository review defaults
 
 A repository administrator can save the model for interactive reviews in **Settings → AI and scheduling**. New repositories use the included Llama model. A committed `inference.profile_ref` takes precedence. To pin Llama and prohibit embedding, add this section to the repository policy.

@@ -42,7 +42,7 @@ mise exec -- node scripts/recovery.mjs restore \
   --output "$NEW_QUARANTINE_DIRECTORY"
 ```
 
-Supply UTC timestamps ending in `Z`. The tool verifies the deployment name and manifest digest, then compares the authority checkpoint to the latest change that must be included. It accepts a copy with the current reviewed schema. Migrate older schema versions in an isolated working copy and review any newly introduced tables, views, triggers or effect handlers first.
+Supply UTC timestamps ending in `Z`. The tool verifies the deployment name and manifest digest, then compares the authority checkpoint to the latest change that must be included. It accepts a copy with the current reviewed schema. Recovery checks explicit indexes against the reviewed migrations and validates the complete page-retention trigger definition before it modifies the quarantine copy. When both page-review columns exist and the trigger is absent, recovery reinstalls it from migration 0028. A backup from before page-scoped reviews can be quarantined on its original schema. Apply any outstanding migrations to the candidate before switching Workers. Review newly introduced tables, views, triggers and effect handlers before restoring a newer schema.
 
 A completed directory contains `candidate.sqlite`, an empty `artifacts/`, and `quarantine.json`. The receipt identifies the checkpoint, manifest and candidate hashes. An interrupted directory without a receipt is an incomplete restore. Restart from the original inputs into a fresh directory. The program has no network or cloud operations.
 
