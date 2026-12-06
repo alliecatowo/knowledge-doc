@@ -221,5 +221,5 @@ export async function runHostedModel(
     } catch (error) { if (error instanceof InvalidReviewOutput) return null; throw error }
   })
   const findings = await parseHostedOutput(result.text, result.supplied, readerTask, true)
-  return qualifyReaderFindings(findings.filter(finding => !result.offTask.has(finding.id)), result.verified)
+  return qualifyReaderFindings(findings.filter(finding => !result.offTask.has(finding.id)), result.verified, result.corrections)
 }

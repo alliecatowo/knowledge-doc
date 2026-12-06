@@ -149,8 +149,8 @@ test('a paraphrase needs independent corroboration, including the exact supporti
     assert.equal(finding.kind,expected)
     if (expected === 'editorial_question') {
       assert.equal(finding.replacement,null)
-      assert.ok(finding.recommendation.includes(original))
-      assert.ok(finding.recommendation.includes(support))
+      assert.ok(finding.recommendation.includes(original.slice(0,-1)))
+      assert.ok(finding.recommendation.includes(support.slice(0,-1)))
     }
   }
 })
@@ -175,4 +175,23 @@ test('even a positive verifier cannot reintroduce a disputed prerequisite absent
   const [review] = await runHostedModel(binding,hostedModels[0],refs,'setup')
   assert.equal(review.kind,'editorial_question')
   assert.equal(review.replacement,null)
+})
+
+test('the second reading can correct a blended instruction only with a complete applicable quoted line', async () => {
+  const original = 'Restart the database before rotating the key.'
+  const support = 'Rotate the key while the database is running.'
+  const refs = [passage('d1','docs/setup.md',1,'# Rotation\n\n'+original),passage('d2','docs/keys.md',5,'# Keys\n\n'+support)]
+  const draft = JSON.stringify({findings:[{doc:'d1',source:'d2',kind:'supported_edit',original,
+    replacement:'Restart the database and rotate the key while it is running.',summary:'Check the rotation order.',recommendation:'Restart the database.'}]})
+  for (const [verdict,quote,accepted] of [['correct_with_quote',support,true],['unclear',support,false],['correct_with_quote','Rotate the key',false]] as const) {
+    const {binding,calls} = transport(draft,hostedModels[0].model,JSON.stringify({verdicts:[{candidate:0,verdict,quote}]}))
+    const [result] = await runHostedModel(binding,hostedModels[0],refs,'usage')
+    assert.equal(calls.length,2)
+    assert.equal(result.replacement,accepted ? support : null)
+    if (!accepted) {
+      assert.equal(result.documentation.line,3)
+      assert.equal(result.source.line,7)
+      assert.equal(result.recommendation,'Should readers follow “Restart the database before rotating the key” or “Rotate the key while the database is running”?')
+    }
+  }
 })

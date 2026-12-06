@@ -2,6 +2,8 @@
 
 The downloadable CLI includes the local engine and stdio MCP server. Install Node 24.12 or later and Git. Working-tree reads and protected writes also require Python 3.11 or later on macOS or Linux. Commit and index comparisons use Git directly.
 
+To review guides in your checkout, use [Codex device sign-in](https://knowledge-doc.alliecatowo.workers.dev/docs/codex) or a [compatible model endpoint](https://knowledge-doc.alliecatowo.workers.dev/docs/local-provider). The archive includes both guides under `reference/apps/web/handbook/`.
+
 ## Download and run
 
 Download the archive and matching `.sha256` file from the same release. In the downloads directory, verify the checksum before extracting. For a versioned prerelease archive, substitute its exact filename in these commands. [GitHub releases](https://github.com/alliecatowo/knowledge-doc/releases)

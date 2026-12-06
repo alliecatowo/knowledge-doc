@@ -138,7 +138,7 @@ test("one-call local editor turns a blended prerequisite into a question", async
   const [finding] = JSON.parse(result.stdout).findings;
   assert.equal(finding.kind, "editorial_question");
   assert.equal(finding.replacement, null);
-  assert.ok(finding.recommendation.includes(oldInstruction));
+  assert.ok(finding.recommendation.includes(oldInstruction.slice(0,-1)));
 });
 
 test("redirects and failed, oversized, ungrounded or credential-bearing responses are never retried or disclosed", async t => {

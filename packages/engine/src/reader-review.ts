@@ -81,17 +81,36 @@ export function needsCorroboration(finding: HostedFinding) {
   return !completeTarget || !copiedInstruction
 }
 
-export function qualifyReaderFindings(findings: HostedFinding[], verified = new Map<string,string>()) {
+function questionEvidence(ref: Excerpt, target?: string) {
+  const lines = ref.excerpt.split('\n')
+  const index = target ? lines.findIndex(line => line.includes(target)) :
+    lines.findIndex(line => line.trim() && !/^\s*#/.test(line))
+  const passage = index < 0 ? ref : {...ref, excerpt: lines[index], line: ref.line + index}
+  const text = (target ?? passage.excerpt).trim()
+  // Use a complete short sentence. For a long instruction, link the exact
+  // line instead of showing a clipped phrase that could omit its condition.
+  const sentence = text.match(/^.{1,178}?[.!?](?=\s|$)/u)?.[0]
+  const quote = target && text.length <= 180 ? text : sentence ?? (text.length <= 180 ? text : undefined)
+  return {passage, label: quote ? '“' + quote.replace(/[.!?]$/u, '') + '”' : 'the instruction on line ' + passage.line + (target ? ' of the guide' : ' of the cited page')}
+}
+
+export function qualifyReaderFindings(findings: HostedFinding[], verified = new Map<string,string>(), corrections = new Map<string,string>()) {
   return findings.map((finding): HostedFinding => {
+    const instruction = corrections.get(finding.id)
+    if (instruction && prose(instruction, 240) && instruction !== finding.original && !/^\s*(?:[#>|*+-]|\d+[.)]\s|`{3})/.test(instruction)) {
+      const corrected = {...finding, replacement: instruction}
+      if (!needsCorroboration(corrected)) return {...corrected,
+        summary: 'Align the guide with its cited instruction',
+        recommendation: 'Use the complete instruction from the corroborating passage.'}
+    }
     const quote = verified.get(finding.id)
     if (quote && !retainsUnsupportedPhrase(finding)) return {...finding, corroborating_quote: quote}
     if (!needsCorroboration(finding)) return finding
-    const clip = (text: string) => text.length <= 150 ? text : text.slice(0, 149) + '…'
-    const supportingText = finding.source.excerpt.split('\n').filter(line => line.trim() && !/^\s*#/.test(line)).join(' ').trim()
+    const target = questionEvidence(finding.documentation, finding.original ?? undefined)
+    const support = questionEvidence(finding.source)
     return {...finding, kind: 'editorial_question', original: null, replacement: null,
-      summary: 'Confirm which instruction applies',
-      recommendation: 'The guide says “' + clip(finding.original ?? '') + '”. The cited page says “' +
-        clip(supportingText || finding.source.excerpt) + '”. Which instruction applies to this reader?'}
+      documentation: target.passage, source: support.passage, summary: 'Confirm which instruction applies',
+      recommendation: 'Should readers follow ' + target.label + ' or ' + support.label + '?'}
   })
 }
 
