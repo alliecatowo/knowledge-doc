@@ -8,7 +8,11 @@ The repository documentation map can open a hosted review for the selected page 
 
 The included Workers AI model assessed the outgoing link and returned zero findings in both modes. The indexed binding returned a provider error on one attempt, then completed on retry. These checks used the public Git revision and a real model binding. They measure this page and link only.
 
+A broader indexed editorial review of the same guide initially failed validation. An observed model response proposed a multiline replacement and attributed a quotation to the wrong passage. The editor now gives its final model call line identifiers from the approved evidence after a focused index lookup. On a repeat with the same public guide, the model read additional passages and returned zero findings. A separate synthetic guide contained conflicting payment instructions. Using the same indexed workflow, the included model identified the paid-plan requirement on line 6 of the setup guide and the Free allowance on line 12 of the plans guide. Both citations landed in the middle of their respective passages.
+
 In a signed-in staging workspace, a maintainer opened **Connect your first project** in the documentation map at fixture commit `47080231`, selected **Review this page**, and approved two passages. The included Llama model asked which instruction readers should follow: the setup guide required payment before adding a repository, while the plans guide allowed one repository on Free. The finding linked line 3 of each guide. Reloading the receipt preserved the selected page and citations. The monthly balance moved from 14 credits to 13.
+
+Selecting **Navigation** on a different fixture page with zero outgoing guide links explained the missing evidence and offered a change of focus or page before any provider request.
 
 All 27 explicitly defined indexes and triggers on staging matched the local migrations byte for byte, including the trigger that clears the page path when findings expire. The recovery suite exercised databases from before and after migration 0028. [Recovery procedure](recovery.md)
 
