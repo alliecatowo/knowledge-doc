@@ -44,7 +44,7 @@ function transport(first: string, expectedModel: string = hostedModels[0].model,
   } as unknown as Ai
   return { binding, calls }
 }
-test('bounded editor rechecks each request, retrieves only the approved page in line order and finishes in two steps', async () => {
+test('a full onboarding review does not fetch already-approved pages and rechecks access before retrying a malformed draft', async () => {
   const { binding, calls } = transport(JSON.stringify({ name: 'pagePassages', parameters: { page: 1 } }))
   let checks = 0
   const result = await runHostedModel(binding, hostedModels[0], approved, 'setup', async () => {
@@ -53,16 +53,11 @@ test('bounded editor rechecks each request, retrieves only the approved page in 
   assert.deepEqual(result, [])
   assert.equal(calls.length, 2)
   assert.equal(checks, 2)
-  assert.deepEqual(
-    calls[0].tools?.map((t) => t.function.name),
-    ['pagePassages'],
-  )
+  assert.equal(calls[0].tools?.length ?? 0,0)
   assert.ok(!calls[1].tools?.length)
   const prompt = JSON.parse(calls[1].messages.find((m) => m.role === 'user')!.content)
-  assert.deepEqual(
-    prompt.requested_page,
-    [approved[1], approved[0]].map(({ id, line, excerpt }) => ({ id, line, excerpt })),
-  )
+  assert.deepEqual(prompt.requested_page,[])
+  assert.deepEqual(prompt.review.excerpts.map((row:{id:string})=>row.id),approved.map(ref=>ref.id))
   assert.ok((calls[0].max_tokens ?? calls[0].max_completion_tokens ?? Infinity) <= 800)
   assert.ok((calls[1].max_tokens ?? calls[1].max_completion_tokens ?? Infinity) <= 900)
 })
@@ -189,6 +184,27 @@ test('even a positive verifier cannot reintroduce a disputed prerequisite absent
   const [review] = await runHostedModel(binding,hostedModels[0],refs,'setup')
   assert.equal(review.kind,'editorial_question')
   assert.equal(review.replacement,null)
+})
+
+test('a complete setup review reserves verification for a disputed prerequisite and withholds an unsupported patch',async()=>{
+  const original='Open Billing and select a paid plan before you can connect your first project.'
+  const support='A free account includes one project. Choose Connect project to begin.'
+  const refs=[passage('d1','docs/getting-started.md',1,'# Connect a project\n\n'+original),
+    passage('d2','docs/plans.md',1,'# Plans\n\n'+support)]
+  const draft={doc:'d1',source:'d2',kind:'supported_edit',original,
+    replacement:'Open Billing and connect your first project.',summary:'Check the paid plan requirement.',
+    recommendation:'Clarify how readers can connect their first project.'}
+  const malformed={...draft,kind:'editorial_question',replacement:null}
+  const {binding,calls}=transport(JSON.stringify({findings:[draft,malformed]}),hostedModels[0].model,
+    JSON.stringify({verdicts:[{candidate:0,verdict:'supported',quote:'A free account includes one project.'}]}))
+  let checks=0
+  const [finding]=await runHostedModel(binding,hostedModels[0],refs,'setup',async()=>{checks++})
+  assert.equal(calls[0].tools?.length ?? 0,0)
+  assert.equal(checks,2)
+  assert.equal(JSON.parse(calls[1].messages.find(m=>m.role==='user')!.content).candidates.length,1)
+  assert.equal(finding.kind,'editorial_question')
+  assert.equal(finding.replacement,null)
+  assert.deepEqual([finding.documentation.line,finding.documentation.excerpt,finding.source.line,finding.source.excerpt],[3,original,3,support])
 })
 
 test('the second reading can correct a blended instruction only with a complete applicable quoted line', async () => {

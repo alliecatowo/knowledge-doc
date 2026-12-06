@@ -10,6 +10,8 @@ For each guide and its directly linked pages, the ordinary review context contai
 
 With a live Workers AI binding, the included Llama model found both selected VitePress links consistent with their destinations. It found one handbook link consistent and had insufficient evidence for the other. A synthetic link labeled “Production deployments” opened a preview-only guide. The editor flagged it after a second model reading and cited line 3 in both guides. With that link pointing to the production guide, the editor returned zero findings. The four checks used pinned passages. Independent evaluation with maintainers is pending.
 
+A staging onboarding review on the private synthetic fixture also caught a failure outside navigation. The model reread a page already in its prompt, then proposed wording that retained the disputed payment prerequisite. The service rejected the result and released the credit. Replaying the approved passages with the revised editor reserved the second model call for verification and returned a read-only question citing both instructions at line 3.
+
 ## Repository review workflow
 
 The repository’s Reviews page lists recent review attempts. The history includes scheduled and manual work, completion state, the assessed revision and finding count. The workspace findings inbox links directly to the corresponding result. Source-bearing findings are available only while the current repository access, head, policy, generation and retention window all match. Previous eligible revisions expose receipt metadata only.

@@ -165,9 +165,10 @@ export async function editWithEvidence(
     available_pages:pageIds.map((path,i)=>({page:i+1,path})), review,
     ...(retrieval ? {ranked_passages:compact(retrieval.initial)} : {}),
   })
-  // Reading the same approved pages again adds no evidence. Reserve the second call for checking a proposed navigation finding.
+  // A full selection already contains all the material pagePassages could return.
+  // Reserve the second model call for independently verifying the proposed change.
   const initialContextComplete = !retrieval && firstPassages.length === passages.length
-  const first = navigation && initialContextComplete
+  const first = initialContextComplete
     ? await generateText({model:languageModel, system:instructions, prompt:request, output:Output.object({schema:findingsSchema()}),
       maxOutputTokens:800, maxRetries:0, temperature:0, abortSignal:deadline}).catch(outputFailure)
     : await editor.generate({prompt:request,abortSignal:deadline})
@@ -227,9 +228,11 @@ export async function editWithEvidence(
         return {text: first.text, verified, corrections, conflicts, omitted, supplied: firstPassages}
       }
     }
-    if (value?.name === 'pagePassages') readPage(value.parameters?.page)
-    if (value?.name === 'semanticNeighbors') await lookup('semantic',value.parameters?.id)
-    if (value?.name === 'graphNeighbors') await lookup('neighbors',value.parameters?.id)
+    if (!initialContextComplete) {
+      if (value?.name === 'pagePassages') readPage(value.parameters?.page)
+      if (value?.name === 'semanticNeighbors') await lookup('semantic',value.parameters?.id)
+      if (value?.name === 'graphNeighbors') await lookup('neighbors',value.parameters?.id)
+    }
   }
   await onBeforeModelCall?.()
   const final = await generateText({

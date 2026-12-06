@@ -127,3 +127,22 @@ test('the effective verifier correction preserves guide destinations, including 
     assert.deepEqual(qualifyReaderFindings([source]),[],line)
   }
 })
+
+test('a modal about the later action preserves a witnessed entitlement question without authorizing an edit', () => {
+  const required = 'Select a paid subscription before you can register your first device.'
+  const allowance = 'The free account allows one active device. Open the registry to enroll it.'
+  for (const proposed of ['Select a subscription and open the device registry.',allowance]) {
+    const f = draft(required,proposed,allowance)
+    assert.equal(needsCorroboration(f),true)
+    const [question] = qualifyReaderFindings([f])
+    assert.equal(question?.kind,'editorial_question')
+    assert.equal(question.replacement,null)
+    assert.equal(question.documentation.excerpt,required)
+    assert.equal(question.source.excerpt,allowance)
+    assert.deepEqual(qualifyReaderFindings([question]),[question])
+  }
+  for (const optional of ['You may select a paid subscription before you can register your first device.',
+    'You can select a paid subscription to register a device.', 'An option is to select a paid subscription before you can register your device.']) {
+    assert.deepEqual(qualifyReaderFindings([draft(optional,'Open the device registry.',allowance)]),[])
+  }
+})

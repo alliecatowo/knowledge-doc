@@ -120,7 +120,7 @@ function actionOrder(sentence: string) {
   return actions.every(Boolean) ? (parts[1]!.toLowerCase() === 'before' ? actions : actions.reverse()) : null
 }
 
-function explicitConflict(left: string, right: string): boolean {
+function explicitConflict(left: string, right: string, purpose: "question" | "edit" = "question"): boolean {
   // These forms do not establish that different conditional audiences coincide.
   if (/\b(?:if|when|unless|except|otherwise|depending|whereas|however|only in|only on)\b|(?:^|[.!?] )\s*(?:for|on|in|using)\s/i.test(left+' '+right) ||
       /^(?:for|on|in|using)\s/i.test(right)) return false
@@ -132,8 +132,13 @@ function explicitConflict(left: string, right: string): boolean {
     const leftTerms = terms(a), rightTerms = terms(b)
     const shared = leftTerms.filter(term => rightTerms.includes(term))
     if (!shared.some(term => term.length > 3 && !/^(?:open|choos|plan|workspace|select|enter|connect|enabl|disabl)$/.test(term))) continue
-    const paid = (sentence: string) => !/\b(?:can|may|optional|alternatively|not|without)\b/i.test(sentence) &&
-      /\b(?:choose|select|purchase|buy|upgrade to|requires?|needs?|must (?:use|have)|only (?:with|on)) (?:a |the )?paid (?:plan|subscription|tier|license|account)\b/i.test(sentence)
+    const paid = (sentence: string) => {
+      // In "select a subscription before you can register", the modal describes
+      // registration. This is evidence for a question, not authority for an edit.
+      const prerequisite = purpose === "question" ? sentence.split(/\bbefore you (?:can|may)\b/i,1)[0]! : sentence
+      return !/\b(?:can|may|could|might|option|optional|alternatively|prefer|consider|not|without)\b/i.test(prerequisite) &&
+        /\b(?:choose|select|purchase|buy|upgrade to|requires?|needs?|must (?:use|have)|only (?:with|on)) (?:a |the )?paid (?:plan|subscription|tier|license|account)\b/i.test(prerequisite)
+    }
     const free = /\b(?:free (?:plan|workspace|tier|account|includes|allows)|for free|without (?:paying|a paid plan))\b/i
     if ((paid(a) && free.test(b)) || (paid(b) && free.test(a))) return true
     // Match the negated action, its object when present, and a shared subject.
@@ -213,7 +218,7 @@ export function needsCorroboration(finding: HostedFinding) {
   if (!target) return true
   if (confirmedQuote(finding, finding.corroborating_quote, support)) return false
   const copied = exactInstruction(support, finding.replacement)
-  return !copied || !explicitConflict(target.text, copied.text)
+  return !copied || !explicitConflict(target.text, copied.text, "edit")
 }
 
 function contrastQuestion(target: Instruction, other: Instruction) {
