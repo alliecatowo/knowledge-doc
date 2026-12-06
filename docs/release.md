@@ -12,6 +12,8 @@ With a live Workers AI binding, the included Llama model found both selected Vit
 
 A staging onboarding review on the private synthetic fixture also caught a failure outside navigation. The model reread a page already in its prompt, then proposed wording that retained the disputed payment prerequisite. The service rejected the result and released the credit. Replaying the approved passages with the revised editor reserved the second model call for verification and returned a read-only question citing both instructions at line 3.
 
+The signed-in staging workspace repeated that review through **Gather fresh passages** at fixture commit `47080231`. The included model delivered one question quoting the paid prerequisite and the free-repository allowance, linked line 3 in both guides, and offered no patch. The failed attempt left 15 monthly credits. The delivered review used one, leaving 14.
+
 ## Repository review workflow
 
 The repository’s Reviews page lists recent review attempts. The history includes scheduled and manual work, completion state, the assessed revision and finding count. The workspace findings inbox links directly to the corresponding result. Source-bearing findings are available only while the current repository access, head, policy, generation and retention window all match. Previous eligible revisions expose receipt metadata only.
