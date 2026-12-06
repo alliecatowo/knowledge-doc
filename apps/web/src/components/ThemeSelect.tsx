@@ -14,7 +14,7 @@ function subscribe(callback: () => void) {
 
 export function ThemeSelect() {
   const id = useId()
-  const selected = useSyncExternalStore(subscribe, () => document.documentElement.dataset.themePreference || 'system')
+  const selected = useSyncExternalStore(subscribe, () => document.documentElement.dataset.themePreference || 'system', () => 'system')
   return <div className="theme-choice" role="radiogroup" aria-label="Appearance">
     {themes.map(({ value, label, icon: Icon }) => <label key={value} title={label}>
       <input type="radio" name={id} aria-label={label} checked={selected === value}

@@ -33,6 +33,11 @@ const readArguments = () =>
       help: { type: "boolean" },
       semantic: { type: "boolean" },
       provider: { type: "string" },
+      endpoint: { type: "string" },
+      model: { type: "string" },
+      "key-env": { type: "string" },
+      page: { type: "string", multiple: true },
+      task: { type: "string" },
       "egress-grant":{type:"string"},
       "accept-disclosure":{type:"string"},
       "grant-status":{type:"string"},
@@ -103,8 +108,36 @@ async function main() {
   const cmd = positionals[0];
   if (opts.help || !cmd) {
     process.stdout.write(
-      "doc-maintain <init | config show | config validate | check | explain | suggest | apply | bootstrap | source-docs | consent | codex login|status|logout|review | mcp serve>\n  --root <repository> --base <ref> --head <ref|index|worktree> --format <text|json|sarif>\n",
+      "doc-maintain <init | config show | config validate | check | explain | suggest | apply | bootstrap | source-docs | consent | provider review | codex login|status|logout|review | mcp serve>\n  --root <repository> --base <ref> --head <ref|index|worktree> --format <text|json|sarif>\n" +
+      "  provider review --page <guide> [--page <related-guide>] [--task setup]\n" +
+      "    Set DOC_MAINTAIN_PROVIDER_ENDPOINT, DOC_MAINTAIN_PROVIDER_MODEL and DOC_MAINTAIN_PROVIDER_KEY, or supply --endpoint, --model and --key-env.\n" +
+      "  codex review --page <guide> [--page <related-guide>] [--task setup]\n" +
+      "  Run either guide review without a digest to preview. Add --accept-disclosure <digest> to send once.\n",
     );
+    return;
+  }
+  if (cmd === "provider" || (cmd === "codex" && positionals[1] === "review" && opts.page)) {
+    if (positionals.length !== 2 || positionals[1] !== "review" || !opts.page || opts.finding)
+      throw new Error("select_editor_review_and_guide_pages");
+    if (opts["budget-usd"] !== undefined) throw new Error("local_editor_cannot_enforce_a_dollar_budget");
+    if (cmd === "codex" && (opts.endpoint !== undefined || opts.model !== undefined || opts["key-env"] !== undefined))
+      throw new Error("codex_editor_uses_local_chatgpt_account");
+    const { localEditor } = await import("./reader.ts");
+    const { compatibleProvider } = await import("./compatible.ts");
+    const savedEndpoint = process.env.DOC_MAINTAIN_PROVIDER_ENDPOINT;
+    const endpoint = opts.endpoint ?? savedEndpoint;
+    // A one-off endpoint must never inherit another provider's credential.
+    const savedKey = endpoint === savedEndpoint && process.env.DOC_MAINTAIN_PROVIDER_KEY
+      ? "DOC_MAINTAIN_PROVIDER_KEY" : undefined;
+    const provider = cmd === "provider" ? compatibleProvider(
+      endpoint,
+      opts.model ?? process.env.DOC_MAINTAIN_PROVIDER_MODEL,
+      opts["key-env"] ?? savedKey,
+    ) : undefined;
+    output(await localEditor({
+      root: repositoryRoot(opts.root ?? process.cwd()), base: opts.base, head: opts.head,
+      pages: opts.page, task: opts.task, provider,
+    }, opts["accept-disclosure"]));
     return;
   }
   if (cmd === "codex") {

@@ -373,6 +373,24 @@ const hook = (
     env,
   );
 };
+test("the public signup form creates GitHub state and rejects foreign origins before redirecting", async () => {
+  const signUp = (headers: Record<string, string>) =>
+    workerApp.request(env.APP_ORIGIN + "/sign-in/github", { method: "POST", headers }, env);
+  for (const headers of [
+    { Origin: env.APP_ORIGIN! },
+    { Origin: "null", "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "navigate" },
+  ]) {
+    const response = await signUp(headers as Record<string, string>);
+    assert.equal(response.status, 303);
+    const target = new URL(response.headers.get("Location")!);
+    assert.equal(target.origin + target.pathname, "https://github.com/login/oauth/authorize");
+    assert.ok(target.searchParams.get("state"));
+    assert.match(response.headers.get("set-cookie") ?? "", /HttpOnly/);
+  }
+  for (const origin of ["null", "https://elsewhere.example"]) {
+    assert.equal((await signUp({ Origin: origin, "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate" })).status, 403);
+  }
+});
 test("Better Auth uses D1 state for GitHub sign-in and decrypts the authorized account's token", async () => {
   const r = await auth(env).handler(
     new Request(env.APP_ORIGIN + "/api/auth/sign-in/social", {
@@ -424,6 +442,61 @@ test("repository content needs current GitHub access, membership AND a matching 
   userHasAccess = false;
   await assert.rejects(authorizeRepo(env, workspace, repoId, owner));
   userHasAccess = true;
+});
+test("repository details and lists expose only capabilities authorized for this user and repository", async () => {
+  const ctx = await auth(env).$context;
+  const session = await ctx.internalAdapter.createSession(owner);
+  const signature = createHmac("sha256", env.AUTH_SECRET!).update(session.token).digest("base64");
+  const cookie = ctx.authCookies.sessionToken.name + "=" + encodeURIComponent(session.token + "." + signature);
+  const base = env.APP_ORIGIN + "/api/v1/workspaces/" + workspace + "/repos";
+  const get = (path: string) => workerApp.request(base + path, {headers: {cookie}}, env);
+  const grant = (role: string) => sql(env.DB, "UPDATE repo_grant SET role=? WHERE repository_id=? AND user_id=?", role, repoId, owner).run();
+  const capabilities = async (maintain: boolean, administer: boolean) => {
+    const detail = await get("/" + repoId), list = await get("");
+    assert.equal(detail.status, 200);
+    assert.equal(list.status, 200);
+    const repo = await detail.json() as {can_maintain: boolean; can_administer: boolean};
+    const {data} = await list.json() as {data:typeof repo[]};
+    assert.deepEqual([repo.can_maintain,repo.can_administer],[maintain,administer]);
+    assert.equal(data.length,1);
+    assert.deepEqual([data[0].can_maintain,data[0].can_administer],[maintain,administer]);
+  };
+  try {
+    await capabilities(true,true);
+    await grant("read");
+    await capabilities(false,false);
+    assert.equal((await get("/" + repoId + "/inference/hosted/defaults")).status,404);
+    await grant("maintain");
+    await capabilities(true,false);
+    await grant("admin");
+    const previous = await sql(env.DB,"SELECT state FROM repository WHERE id=?",repoId).first<string>("state");
+    await sql(env.DB,"UPDATE repository SET state='paused' WHERE id=?",repoId).run();
+    try {
+      assert.equal((await get("/" + repoId + "/inference/hosted/history")).status,200);
+      const blocked = await get("/" + repoId + "/inference/hosted/context");
+      assert.equal(blocked.status,409);
+      assert.match(await blocked.text(),/Resume this repository/);
+    } finally {
+      await sql(env.DB,"UPDATE repository SET state=? WHERE id=?",previous,repoId).run();
+    }
+    gitRepository.permissions.admin = false;
+    await capabilities(true,false);
+    gitRepository.permissions.push = false;
+    await capabilities(false,false);
+    gitRepository.permissions.push = true;
+    gitRepository.archived = true;
+    await capabilities(false,false);
+    assert.equal((await (await get("/" + repoId)).json() as {status:string}).status,"paused");
+    userHasAccess = false;
+    assert.equal((await get("/" + repoId)).status,404);
+    assert.deepEqual((await (await get("")).json() as {data:unknown[]}).data,[]);
+  } finally {
+    userHasAccess = true;
+    gitRepository.archived = false;
+    gitRepository.permissions.admin = true;
+    gitRepository.permissions.push = true;
+    await grant("admin");
+  }
 });
 test("documentation sources use current repository authority, tree metadata and bootstrap entitlement", async () => {
   const context = await auth(env).$context;
@@ -645,7 +718,7 @@ test("separately approved scheduled how-to corrections use the ordinary draft wr
   const repo=(await repository())!, run=crypto.randomUUID(), key=workspace+'/'+repoId+'/'+run+'/fixture.json'
   const policy={...defaultPolicy,inference:{enabled:true},pull_requests:{maintenance:true,scheduled_ai_drafts:true}}
   const hash=await policyDigest(policy), original='Choose a paid plan to connect your first repository.', replacement='Choose Connect GitHub to add your first repository.'
-  const guide=blob('docs/guide.md',original), support=blob('docs/plans.md','Free includes one connected repository.')
+  const guide=blob('docs/guide.md',original), support=blob('docs/plans.md','Free includes one connected repository.\n' + replacement)
   const excerpts=[{id:'d1',kind:'documentation',path:guide.path,line:1,blob_id:guide.sha,excerpt:original},{id:'d2',kind:'documentation',path:support.path,line:1,blob_id:support.sha,excerpt:texts.get(support.sha)}]
   const artifact={policy,policySource:{path:'docs-maintenance.yaml'},report:{completed:true,head_sha:main,policy_digest:hash},hostedContext:{excerpts,limitations:[]}}
   const previous={ai:env.AI,enabled:env.HOSTED_AI_ENABLED,write:env.WRITES_ENABLED,sha:env.RELEASE_SHA,qualification:env.SCHEDULED_DRAFT_QUALIFICATION,branch,pr,prCount}
@@ -775,6 +848,8 @@ test("the workspace inbox serves retained findings, checks live grants, and link
     } finally {pr=previousPr;prCount=previousCount;branch=previousBranch}
     await sql(env.DB,"DELETE FROM job WHERE id=?",job).run();
     await sql(env.DB,"UPDATE hosted_review SET findings_json=? WHERE id=?",JSON.stringify([{...edits[0],kind:"editorial_question",replacement:null}]),reviewId).run();
+    assert.equal((await callEdit()).status,422);
+    await sql(env.DB,"UPDATE hosted_review SET findings_json=? WHERE id=?",JSON.stringify([{...edits[0],source:{...edits[0].source,kind:"documentation",excerpt:"A conflicting requirement from another guide."}}]),reviewId).run();
     assert.equal((await callEdit()).status,422);
     await sql(env.DB,"DELETE FROM hosted_review WHERE id=?",reviewId).run();
     assert.equal((await routed.request(draftRoute+"/patch",{},env)).status,404);

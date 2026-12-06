@@ -355,11 +355,15 @@ test('uncertain generation retains its reservation, redacts provider text and ca
 
 test('editorial findings locate the quoted line and identify manual code edits', () => {
   const doc = {id:'d1', kind:'documentation' as const, path:'docs/start.md', line:8, excerpt:'# Start\n\nOpen Billing.', blob_id:'a'.repeat(40)}
-  const finding = {id:'example', kind:'supported_edit' as const, summary:'Update first steps', recommendation:'Connect the repository.', original:'Open Billing.', replacement:'Connect your repository.', documentation:doc, source:doc}
+  const finding = {id:'example', kind:'supported_edit' as const, summary:'Update first steps', recommendation:'Connect the repository.', original:'Open Billing.', replacement:'Connect your repository.', documentation:doc, source:{...doc,id:'d2',path:'docs/connections.md',excerpt:'Connect your repository.'}}
   const prose = presentFinding(finding)
   assert.equal(prose.documentation.line,10)
   assert.equal(prose.documentation.excerpt,'Open Billing.')
   assert.equal(prose.can_prepare_patch,true)
+  const legacy = presentFinding({...finding, replacement:'Open Billing and connect your repository.'})
+  assert.equal(legacy.kind,'editorial_question')
+  assert.equal(legacy.can_prepare_patch,false)
+  assert.equal(legacy.replacement,null)
   const inline = presentFinding({...finding, documentation:{...doc,excerpt:'Use `--port` to start.'}, original:'`--port`',replacement:'`--listen`'})
   assert.equal(inline.can_prepare_patch,false)
 })
@@ -420,9 +424,24 @@ test('review a guide with no implementation or deterministic findings, enforce e
   const anotherPreview=await (await send(rr+'/context?run_id='+run+'&reader_task=guide')).json() as {context_digest:string}
   const overLimit=await send(rr+'/reviews','POST',{...request,reader_task:'guide',context_digest:anotherPreview.context_digest})
   assert.equal(overLimit.status,429,await overLimit.clone().text())
+  assert.equal(((await overLimit.json()) as {code:string}).code,'ASSESSMENT_BUDGET_EXHAUSTED')
   assert.equal(calls,1)
   assert.equal(((await (await send(rr)).json()) as {reviews:unknown[]}).reviews.length,1)
+  const history = await (await send(rr + '/history?limit=1')).json() as {data:{id:string;finding_count:number;readable:boolean}[]}
+  assert.equal(history.data[0].finding_count, 1)
+  assert.equal(history.data[0].readable, true)
+  assert.doesNotMatch(JSON.stringify(history), /Which workspace should a first-time reader/)
+  const opened = await send(rr + '/history/' + history.data[0].id)
+  assert.equal(opened.status, 200)
+  assert.match(await opened.text(), /Which workspace should a first-time reader/)
+  await sql(env.DB,'UPDATE repository SET source_sha=? WHERE id=?','c'.repeat(40),repo).run()
+  const earlier = await (await send(rr + '/history')).json() as {data:{readable:boolean}[]}
+  assert.equal(earlier.data[0].readable, false)
+  assert.equal((await send(rr + '/history/' + history.data[0].id)).status, 404)
+  await sql(env.DB,'UPDATE repository SET source_sha=? WHERE id=?',fixture.report.head_sha,repo).run()
   gitAllowed=false
+  assert.equal((await send(rr + '/history')).status, 404)
+  assert.equal((await send(rr + '/history/' + history.data[0].id)).status, 404)
   assert.equal((await send(rr)).status,404)
   gitAllowed=true
   await env.ARTIFACTS.put('hosted.json',JSON.stringify({...artifact,policy:{...defaultPolicy,inference:{enabled:false}}}))
@@ -448,13 +467,53 @@ test('review a guide with no implementation or deterministic findings, enforce e
   const invalidRequest={...request,run_id:invalidRun,context_digest:invalidPreview.context_digest}
   const failed=await send(rr+'/reviews','POST',invalidRequest)
   assert.equal(failed.status,503,await failed.clone().text())
-  assert.match(await failed.text(),/no included credit/)
+  assert.match(await failed.clone().text(),/no included credit/)
+  assert.equal(((await failed.json()) as {code:string}).code,'REVIEW_UNDELIVERED')
   const callsAfterFailure=calls
   assert.equal((await send(rr+'/reviews','POST',invalidRequest)).status,503)
   assert.equal(calls,callsAfterFailure)
   assert.equal((await readBudget(env,workspace)).units_used,before+1)
   assert.equal(await sql(env.DB,'SELECT state FROM hosted_review WHERE workspace_id=? AND run_id=?',workspace,invalidRun).first('state'),'failed')
   assert.equal(await sql(env.DB,'SELECT status FROM usage_reservation WHERE workspace_id=? AND run_id=?',workspace,invalidRun).first('status'),'released')
+
+  const reviewId = history.data[0].id
+  const receipt = async () => {
+    const response = await send(rr + '/history?limit=100')
+    assert.equal(response.status, 200)
+    const result = await response.json() as {data:{id:string;created_at:string;state:string;finding_count:number|null;readable:boolean}[]}
+    return result.data.find(row => row.id === reviewId)
+  }
+  const expired = Date.now() - 1
+  await env.DB.batch([
+    sql(env.DB, 'UPDATE run SET expires_at=? WHERE id=?', expired, run),
+    sql(env.DB, 'UPDATE hosted_review SET expires_at=? WHERE id=?', expired, reviewId),
+  ])
+  assert.equal((await receipt())?.readable, false)
+  assert.equal((await send(rr + '/history/' + reviewId)).status, 404)
+  await retention(env)
+  const archived = await receipt()
+  assert.ok(archived)
+  assert.equal(archived.state, 'completed')
+  assert.equal(archived.finding_count, 1)
+  assert.equal(archived.readable, false)
+  assert.deepEqual(Object.keys(archived).sort(), ['created_at','finding_count','head_sha','id','readable','reader_task','scheduled','state'])
+  assert.equal(await sql(env.DB,'SELECT findings_json FROM hosted_review WHERE id=?',reviewId).first('findings_json'),null)
+  assert.equal((await send(rr + '/history/' + reviewId)).status, 404)
+  assert.equal(await env.ARTIFACTS.head('hosted.json'), null)
+  // A receipt archived by an older release proves completion but cannot prove a count.
+  await sql(env.DB,'UPDATE hosted_review SET finding_count=NULL WHERE id=?',reviewId).run()
+  assert.equal((await receipt())?.finding_count, null)
+  await sql(env.DB,'UPDATE repository SET generation=generation+1 WHERE id=?',repo).run()
+  assert.equal(await receipt(),undefined)
+  await sql(env.DB,'UPDATE repository SET generation=generation-1 WHERE id=?',repo).run()
+  gitAllowed = false
+  assert.equal((await send(rr + '/history')).status, 404)
+  gitAllowed = true
+  await sql(env.DB,'UPDATE hosted_review SET created_at=? WHERE id=?',
+    new Date(Date.now() - 32 * 86400000).toISOString(),reviewId).run()
+  assert.equal(await receipt(),undefined)
+  await retention(env)
+  assert.equal(await sql(env.DB,'SELECT id FROM hosted_review WHERE id=?',reviewId).first(), null)
 })
 
 test('customer-key reader reviews bind each provider, repo grant, consent, expense and reference across three native transports',async()=>{
@@ -576,6 +635,16 @@ test('scheduled grants restrict owner consent by policy, default branch, credit 
   assert.equal(current.grant.used_credits,1)
   assert.equal(current.grant.active,false)
   assert.equal(calls,1)
+  const scheduledReceipt = await sql(env.DB,'SELECT id FROM hosted_review WHERE run_id=?',due).first<string>('id')
+  assert.ok(scheduledReceipt)
+  await sql(env.DB,'UPDATE hosted_review SET created_at=?,expires_at=? WHERE id=?',
+    new Date(Date.now() - 32 * 86400000).toISOString(),Date.now()-1,scheduledReceipt).run()
+  await retention(env)
+  const aged = await (await send(rr.replace('/schedule','/history?limit=100'))).json() as {data:{id:string}[]}
+  assert.ok(!aged.data.some(row=>row.id===scheduledReceipt))
+  const accounting = await sql(env.DB,'SELECT state,finding_count,findings_json FROM hosted_review WHERE id=?',scheduledReceipt).first()
+  assert.deepEqual(accounting,{state:'completed',finding_count:null,findings_json:null})
+  assert.equal(((await (await send(rr)).json()) as GrantState).grant.used_credits, 1)
   const renewed=await send(rr,'PUT',{...request,max_credits:2},1)
   assert.equal(renewed.status,200,await renewed.clone().text())
   const pending=await syntheticRun(true)
@@ -734,4 +803,108 @@ test('source exports carry only the authorized repository generation and inherit
   await env.ARTIFACTS.put(key,original)
   await sql(env.DB,'UPDATE repository SET generation=generation+1 WHERE id=?',repo).run()
   assert.equal((await download()).status,410)
+})
+
+test('manual review defaults persist across sessions, respect committed policy and reject changed consent before spending', async () => {
+  const path = '/repos/' + repo + '/inference/hosted'
+  const settings = path + '/defaults'
+  const run = crypto.randomUUID(), artifactKey = run + '/report.json'
+  const key = crypto.randomUUID()
+  const excerpts = [{id:'d1', kind:'documentation', path:'docs/start.md', line:1, excerpt:'Connect your repository.', blob_id:'b'.repeat(40)}]
+  const r = await sql(env.DB, 'SELECT generation FROM repository WHERE id=?', repo).first<{generation:number}>()
+  assert.ok(r)
+  env.HOSTED_AI_ENABLED = 'true'
+  env.NATIVE_BYOK_ENABLED = 'true'
+  let calls = 0
+  env.AI = {run:async () => {
+    calls++
+    return Response.json({choices:[{index:0,finish_reason:'stop',message:{role:'assistant',content:'{"findings":[]}'}}],usage:{prompt_tokens:30,completion_tokens:7,total_tokens:37}})
+  }} as unknown as Ai
+  await sql(env.DB, `INSERT INTO run(id,workspace_id,repository_id,actor_id,request_key,request_hash,mode,status,created_at,completed_at,artifact_key,expires_at,generation)
+    VALUES(?,?,?,?,?,?,'check','succeeded',?,?,?,?,?)`, run,workspace,repo,owner,run,run,new Date().toISOString(),new Date().toISOString(),artifactKey,Date.now()+600000,r.generation).run()
+  const changePolicy = async (inference: NonNullable<typeof defaultPolicy.inference>) => {
+    const policy = {...defaultPolicy, inference}
+    const digest = await policyDigest(policy)
+    await sql(env.DB,'UPDATE repository SET source_sha=?,policy_digest=? WHERE id=?',canonical,digest,repo).run()
+    await env.ARTIFACTS.put(artifactKey,JSON.stringify({report:{...fixture.report,policy_digest:digest},policy,findings:[],proposals:[],hostedContext:{excerpts,limitations:[]}}))
+  }
+  type State = {model_id:string; source:string; available:boolean; reason:string|null; revision:number; index_repository:boolean}
+  const get = async () => {
+    const result = await send(settings)
+    assert.equal(result.status,200,await result.clone().text())
+    return result.json() as Promise<State>
+  }
+  const save = (model_id:string, index_repository:boolean, revision:number) =>
+    send(settings,'PUT',{model_id,index_repository},revision)
+  await changePolicy({enabled:true})
+  const first = await get()
+  assert.equal(first.model_id,'llama')
+  assert.equal(first.revision,0)
+  assert.equal(first.index_repository,false)
+  assert.equal(first.source,'included')
+  assert.equal((await send(settings,'GET',undefined,undefined,viewer)).status,404)
+  assert.equal((await send(settings,'PUT',{model_id:'llama',index_repository:true},0,viewer)).status,404)
+  assert.equal((await save('gemma',false,0)).status,422)
+  assert.equal((await save('openai',false,0)).status,422)
+  await sql(env.DB,"INSERT INTO reader_credential(id,workspace_id,repository_id,provider,label,envelope,generation) VALUES(?,?,?,'openai','Test key','unused',?)",key,workspace,repo,r.generation).run()
+  assert.equal((await save('openai',true,0)).status,422)
+  const concurrent = await Promise.all([save('openai',false,0),save('openai',false,0)])
+  assert.deepEqual(concurrent.map(res => res.status).sort(),[200,409])
+  const saved = await get()
+  assert.equal(saved.model_id,'openai')
+  assert.equal(saved.available,true)
+  assert.equal(saved.source,'repository')
+  await sql(env.DB,'DELETE FROM reader_credential WHERE id=?',key).run()
+  const revoked = await get()
+  assert.equal(revoked.model_id,'openai')
+  assert.equal(revoked.available,false)
+  assert.match(revoked.reason!,/project key/)
+  await changePolicy({enabled:true,profile_ref:'cloudflare-llama',repository_index:false})
+  const pinned = await get()
+  assert.equal(pinned.source,'policy')
+  assert.equal(pinned.model_id,'llama')
+  assert.equal((await save('llama',true,1)).status,422)
+  await changePolicy({enabled:true})
+  assert.equal((await save('llama',true,1)).status,200)
+  assert.equal((await get()).index_repository,true)
+  const profile = await (await send(path)).json() as {disclosure_digest:string}
+  const context = await (await send(path+'/context?run_id='+run)).json() as {context_digest:string}
+  const review = (defaults_revision:number) => send(path+'/reviews','POST',{
+    run_id:run,model_id:'llama',disclosure_digest:profile.disclosure_digest,context_digest:context.context_digest,consent:true,defaults_revision})
+  assert.equal((await review(2)).status,409) // Omitting the saved index preference changes what is disclosed.
+  assert.equal((await save('llama',false,2)).status,200)
+  assert.equal((await review(2)).status,409)
+  assert.equal(calls,0)
+  const completed = await review(3)
+  assert.equal(completed.status,201,await completed.clone().text())
+  assert.equal(calls,1)
+  gitAllowed = false
+  try { assert.equal((await send(settings)).status,404) }
+  finally {gitAllowed = true}
+  await sql(env.DB,"INSERT INTO reader_credential(id,workspace_id,repository_id,provider,label,envelope,generation) VALUES(?,?,?,'openai','Old connection','unused',?)",key,workspace,repo,r.generation).run()
+  await sql(env.DB,'UPDATE repository SET generation=generation+1 WHERE id=?',repo).run()
+  const connections = await (await send('/repos/'+repo+'/inference/providers')).json() as {providers:{id:string;credential:unknown}[]}
+  assert.equal(connections.providers.find(p => p.id === 'openai')?.credential,null)
+  const reinstalled = await get()
+  assert.equal(reinstalled.revision,0)
+  assert.equal(reinstalled.source,'included')
+  assert.equal(reinstalled.index_repository,false)
+  assert.equal(reinstalled.available,false)
+  assert.match(reinstalled.reason!,/assessment/)
+  const previousFetch = globalThis.fetch
+  try {
+    globalThis.fetch = async (input, init) => {
+      const request = new Request(input,init)
+      if (new URL(request.url).origin === 'https://api.github.com') return previousFetch(input,init)
+      assert.equal(request.method, 'GET')
+      assert.equal(request.url, 'https://api.openai.com/v1/models/'+nativeModels[0].model)
+      return Response.json({id:nativeModels[0].model})
+    }
+    const reconnected = await send('/repos/'+repo+'/inference/providers/openai/credential','PUT',
+      {label:'New key',secret:fakeKey,commercial_data_policy_attested:true},0)
+    assert.equal(reconnected.status,201,await reconnected.clone().text())
+    const connection = await reconnected.json() as {id:string; revision:number}
+    assert.notEqual(connection.id,key)
+    assert.equal(connection.revision,1)
+  } finally {globalThis.fetch=previousFetch}
 })

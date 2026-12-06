@@ -16,6 +16,10 @@
       "/api/*",
       "/webhooks/*",
       "/setup/github",
+      "/",
+      "/sign-in/github",
+      "/robots.txt",
+      "/sitemap.xml",
       "/workspace",
       "/connect",
       "/product",
@@ -29,6 +33,7 @@
   "vars": {
     "APP_ORIGIN": "https://knowledge-doc.alliecatowo.workers.dev",
     "DEPLOYMENT_MODE": "hosted",
+    "PUBLIC_CRAWL": "on",
     "DEPLOYMENT_NAMESPACE": "doc-maintain-prod",
     "STRIPE_MODE": "live",
     "WRITES_ENABLED": "true",

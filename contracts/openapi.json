@@ -9759,6 +9759,525 @@
           }
         }
       }
+    },
+    "/api/v1/workspaces/{workspaceId}/repos/{repoId}/inference/hosted/history": {
+      "get": {
+        "operationId": "listReviewHistory",
+        "summary": "List retained review attempts across repository revisions",
+        "x-required-capability": "repo.read",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "repoId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current or previously completed result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostedReviewHistory"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Capability or plan required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale or pending request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Assessment expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unsupported input or policy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Capacity reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Provider unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/repos/{repoId}/inference/hosted/history/{reviewId}": {
+      "get": {
+        "operationId": "getReviewResult",
+        "summary": "Read findings for an accessible review at the current repository revision",
+        "x-required-capability": "repo.read",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "repoId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "reviewId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current or previously completed result.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostedReview"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Capability or plan required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale or pending request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Assessment expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unsupported input or policy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Capacity reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Provider unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/workspaces/{workspaceId}/repos/{repoId}/inference/hosted/defaults": {
+      "get": {
+        "operationId": "getHostedReviewDefaults",
+        "summary": "Read the repository’s effective interactive review preferences and available models",
+        "x-required-capability": "repo.admin",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "repoId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current scheduled authorization.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostedReviewDefaults"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Capability or plan required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale or pending request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Assessment expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unsupported input or policy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Capacity reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Provider unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Repository administrators can manage review preferences. The committed policy, current project key and plan govern model access. Per-review consent is required before any excerpts are sent."
+      },
+      "put": {
+        "operationId": "updateHostedReviewDefaults",
+        "summary": "Save the provider, model and indexing preferences for future manual reviews",
+        "x-required-capability": "repo.admin",
+        "parameters": [
+          {
+            "name": "workspaceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "repoId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HostedReviewDefaultsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current scheduled authorization.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostedReviewDefaults"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Capability or plan required.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale or pending request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Assessment expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unsupported input or policy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Capacity reached.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Provider unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Repository administrators can manage review preferences. The committed policy, current project key and plan govern model access. Per-review consent is required before any excerpts are sent."
+      }
     }
   },
   "components": {
@@ -9792,7 +10311,9 @@
               "PERMISSION_REVOKED",
               "PUBLISHING_NOT_AUTHORIZED",
               "INTERNAL_ERROR",
-              "ARTIFACT_EXPIRED"
+              "ARTIFACT_EXPIRED",
+              "REVIEW_UNDELIVERED",
+              "ASSESSMENT_BUDGET_EXHAUSTED"
             ]
           },
           "message": {
@@ -10214,6 +10735,14 @@
           "coverage_note": {
             "type": "string",
             "maxLength": 2000
+          },
+          "can_maintain": {
+            "type": "boolean",
+            "description": "The signed-in user has a current repository write grant and GitHub push access."
+          },
+          "can_administer": {
+            "type": "boolean",
+            "description": "The signed-in user has current workspace, repository, and GitHub administrative access."
           }
         },
         "required": [
@@ -10225,7 +10754,9 @@
           "status",
           "default_branch",
           "revision",
-          "coverage_note"
+          "coverage_note",
+          "can_maintain",
+          "can_administer"
         ],
         "additionalProperties": false,
         "description": "Projection of upstream repository availability and separate repository_activation. API active=false until approved activation. SQL upstream removed maps to revoked; archived maps to paused with coverage_note. Unsupported is a capability assessment, not proof of lost GitHub access."
@@ -12374,6 +12905,10 @@
             "items": {
               "$ref": "#/components/schemas/InboxEvidence"
             }
+          },
+          "review_id": {
+            "type": "string",
+            "format": "uuid"
           }
         },
         "required": [
@@ -12801,6 +13336,11 @@
           "index_repository": {
             "type": "boolean",
             "const": true
+          },
+          "defaults_revision": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "When starting a review with the saved repository preferences, pin this revision to reject changed preferences before dispatch."
           }
         },
         "required": [
@@ -13178,6 +13718,11 @@
           "max_cost_micro_usd": {
             "type": "integer",
             "minimum": 0
+          },
+          "defaults_revision": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "When starting a review with the saved repository preferences, pin this revision to reject changed preferences before dispatch."
           }
         },
         "required": [
@@ -13473,6 +14018,197 @@
           "accept_public_branch_and_cost"
         ],
         "additionalProperties": false
+      },
+      "HostedReviewSummary": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "head_sha": {
+            "type": "string"
+          },
+          "reader_task": {
+            "type": "string",
+            "enum": [
+              "guide",
+              "setup",
+              "usage",
+              "troubleshooting",
+              "navigation"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "prepared",
+              "dispatched",
+              "completed",
+              "failed",
+              "uncertain"
+            ]
+          },
+          "finding_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "scheduled": {
+            "type": "boolean"
+          },
+          "readable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "head_sha",
+          "reader_task",
+          "created_at",
+          "state",
+          "finding_count",
+          "scheduled",
+          "readable"
+        ]
+      },
+      "HostedReviewHistory": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HostedReviewSummary"
+            }
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "data",
+          "next_cursor"
+        ],
+        "additionalProperties": false
+      },
+      "HostedReviewDefaultsRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "enum": [
+              "llama",
+              "gemma",
+              "openai",
+              "anthropic",
+              "gemini"
+            ]
+          },
+          "index_repository": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "model_id",
+          "index_repository"
+        ]
+      },
+      "HostedReviewDefaults": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "enum": [
+              "llama",
+              "gemma",
+              "openai",
+              "anthropic",
+              "gemini"
+            ]
+          },
+          "index_repository": {
+            "type": "boolean"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "included",
+              "repository",
+              "policy"
+            ]
+          },
+          "indexing_allowed": {
+            "type": "boolean"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "options": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "model_id": {
+                  "type": "string",
+                  "enum": [
+                    "llama",
+                    "gemma",
+                    "openai",
+                    "anthropic",
+                    "gemini"
+                  ]
+                },
+                "available": {
+                  "type": "boolean"
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "model_id",
+                "available",
+                "reason"
+              ]
+            }
+          }
+        },
+        "required": [
+          "model_id",
+          "index_repository",
+          "revision",
+          "source",
+          "indexing_allowed",
+          "available",
+          "reason",
+          "options"
+        ]
       }
     }
   },

@@ -1,13 +1,25 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 
 const migration = (name: string) =>
   readFileSync(
     new URL("../migrations/" + name + ".sql", import.meta.url),
     "utf8",
   );
+test("historical review counts migrate from surviving results and stay unknown after erasure", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(`CREATE TABLE hosted_review(id TEXT PRIMARY KEY,state TEXT,findings_json TEXT);
+      INSERT INTO hosted_review VALUES ('zero','completed','[]'),('one','completed','[{"summary":"fixture"}]'),
+      ('erased','completed',NULL),('malformed','completed','invalid JSON'),('failed','failed',NULL);`);
+    db.exec(migration("0024_review_history"));
+    const counts = db.prepare("SELECT id,finding_count FROM hosted_review").all();
+    assert.deepEqual(Object.fromEntries(counts.map(row=>[row.id,row.finding_count])),
+      {zero:0,one:1,erased:null,malformed:null,failed:null});
+  } finally { db.close(); }
+});
 for (const variant of ["before-source-opt-in", "after-source-opt-in"]) {
   test("export migration preserves jobs from " + variant, () => {
     const db = new DatabaseSync(":memory:");
@@ -35,3 +47,32 @@ for (const variant of ["before-source-opt-in", "after-source-opt-in"]) {
     }
   });
 }
+
+test("review preferences migrate existing keys only into their proven repository generation", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const directory = new URL("../migrations/", import.meta.url);
+    for (const file of readdirSync(directory).filter(name => name.endsWith(".sql") && name < "0023").sort())
+      db.exec(readFileSync(new URL(file, directory), "utf8"));
+    db.exec(`
+      INSERT INTO workspace(id, display_name) VALUES('w','Fixture');
+      INSERT INTO installation VALUES('i','w','1','fixture','active');
+      INSERT INTO repository(id,workspace_id,installation_id,github_repo_id,full_name,visibility,default_branch,state,generation,revoked_at)
+        VALUES('current','w','i','1','fixture/a','private','main','active',0,NULL),
+          ('old','w','i','2','fixture/b','private','main','preview',2,100000),
+          ('renewed','w','i','3','fixture/c','private','main','active',1,100000),
+          ('revoked','w','i','4','fixture/d','private','main','revoked',1,100000);
+      INSERT INTO reader_credential(id,workspace_id,repository_id,provider,label,envelope)
+        SELECT id,'w',id,'openai','Fixture key','synthetic' FROM repository;
+      INSERT INTO audit VALUES('1','w',NULL,'reader_credential.saved','old','1970-01-01T00:00:10Z'),
+        ('2','w',NULL,'reader_credential.saved','renewed','1970-01-01T00:02:00Z');
+    `);
+    db.exec(migration("0023_repository_review_defaults"));
+    const keys = db.prepare("SELECT id,generation FROM reader_credential ORDER BY id").all();
+    assert.deepEqual(keys.map(k => [k.id, k.generation]), [
+      ["current",0], ["old",-1], ["renewed",1], ["revoked",-1],
+    ]);
+  } finally {
+    db.close();
+  }
+});

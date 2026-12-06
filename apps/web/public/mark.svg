@@ -1,1 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><title>Knowledge Doc</title><rect width="32" height="32" rx="5" fill="#414fbb"/><g fill="#fff"><path d="M4 7q6-1 11 3v16q-5-4-11-3z"/><path d="M17 10q5-4 11-3v7q-6 0-11 3zM17 20q5-3 11-3v6q-6 0-11 3z"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <title>Knowledge Doc</title>
+  <rect width="32" height="32" rx="6" fill="#414fbb"/>
+  <path fill="#fffdf6" fill-rule="evenodd" d="M4 7h4v7l7-7h4c6 0 10 3.5 10 9s-4 9-10 9h-4l-7-7v7H4zm8 9 7 7V9zm10-4.8v9.6c2-.8 3-2.4 3-4.8s-1-4-3-4.8z"/>
+</svg>

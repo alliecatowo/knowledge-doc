@@ -76,6 +76,7 @@ test(
     run('tar', ['-xzf', first.path])
     const directory = join(scratch, basename(first.path, '.tar.gz'))
     assert.equal(readFileSync(join(directory, 'documentation-check.yml'), 'utf8'), first.workflow)
+    assert.match(readFileSync(join(directory, 'reference/apps/web/handbook/local-provider.md'), 'utf8'), /provider review/)
     const action = 'actions/documentation-check'
     const uses = repository + '/' + action + '@' + revision
     run('git', ['-C', root, 'cat-file', '-e', revision + ':' + action + '/action.yml'])

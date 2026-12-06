@@ -15,6 +15,8 @@ At 23:35 UTC on December 4 the deployed verification command correlated the paid
 
 ## Subscription changes on the deployed workspace
 
+On December 6, 2026, read-only catalog verification compared all three Prices, the portal's upgrade and cancellation settings, the registered signed webhook and its event/API version, and the deployed staging catalog fingerprint. All matched. Stripe confirmed that the original hosted Checkout invoice and the payment-recovery invoice were paid in test mode. Stripe and the deployed database agreed that the rehearsal subscription ended, with Free capacity at revision 7. No new checkout or charge was created during this check.
+
 The same disposable subscription moved through seven distinct D1 entitlement revisions. Each change was made against Stripe's real sandbox API, then observed in the deployed database after signed delivery. The rehearsal read D1 throughout.
 
 | Revision | Stripe action | Observed workspace state | Active repository slots |

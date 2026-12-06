@@ -6,7 +6,7 @@ import { hostedInboxReviews } from "./hosted-inference";
 
 interface Reference {path: string; commit_sha:string; locator:string}
 interface Item {
-  id:string; repository_id:string; repository_name:string; run_id:string; created_at:string;
+  id:string; repository_id:string; repository_name:string; run_id:string; review_id?:string; created_at:string;
   origin:"deterministic"|"hosted_ai"|"provider_ai"; status:string; severity:string|null; summary:string;
   detail:string; rule:string; evidence:Reference[];
 }
@@ -56,7 +56,7 @@ export async function workspaceInbox(c:Ctx) {
       evidence:f.evidence.flatMap(e => e.commit_sha ? [{path:e.path,commit_sha:e.commit_sha,locator:e.locator}] : []),
     });
     for (const review of await hostedInboxReviews(c.env, repo)) {
-      for (const finding of review.findings) data.push({...identity, run_id:review.run_id, id:finding.id, origin:review.billing_mode==="byok"?"provider_ai":"hosted_ai", status:finding.kind,
+      for (const finding of review.findings) data.push({...identity, run_id:review.run_id, review_id:review.id, id:finding.id, origin:review.billing_mode==="byok"?"provider_ai":"hosted_ai", status:finding.kind,
         severity:null, summary:finding.summary, detail:finding.recommendation, rule:review.model_id, created_at:review.created_at,
         evidence:[finding.documentation, finding.source].map(e => ({path:e.path,commit_sha:review.head_sha,locator:"L"+e.line})),
       });

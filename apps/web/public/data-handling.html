@@ -36,7 +36,7 @@
         <h2>AI reviews</h2>
         <p>For an included review, Cloudflare Workers AI receives the selected passages, their repository paths and the reader task. The workspace shows the selected material before a one-time request. Repository policy can restrict or disable inference. Cloudflare publishes its <a href="https://developers.cloudflare.com/workers-ai/platform/data-usage/">Workers AI data handling practices</a>.</p>
         <p>A workspace administrator can register a provider key and grant it to selected repositories. The service encrypts the key. A review using that key sends the approved excerpts to the named provider. The provider processes the request under the applicable account and contract. Its own billing and retention rules apply.</p>
-        <p>Model output is a suggestion. The service checks citations against the supplied excerpts. Review results and quoted passages are available with the assessment for up to 24 hours. Usage receipts and operational metadata have separate lifetimes.</p>
+        <p>Model output is a suggestion. The service checks citations against the supplied excerpts. Findings, proposed wording and quoted passages are available with the assessment for up to 24 hours. Repository members with current access can see the review date, task, commit, outcome, finding count when recorded, and whether it was scheduled for 31 days from the start of the review. Active schedules keep the dispatch receipts they need to enforce their limits until the grant ends. Usage and billing records have separate lifetimes.</p>
       </section>
       <section>
         <h2>Subscription payments</h2>

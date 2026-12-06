@@ -46,6 +46,7 @@ async function account(page: Page, role: 'owner' | 'billing' = 'owner') {
                         visibility: 'private',
                         default_branch: 'main',
                         active: false,
+                        can_maintain: role === 'owner', can_administer: role === 'owner',
                         status: 'preview',
                         revision: 0,
                         coverage_note: 'Deterministic assessment.',
@@ -98,7 +99,7 @@ test('pricing explains capacity and signup calls the GitHub authentication endpo
     return route.fulfill({json:{url:'https://github.com/login/oauth/authorize'}})
   })
   await page.route('https://github.com/login/oauth/authorize', route => route.fulfill({body:'GitHub authorization'}))
-  await page.getByRole('main').getByRole('button',{name:'Sign up with GitHub'}).click()
+  await page.getByRole('main').getByRole('button',{name:'Sign up free with GitHub'}).click()
   await expect(page).toHaveURL('https://github.com/login/oauth/authorize')
 })
 test('public workflow and integrations lead to the applicable first-party guidance', async ({page}) => {
@@ -124,7 +125,7 @@ for (const path of ['/demo', '/check', '/sample']) {
   test('retired page ' + path + ' opens the homepage', async ({page}) => {
     await page.goto(path)
     await expect(page).toHaveURL(/\/$/)
-    await expect(page.getByRole('heading',{level:1})).toContainText('Keep your guides')
+    await expect(page.getByRole('heading',{level:1})).toContainText('An AI maintainer')
   })
 }
 test('billing-only subscriber sees closed checkout and never requests source', async ({ page }) => {
@@ -191,6 +192,14 @@ test('an installation started on GitHub requires an explicit, authorized workspa
   await confirm.click()
   await expect(page.getByRole('button', { name: 'Select example/library' })).toBeVisible()
   await expect(page).not.toHaveURL(/installation=12345/)
+  await page.route('**' + base + '/repos', route => {
+    if (route.request().method() === 'GET') return route.fallback()
+    expect(route.request().postDataJSON()).toEqual({github_installation_id: '12345', github_repo_id: '1054'})
+    return route.fulfill({status: 201, json: {id: repo, can_administer: true, can_maintain: true, status: 'preview'}})
+  })
+  await page.getByRole('button', {name: 'Select example/library'}).click()
+  await expect(page).toHaveURL(/&tab=ai&action=new$/)
+  await expect(page.getByRole('heading', {name: 'New review', exact: true})).toBeVisible()
 })
 
 test('GitHub sign-in returns to the same site with the selected installation setup', async ({ page }) => {
@@ -206,6 +215,21 @@ test('GitHub sign-in returns to the same site with the selected installation set
   await page.getByRole('button', { name: 'Continue with GitHub' }).click()
   await expect(page).toHaveURL('https://github.com/login/oauth/authorize')
 })
+test('sign-in returns a shared review to its repository and drops unrelated parameters', async ({page}) => {
+  await guest(page)
+  const documentId = '33333333-3333-4333-8333-333333333333'
+  const params = new URLSearchParams({workspace, view:'repos', repo, tab:'ai', review:documentId})
+  let callback: string | undefined
+  await page.route('**/api/auth/sign-in/social', route => {
+    callback = route.request().postDataJSON().callbackURL
+    return route.fulfill({json:{url:'https://github.com/login/oauth/authorize'}})
+  })
+  await page.route('https://github.com/login/oauth/authorize', route => route.fulfill({body:'GitHub authorization'}))
+  await page.goto('/workspace?' + params + '&unrelated=discard')
+  await page.getByRole('button',{name:'Continue with GitHub'}).click()
+  expect(new URL(callback!).searchParams.toString()).toBe(params.toString())
+})
+
 for (const [route, theme] of [
   ['/', 'light'],
   ['/pricing', 'dark'],
@@ -432,9 +456,9 @@ test('phone repository navigation opens runs and the incomplete report', async (
   await page.setViewportSize({ width: 320, height: 800 })
   await page.goto('/workspace?workspace=' + workspace + '&view=repos&repo=' + repo)
   const sections = page.getByRole('navigation', { name: 'Repository sections' })
-  await sections.getByRole('link', { name: 'Review' }).click()
-  await page.getByRole('navigation', { name: 'Review pages' }).getByRole('link', { name: 'Runs' }).click()
-  await expect(page.getByRole('navigation', { name: 'Review pages' }).getByRole('link', { name: 'Runs' })).toHaveAttribute('aria-current', 'page')
+  await sections.getByRole('link', { name: 'Reviews', exact:true }).click()
+  await page.getByRole('navigation', { name: 'Reviews pages' }).getByRole('link', { name: 'Assessments' }).click()
+  await expect(page.getByRole('navigation', { name: 'Reviews pages' }).getByRole('link', { name: 'Assessments' })).toHaveAttribute('aria-current', 'page')
   await page.getByRole('button', { name: 'Report', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('Dynamic exports require owner review.')
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
@@ -469,59 +493,157 @@ test('repository policy shows its pinned GitHub file and requires fresh validati
   await expect.poll(()=>submitted).toEqual({candidate_yaml:yaml+'enabled: false\n',expected_policy_digest:digest,expected_head_sha:head})
 })
 
-test('repository review provider choices separate included credits, project keys and local Codex sign-in', async ({page,context}) => {
-  const requests = await account(page)
-  await context.grantPermissions(['clipboard-read','clipboard-write'])
-  const state = {
-    assessment_run_id:'retained-check',enabled:true,provider:'cloudflare',plan_id:'free',monthly_units:20,remaining_units:17,
-    models:[{id:'llama',label:'Llama',units:1,available:true}],disclosure:'Approved guide excerpts go to Cloudflare.',disclosure_digest:'consent',reviews:[],
+const reviewsUrl = '/workspace?workspace=' + workspace + '&view=repos&repo=' + repo + '&tab=ai'
+
+async function reviewAccount(page: Page) {
+  await account(page)
+  const revision = 'b'.repeat(40)
+  await page.route('**/repos/*/policy', route => route.fulfill({json: {source_sha: revision,
+    config: {schema_version: '1', docs: {include: ['docs/**/*.md']}, source: {include: ['src/**']}}, capabilities: [],
+  }}))
+  const review = {
+    id: 'review-1', run_id: 'assessment-1', reader_task: 'setup', head_sha: revision, status: 'completed',
+    created_at: '2026-12-01T12:00:00Z', units: 1, billing_mode: 'included', provider: 'cloudflare', model_id: 'llama',
+    findings: [{ id: 'finding-1', kind: 'supported_edit', summary: 'Two guides disagree about the first repository',
+      recommendation: 'Remove the paid-plan prerequisite from the setup guide.',
+      original: 'Choose a paid plan.', replacement: 'Connect your first repository.',
+      documentation: {path: 'docs/setup.md', line: 14}, source: {path: 'docs/plans.md', line: 8} }],
   }
-  const providers = ['OpenAI','Anthropic','Google Gemini'].map((label,i)=>({
-    id:['openai','anthropic','gemini'][i],label,enabled:true,model:'fixture-model',disclosure:'Provider project charges apply.',
-    disclosure_digest:'agreement',max_cost_micro_usd:10000,credential:null,
-  }))
-  let writes=0, budgets=0
-  page.on('request',req=>{if(req.method()==='POST'||req.method()==='PUT'||req.method()==='DELETE')writes++})
-  await page.route('**/inference/hosted',r=>r.fulfill({json:state}))
-  await page.route('**/inference/providers',r=>r.fulfill({json:{providers}}))
-  await page.route('**/inference/hosted/schedule',r=>r.fulfill({json:{disclosure:'Scheduled reviews require owner consent.',disclosure_digest:'schedule',grant:null}}))
-  await page.route('**/inference/hosted/context?**',r=>r.fulfill({json:{head_sha:'a'.repeat(40),run_id:'retained-check',context_digest:'context',limitations:[],
-    excerpts:[{id:'d1',kind:'documentation',path:'docs/setup.md',line:1,excerpt:'Create a workspace.',blob_id:'b'.repeat(40)}]}}))
-  await page.route('**/budget',r=>{budgets++;return r.fulfill({json:{limit_micro_usd:100000,reserved_micro_usd:0,settled_micro_usd:0}})})
-  await page.setViewportSize({width:390,height:844})
-  await page.goto('/workspace?workspace='+workspace+'&view=repos&repo='+repo+'&tab=ai')
-  const included=page.getByRole('radio',{name:/Cloudflare Workers AI/})
-  const project=page.getByRole('radio',{name:/Your project API key/})
-  const local=page.getByRole('radio',{name:/Local Codex/})
-  await expect(included).toBeChecked()
-  await expect(project).toBeVisible()
-  await expect(local).toBeVisible()
-  await expect(page.getByText('17 of 20 credits available.')).toBeVisible()
-  await expect(page.getByRole('heading',{name:'Reference-signature advice'})).toHaveCount(0)
-  await page.getByRole('button',{name:'Preview review evidence'}).click()
-  await page.getByRole('checkbox',{name:/Send these excerpts to the selected model/}).check()
-  await expect(page.getByRole('button',{name:'Run AI review'})).toBeEnabled()
-  const initialBudgetReads=budgets
-  await local.check()
-  await expect(page.getByRole('button',{name:'Run AI review'})).toHaveCount(0)
-  await page.getByRole('button',{name:'Copy sign-in commands'}).click()
-  expect(await page.evaluate(()=>navigator.clipboard.readText())).toBe('node ./doc-maintain.mjs codex login\nnode ./doc-maintain.mjs codex status')
-  await expect(page.getByRole('link',{name:'Set up Codex and review a finding'})).toHaveAttribute('href','/docs/codex#connect-codex')
-  expect(budgets).toBe(initialBudgetReads)
-  await project.check()
-  for(const item of providers){
-    await page.getByLabel('Project API provider').selectOption(item.id)
-    await expect(page.getByLabel(item.label+' API key')).toBeVisible()
-    await expect(page.getByRole('button',{name:'Verify and save key'})).toBeDisabled()
-    await expect(page.getByRole('button',{name:'Preview review evidence'})).toBeDisabled()
-    await expect(page.getByText('17 of 20 credits available.')).toHaveCount(0)
+  const defaults = {
+    model_id: 'llama', revision: 0, source: 'included', available: true, index_repository: false, indexing_allowed: true,
+    options: [{model_id: 'llama', available: true}, {model_id: 'openai', available: true}],
   }
-  await included.check()
-  await expect(page.getByRole('button',{name:'Preview review evidence'})).toBeEnabled()
-  await expect(page.getByRole('button',{name:'Run AI review'})).toHaveCount(0)
-  expect(writes).toBe(0)
-  expect(requests.some(path=>path.endsWith('/processing-consents'))).toBe(false)
-  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  const requests: string[] = []
+  const submissions: {path: string; body: Record<string, unknown>}[] = []
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (path.includes('/inference/')) requests.push(path.split('/inference/')[1])
+  })
+  await page.route('**/inference/hosted/history?**', route => route.fulfill({json: {next_cursor: null,
+    data: [{...review, state: 'completed', scheduled: true, readable: true, finding_count: 1},
+      {...review, id: 'review-2', reader_task: 'usage', state: 'dispatched', scheduled: false, readable: false, finding_count: null}]}}))
+  await page.route('**/inference/hosted/history/review-1', route => route.fulfill({json: review}))
+  await page.route('**/inference/hosted', route => route.fulfill({json: {
+    enabled: true, assessment_run_id: review.run_id, monthly_units: 20, remaining_units: 17,
+    models: [{id: 'llama', label: 'Llama', units: 1, available: true}], disclosure: 'Approved excerpts go to Cloudflare.', disclosure_digest: 'included-terms',
+  }}))
+  await page.route('**/inference/hosted/defaults', route => {
+    if (route.request().method() === 'PUT') {
+      expect(route.request().headers()['if-match']).toBe('"0"')
+      expect(route.request().postDataJSON()).toEqual({model_id: 'openai', index_repository: false})
+      Object.assign(defaults, {model_id: 'openai', revision: 1, source: 'repository'})
+    }
+    return route.fulfill({json: defaults})
+  })
+  await page.route('**/inference/providers', route => route.fulfill({json: {providers: [{
+    id: 'openai', label: 'OpenAI', enabled: true, model: 'project-model', max_cost_micro_usd: 10000,
+    disclosure: 'Approved excerpts go to your OpenAI project.', disclosure_digest: 'project-terms',
+    credential: {id: 'project-key', revision: 2, label: 'Docs team'},
+  }]}}))
+  await page.route('**/inference/hosted/schedule', route => route.fulfill({json: {grant: null, disclosure: 'Approve recurring reviews.'}}))
+  await page.route('**/inference/hosted/context?**', route => {
+    const query = new URL(route.request().url()).searchParams
+    expect(query.get('provider')).toBe(defaults.model_id === 'openai' ? 'openai' : null)
+    return route.fulfill({json: {run_id: review.run_id, head_sha: revision, context_digest: 'context', limitations: [],
+      excerpts: [{id: 'doc', kind: 'documentation', path: 'docs/setup.md', line: 14, excerpt: 'Choose a paid plan.'}]}})
+  })
+  await page.route('**/inference/**/reviews', route => {
+    submissions.push({path: new URL(route.request().url()).pathname, body: route.request().postDataJSON()})
+    return route.fulfill({json: review})
+  })
+  return {requests, submissions}
+}
+
+for (const width of [320, 1440]) {
+  test('review history, cited result and included confirmation at ' + width + 'px', async ({page}) => {
+    const {requests, submissions} = await reviewAccount(page)
+    await page.setViewportSize({width, height: 850})
+    await page.goto(reviewsUrl)
+    const completed = page.getByRole('link', {name: /Getting started.*1 finding/})
+    await expect(completed).toBeVisible()
+    await expect(page.getByText('Running', {exact: true})).toBeVisible()
+    await expect(page.getByRole('heading', {name: 'Provider connections'})).toHaveCount(0)
+    expect(requests).toEqual(['hosted/history'])
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    await completed.click()
+    await expect(page.getByRole('heading', {name: 'Two guides disagree about the first repository'})).toBeVisible()
+    await page.reload()
+    await expect(page.getByRole('link', {name: 'docs/setup.md · L14'})).toHaveAttribute('href', /blob\/b{40}\/docs\/setup.md#L14$/)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    await page.getByRole('link', {name: 'Reviews', exact: true}).filter({has: page.locator('svg')}).click()
+    await page.getByRole('link', {name: 'New review'}).click()
+    await expect(page.getByText('1 credit · 17 remaining this month')).toBeVisible()
+    await expect(page.getByLabel('Default model')).toHaveCount(0)
+    await expect(page.getByText('Recurring AI reviews', {exact:true})).toHaveCount(0)
+    expect(requests).not.toContain('providers')
+    expect(submissions).toHaveLength(0)
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    await page.getByRole('button', {name: 'Send passages and run review'}).click()
+    await expect(page).toHaveURL(/&review=review-1$/)
+    expect(submissions).toEqual([{path: expect.stringMatching(/\/hosted\/reviews$/), body: {
+      run_id: 'assessment-1', reader_task: 'guide', defaults_revision: 0, context_digest: 'context', disclosure_digest: 'included-terms', consent: true, model_id: 'llama',
+    }}])
+  })
+}
+
+test('an undelivered included review can gather fresh passages without resending the model request', async ({page}) => {
+  await reviewAccount(page)
+  let dispatches = 0, assessments = 0
+  await page.route('**/inference/hosted/reviews', route => {
+    dispatches++
+    return route.fulfill({status:503, json:{code:'REVIEW_UNDELIVERED', message:'This attempt used no included credit.'}})
+  })
+  await page.route('**/repos/*/runs', route => {
+    if (route.request().method() === 'POST') {
+      assessments++
+      return route.fulfill({status:202, json:{id:'fresh', status:'queued'}})
+    }
+    return route.fallback()
+  })
+  await page.goto(reviewsUrl + '&action=new')
+  const run = page.getByRole('button', {name:'Send passages and run review'})
+  await run.click()
+  await expect(page.getByRole('alert')).toContainText('This attempt used no included credit.')
+  await expect(run).toBeDisabled()
+  await page.getByRole('button', {name:'Gather fresh passages'}).click()
+  await expect.poll(() => assessments).toBe(1)
+  expect(dispatches).toBe(1)
+})
+
+test('repository overview opens its latest readable review', async ({page}) => {
+  await reviewAccount(page)
+  const latestRequest = page.waitForRequest(req => req.url().endsWith('/inference/hosted/history?limit=1'))
+  await page.goto(reviewsUrl.replace('&tab=ai', '&tab=overview'))
+  await latestRequest
+  const latest = page.getByRole('region', {name: 'Latest review'})
+  await expect(latest.getByText('1 finding')).toBeVisible()
+  await latest.getByRole('link', {name: 'Getting started'}).click()
+  await expect(page).toHaveURL(/&review=review-1$/)
+  await expect(page.getByRole('heading', {name: 'Two guides disagree about the first repository'})).toBeVisible()
+})
+
+test('repository settings persist the project provider for the next review', async ({page}) => {
+  const {submissions} = await reviewAccount(page)
+  await page.goto(reviewsUrl)
+  await page.getByRole('navigation', {name:'Repository sections'}).getByRole('link', {name:'Settings'}).click()
+  await page.getByRole('link', {name:'AI and scheduling'}).click()
+  await expect(page.getByRole('heading', {name:'Provider connections'})).toBeVisible()
+  await expect(page.getByRole('heading', {name:'Schedule', exact:true})).toBeVisible()
+  await page.getByLabel('Default model').selectOption('openai')
+  await page.getByRole('button', {name:'Save defaults'}).click()
+  await expect(page.getByRole('button', {name:'Save defaults'})).toBeDisabled()
+  await page.reload()
+  await expect(page.getByLabel('Default model')).toHaveValue('openai')
+  await page.getByRole('navigation', {name:'Repository sections'}).getByRole('link', {name:'Reviews'}).click()
+  await page.getByRole('link', {name:'New review'}).click()
+  await expect(page.getByText('Up to $0.01 on your OpenAI project')).toBeVisible()
+  expect(submissions).toHaveLength(0)
+  await page.getByRole('button', {name:'Send passages and run review'}).click()
+  await expect(page).toHaveURL(/&review=review-1$/)
+  expect(submissions).toEqual([{path: expect.stringMatching(/\/providers\/openai\/reviews$/), body: {
+    run_id: 'assessment-1', reader_task: 'guide', defaults_revision: 1, context_digest: 'context', disclosure_digest: 'project-terms',
+    consent: true, credential_id: 'project-key', credential_revision: 2, max_cost_micro_usd: 10000,
+  }}])
 })
 
 test('disabled signature advice stays out of new accounts while existing credentials and consent remain revocable',async({page})=>{
@@ -542,4 +664,36 @@ test('disabled signature advice stays out of new accounts while existing credent
   await expect(page.getByText('Existing project')).toBeVisible()
   await page.goto('/workspace?workspace='+workspace+'&view=repos&repo='+repo+'&tab=access')
   await expect(page.getByRole('button',{name:'Revoke repository consent'})).toBeVisible()
+})
+
+
+test('repository review actions follow the repository grant and current state', async ({page}) => {
+  await reviewAccount(page)
+  const item = {id:repo, github_repo_id:'1054', full_name:'example/library', visibility:'private', default_branch:'main',
+    active:false, status:'preview', revision:0, can_maintain:false, can_administer:false}
+  await page.route('**/api/v1/workspaces/*/repos', route => route.fulfill({json:{data:[item],next_cursor:null}}))
+  const requests: string[] = []
+  page.on('request', request => { requests.push(new URL(request.url()).pathname) })
+  const path = '/workspace?workspace='+workspace+'&view=repos&repo='+repo
+  await page.goto(path+'&tab=ai')
+  await expect(page.getByRole('heading',{name:'Reviews',exact:true})).toBeVisible()
+  await expect(page.getByRole('link',{name:'New review'})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'Run assessment'})).toHaveCount(0)
+  await page.getByRole('link',{name:/Getting started.*1 finding/}).click()
+  await expect(page.getByRole('heading',{name:'Two guides disagree about the first repository'})).toBeVisible()
+  await expect(page.getByRole('button',{name:'Prepare patch'})).toHaveCount(0)
+  await page.goto(path+'&tab=ai&action=new')
+  await expect(page.getByText('Ask a repository administrator to start a review.')).toBeVisible()
+  await page.goto(path+'&tab=review-settings')
+  await expect(page.getByText('Repository administrators can manage review settings.')).toBeVisible()
+  expect(requests.some(url => url.endsWith('/hosted/defaults') || url.endsWith('/inference/providers'))).toBe(false)
+  item.can_maintain = true
+  item.can_administer = true
+  item.status = 'paused'
+  await page.goto(path+'&tab=ai&action=new')
+  await expect(page.getByText('Reviews are unavailable while this repository is paused.')).toBeVisible()
+  await expect(page.getByRole('button',{name:'Send passages and run review'})).toHaveCount(0)
+  await page.getByRole('link',{name:'View review history'}).click()
+  await expect(page.getByRole('heading',{name:'Reviews',exact:true})).toBeVisible()
+  await expect(page.getByRole('link',{name:'New review'})).toHaveCount(0)
 })

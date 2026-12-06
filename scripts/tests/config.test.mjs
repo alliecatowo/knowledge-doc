@@ -4,6 +4,7 @@ import {deployment} from '../lib/deploy.mjs'
 import {readFileSync, mkdtempSync, writeFileSync, rmSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join, delimiter} from 'node:path'
+import {fileURLToPath} from 'node:url'
 import {once} from 'node:events'
 import {spawn, spawnSync} from 'node:child_process'
 
@@ -28,10 +29,59 @@ test('billing provisioner supports a fully offline plan and rejects writes witho
   assert.equal(plan.status,0);assert.match(plan.stdout,/Offline plan/)
   const apply=spawnSync(process.execPath,['scripts/stripe-setup.mjs','--env','stage','--apply'],opts)
   assert.equal(apply.status,1);assert.match(apply.stderr,/STRIPE_PROVISION_KEY/)
+  const verify=spawnSync(process.execPath,['scripts/stripe-setup.mjs','--env','prod','--check-sales'],opts)
+  assert.equal(verify.status,1);assert.match(verify.stderr,/catalog-read credential/)
+  const conflict=spawnSync(process.execPath,['scripts/stripe-setup.mjs','--env','prod','--check-sales','--open-sales'],opts)
+  assert.equal(conflict.status,1);assert.match(conflict.stderr,/Choose one operation/)
 })
 test('static app has a restrictive script, frame and network policy',()=>{
   const h=readFileSync('apps/web/public/_headers','utf8')
   assert.match(h,/script-src 'self';/);assert.match(h,/connect-src 'self';/);assert.match(h,/frame-ancestors 'none';/)
+})
+
+test('the production switch stops at free preview terms even with an approved revision and verified merchant', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'doc-maintain-sale-policy-'))
+  const release = 'a'.repeat(40)
+  const origin = 'https://docs.example'
+  try {
+    const config = deployment('prod').config
+    config.vars.APP_ORIGIN = origin
+    writeFileSync(join(dir, 'wrangler.prod.json'), JSON.stringify(config))
+    writeFileSync(join(dir, 'stripe'), `#!/bin/sh
+case "$1 $2" in
+  'get /v1/account') echo '{"id":"acct_fixture","charges_enabled":true,"payouts_enabled":true,"requirements":{"past_due":[]}}';;
+  'get /v1/balance') echo '{"livemode":true}';;
+  *) exit 2;;
+esac
+`, {mode: 0o700})
+    const mock = join(dir, 'offline.mjs')
+    writeFileSync(mock, `import {readFileSync} from 'node:fs'
+globalThis.fetch = async url => {
+  const path = new URL(url).pathname
+  let response
+  if (path === '/api/health') response = Response.json({release: ${JSON.stringify(release)}})
+  else if (path === '/commercial-policies.json') response = Response.json({terms: '/terms', refunds: ''})
+  else if (path === '/terms') response = new Response(readFileSync('terms.html'))
+  else throw new Error('Unexpected request in offline switch test')
+  Object.defineProperty(response, 'url', {value: String(url)})
+  return response
+}`)
+    const currentTerms = readFileSync('apps/web/public/terms.html', 'utf8')
+    const script = fileURLToPath(new URL('../stripe-setup.mjs', import.meta.url))
+    for (const [operation, contents, expected] of [
+      ['--open-sales', currentTerms, /terms apply only to the free preview/],
+      ['--check-sales', currentTerms, /terms apply only to the free preview/],
+      ['--check-sales', '<p>Live subscription checkout is closed during the preview.</p>', /terms apply only to the free preview/],
+      ['--check-sales', '<h1>Fixture subscription terms</h1>', /Missing approved public refunds URL/],
+    ]) {
+      writeFileSync(join(dir, 'terms.html'), contents)
+      const result = spawnSync(process.execPath, ['--import', mock, script, '--env', 'prod', '--cli',
+        operation, '--approved-release', release], {cwd: dir, encoding: 'utf8',
+        env: {PATH: dir + delimiter + process.env.PATH, STRIPE_ACCOUNT_ID: 'acct_fixture'}})
+      assert.equal(result.status, 1)
+      assert.match(result.stderr, expected)
+    }
+  } finally { rmSync(dir, {recursive:true, force:true}) }
 })
 
 test('self-host registration requests only selected GitHub permissions', {timeout:20000}, async () => {

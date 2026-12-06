@@ -120,7 +120,8 @@ def build(output, version, repository, revision):
         workflow = package / WORKFLOW_NAME
         workflow.write_text(starter_workflow(repository, revision), encoding="utf-8")
         references = ("docs/local-tools.md", "docs/repository-configuration.md", "docs/policy-coverage.md",
-                      "docs/byok.md", "docs/hosted-workflows.md", "apps/web/handbook/codex.md", "docs-maintenance.yaml",
+                      "docs/byok.md", "docs/hosted-workflows.md", "apps/web/handbook/codex.md", "apps/web/handbook/local-provider.md",
+                      "docs-maintenance.yaml",
                       "contracts/docs-maintenance.schema.json")
         for reference in references:
             destination = package / "reference" / reference
@@ -141,7 +142,8 @@ def build(output, version, repository, revision):
             "For MCP, configure your client to run the absolute path to Node with arguments:\n"
             "  /absolute/path/doc-maintain.mjs mcp serve --root /path/to/repository --project local\n\n"
             "See reference/docs/local-tools.md for supported scope, exit codes, local-only defaults and authorization.\n"
-            "For optional ChatGPT device sign-in and review, see reference/apps/web/handbook/codex.md.\n"
+            "Review guides with ChatGPT device sign-in using reference/apps/web/handbook/codex.md.\n"
+            "For a compatible model endpoint, follow reference/apps/web/handbook/local-provider.md.\n"
             "Source: https://github.com/alliecatowo/knowledge-doc\n", encoding="utf-8")
         archive = output / (name + ".tar.gz")
         # Stage beside the output for an atomic replacement. Normalize all metadata and gzip headers.

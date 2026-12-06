@@ -9,9 +9,22 @@ Knowledge Doc runs the included AI editor on Cloudflare Workers AI. The Worker u
 3. The validator resolves each citation against the approved passages. An editorial question can ask for a missing detail. A proposed edit must supply verifiable evidence and a literal preimage before it can become a patch. A clean result is valid.
 4. A request receipt and an atomic reservation limit concurrent usage. The service checks access again before provider calls and records the outcome. An ambiguous dispatch is retained for reconciliation. The workspace's plan determines the available hosted models and monthly allowance.
 
+## Repository review defaults
+
+A repository administrator can save the model for interactive reviews in **Settings → AI and scheduling**. New repositories use the included Llama model. A committed `inference.profile_ref` takes precedence. To pin Llama and prohibit embedding, add this section to the repository policy.
+
+```yaml
+inference:
+  enabled: true
+  profile_ref: cloudflare-llama
+  repository_index: false
+```
+
+`cloudflare-hosted` allows either included model under the workspace plan. `cloudflare-gemma` selects the paid Gemma model. `reader-openai`, `reader-anthropic`, and `reader-gemini` select the corresponding repository project key. Connect the key in settings. Removing a key makes its reviews unavailable until an administrator reconnects it or changes the model. Each interactive review still requires approval of the exact passages, provider and cost.
+
 ## Repository index
 
-A repository administrator can select **Index this revision** before previewing a hosted review. The preview shows every candidate passage, its immutable blob and line position, and coverage limits. The service applies the committed document and source scopes, inference settings, excluded paths, and secret filters. Set `inference.repository_index: false` in the committed policy to disable indexed reviews. Scheduled reviews, ordinary interactive reviews, and native BYOK reviews skip embedding.
+A repository administrator can enable repository indexing in **Settings → AI and scheduling**. The preview shows every candidate passage, its immutable blob and line position, and coverage limits. The service applies the committed document and source scopes, inference settings, excluded paths, and secret filters. Set `inference.repository_index: false` in the committed policy to disable indexed reviews. Scheduled reviews, ordinary interactive reviews, and native BYOK reviews skip embedding.
 
 Each indexed review uses one included review unit. Workers AI embeds the approved passages with BGE Base EN v1.5 (768 dimensions). The Worker ranks normalized vectors by cosine similarity for the selected reader task and for follow-up passage searches. A static graph resolves unambiguous Markdown inline symbols to parsed public declarations, relative page links to selected page passages, and named JavaScript or TypeScript imports to indexed declarations. Unresolved names produce no edge.
 

@@ -80,6 +80,8 @@ export function Fault({ error, retry }: { error: Error; retry?: () => void }) {
     QUOTA_EXCEEDED: 'Repository allowance reached',
     BUDGET_EXHAUSTED: 'Analysis budget reached',
     STALE_REVISION: 'This item has changed',
+    REVIEW_UNDELIVERED: 'Review could not finish',
+    ASSESSMENT_BUDGET_EXHAUSTED: 'Assessment review limit reached',
     UNAUTHENTICATED: 'Sign in to continue',
     ARTIFACT_EXPIRED: 'This artifact has expired',
     RATE_LIMITED: 'Request limit reached',
@@ -213,7 +215,7 @@ export function useAction() {
       {message}
     </p>
   ) : null
-  return { pending, execute, feedback }
+  return { pending, execute, feedback, error }
 }
 export function Next({ href, children }: { href: string; children: ReactNode }) {
   return (

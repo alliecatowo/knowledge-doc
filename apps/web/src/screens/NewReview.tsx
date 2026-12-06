@@ -1,0 +1,111 @@
+import { useEffect, useRef, useState } from 'react'
+import { ArrowLeft, ArrowUpRight, FileText } from 'lucide-react'
+import { Button } from '../components/ui/button'
+import { Fault, Loading, useAction } from '../components/common'
+import { api, RequestError, useResource, type Model } from '../lib/api'
+import { Link, navigate } from '../lib/nav'
+import { evidenceLink } from './FindingsInbox'
+import { modelNames, providerCost, taskNames } from './review-labels'
+
+type State = Model<'HostedReviewState'>
+type Defaults = Model<'HostedReviewDefaults'>
+type Task = Model<'HostedReview'>['reader_task']
+type Native = Model<'ReaderProviderList'>['providers'][number]
+
+function ReviewPreview({base, state, defaults, native, repository, historyLink, settingsLink, onAssess, pending, reloadSettings}: {
+  base: string; state: State; defaults: Defaults; native?: Native; repository: string; historyLink: string; settingsLink: string; onAssess: () => void; pending: boolean; reloadSettings: () => void
+}) {
+  const [task, setTask] = useState<Task>('guide')
+  const action = useAction()
+  const errorCode = action.error instanceof RequestError ? action.error.code : null
+  const needsAssessment = errorCode === 'ASSESSMENT_BUDGET_EXHAUSTED' || errorCode === 'REVIEW_UNDELIVERED'
+  const request = useRef<{hash: string; key: string} | null>(null)
+  const query = new URLSearchParams({run_id: state.assessment_run_id!, reader_task: task})
+  if (native) query.set('provider', native.id)
+  if (defaults.index_repository && !native) query.set('index_repository', 'true')
+  const budget = useResource<Model<'Budget'>>(native ? base.split('/repos/')[0] + '/budget' : null)
+  const preview = useResource<Model<'HostedReviewContext'>>(base + '/inference/hosted/context?' + query)
+  const data = preview.data
+  const model = state.models.find(entry => entry.id === defaults.model_id)
+  const units = model?.units ?? 1
+  const provider = native?.label ?? 'Cloudflare Workers AI'
+  const cost = native ? 'Up to ' + providerCost(native.max_cost_micro_usd) + ' on your ' + native.label + ' project' :
+    units + (units === 1 ? ' credit' : ' credits') + ' · ' + state.remaining_units + ' remaining this month'
+  const disclosure = native ?? state
+  const availableBudget = budget.data ? budget.data.limit_micro_usd - budget.data.reserved_micro_usd - budget.data.settled_micro_usd : 0
+  const budgetLow = !!native && !!budget.data && availableBudget < native.max_cost_micro_usd
+  const allowed = defaults.available && (native ? !!native.enabled && !!native.credential && !!budget.data && !budgetLow : !!model?.available && units <= state.remaining_units)
+  const excerpts = data?.excerpts ?? []
+
+  return <div className="review-composer">
+    <details className="review-focus"><summary>Review focus <span>{taskNames[task]}</span></summary>
+      <fieldset disabled={action.pending}><legend className="sr-only">Review focus</legend>
+        {(Object.keys(taskNames) as Task[]).map(id => <label key={id}><input type="radio" name="reader-task"
+          checked={id === task} onChange={() => setTask(id)}/>{taskNames[id]}</label>)}
+      </fieldset>
+    </details>
+    {preview.error ? <Fault error={preview.error} retry={preview.refresh}/> : !data ? <Loading>Gathering passages from this revision…</Loading> : <>
+      <div className="review-subhead"><h3>Passages for review</h3><code>{data.head_sha.slice(0, 8)}</code></div>
+      {excerpts.length > 0 && <ul className="review-passages">{excerpts.map(excerpt => <li key={excerpt.id}>
+        <details><summary><FileText size={16} aria-hidden/><span>{excerpt.path}</span><small>Line {excerpt.line}</small></summary>
+          <blockquote>{excerpt.excerpt}</blockquote>
+          <a href={evidenceLink(repository, data.head_sha, excerpt.path, 'L' + excerpt.line)} target="_blank" rel="noreferrer">Open on GitHub <ArrowUpRight size={13}/></a>
+        </details></li>)}</ul>}
+      {!excerpts.some(excerpt => excerpt.kind === 'documentation') && <p className="notice">This revision has no eligible documentation passages for the selected focus.</p>}
+      {!!data.limitations.length && <details className="review-focus"><summary>Coverage limits</summary><ul>
+        {data.limitations.map(item => <li key={item}>{item.replaceAll('_', ' ')}</li>)}</ul></details>}
+      <div className="review-confirm">
+        <h3>Run this review</h3>
+        <p>Running the review sends these passages to {provider}{defaults.index_repository && !native ? ' for semantic indexing and review' : ' for review'}.</p>
+        <details className="review-disclosure"><summary>Model and data handling</summary><p>{disclosure.disclosure}</p>
+          <p>{native?.model ?? model?.label ?? modelNames[defaults.model_id]}{defaults.index_repository && !native && ' · Private index retained up to 24 hours'}</p></details>
+        <div className="review-confirm-actions"><Button disabled={!allowed || needsAssessment || pending || errorCode === 'STALE_REVISION' || !excerpts.some(entry => entry.kind === 'documentation') || action.pending} onClick={() => void action.execute(async () => {
+          const hash = [data.context_digest, disclosure.disclosure_digest, defaults.model_id, defaults.revision, native?.credential?.revision].join('/')
+          if (!request.current || request.current.hash !== hash) request.current = {hash, key: crypto.randomUUID()}
+          const result = await api<Model<'HostedReview'>>(base + (native ? '/inference/providers/' + native.id + '/reviews' : '/inference/hosted/reviews'), {
+            method: 'POST', idempotency: request.current.key,
+            body: {run_id: data.run_id, reader_task: task, defaults_revision: defaults.revision, context_digest: data.context_digest,
+              disclosure_digest: disclosure.disclosure_digest, consent: true,
+              ...(native ? {credential_id: native.credential!.id, credential_revision: native.credential!.revision, max_cost_micro_usd: native.max_cost_micro_usd}
+                : {model_id: defaults.model_id, ...(defaults.index_repository ? {index_repository: true} : {})})},
+          })
+          navigate(historyLink + '&review=' + encodeURIComponent(result.id))
+        })}>{action.pending ? 'Reviewing passages…' : 'Send passages and run review'}</Button><span>{cost}</span></div>
+        {budget.error && <Fault error={budget.error} retry={budget.refresh}/>}
+        {budgetLow && <p className="notice">The remaining workspace spending cap is below the maximum charge for this review. <Link href={settingsLink}>Review settings</Link></p>}
+        {!native && !allowed && <p className="notice">{defaults.reason || 'The workspace has too few credits for this review.'} <Link href={settingsLink}>Review settings</Link></p>}
+        {action.feedback}
+        {needsAssessment && <Button variant="outline" disabled={pending} onClick={onAssess}>{pending ? 'Gathering passages…' : 'Gather fresh passages'}</Button>}
+        {errorCode === 'STALE_REVISION' && <Button variant="outline" onClick={reloadSettings}>Reload review</Button>}
+      </div>
+    </>}
+  </div>
+}
+
+export function NewReview({base, repository, historyLink, settingsLink, recent, canStart, onAssess, pending}: {
+  base: string; repository: string; historyLink: string; settingsLink: string; recent?: string; canStart: boolean; onAssess: () => void; pending: boolean
+}) {
+  const state = useResource<State>(canStart ? base + '/inference/hosted' : null)
+  const defaults = useResource<Defaults>(canStart ? base + '/inference/hosted/defaults' : null)
+  const [reload, setReload] = useState(0)
+  const id = defaults.data?.model_id
+  const isNative = id === 'openai' || id === 'anthropic' || id === 'gemini'
+  const providers = useResource<Model<'ReaderProviderList'>>(isNative ? base + '/inference/providers' : null)
+  const native = providers.data?.providers.find(entry => entry.id === id)
+  const refreshState = state.refresh, refreshDefaults = defaults.refresh
+  useEffect(() => { if (recent) { refreshState(); refreshDefaults() } }, [recent, refreshState, refreshDefaults])
+  const reloadSettings = () => { refreshState(); refreshDefaults(); providers.refresh(); setReload(value => value + 1) }
+  return <section className="review-page"><Link className="back" href={historyLink}><ArrowLeft size={14}/>Reviews</Link>
+    <header className="review-heading"><div><h2>New review</h2><p>Inspect the passages the agent will read.</p></div></header>
+    {!canStart ? <p>Ask a repository administrator to start a review.</p> :
+      state.error ? <Fault error={state.error} retry={state.refresh}/> : defaults.error ? <Fault error={defaults.error} retry={defaults.refresh}/> :
+      providers.error ? <Fault error={providers.error} retry={providers.refresh}/> :
+      !state.data || !defaults.data || (isNative && !providers.data) ? <Loading>Reading repository defaults…</Loading> :
+      !state.data.assessment_run_id ? <div className="review-start"><h3>Gather the documentation</h3><p>Read the current revision to prepare the passages. This step uses no credits.</p>
+        <Button disabled={pending} onClick={onAssess}>{pending ? 'Gathering passages…' : 'Gather passages'}</Button></div> :
+      !defaults.data.available || (isNative && !native?.credential) ?
+        <p className="notice">{defaults.data.reason || 'The saved model needs a provider connection.'} <Link href={settingsLink}>Open review settings</Link></p> :
+      <ReviewPreview key={[state.data.assessment_run_id, id, defaults.data.revision, native?.credential?.revision, reload].join('/')} base={base} state={state.data} defaults={defaults.data}
+        native={native} repository={repository} historyLink={historyLink} settingsLink={settingsLink} onAssess={onAssess} pending={pending} reloadSettings={reloadSettings}/>}
+  </section>
+}

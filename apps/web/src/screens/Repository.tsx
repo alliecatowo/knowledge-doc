@@ -19,6 +19,9 @@ import { Link, navigate, usePageTitle, useRoute } from '../lib/nav'
 import { DocumentationMap } from './DocumentationMap'
 import { PolicyOutline } from './PolicyOutline'
 import { HostedAIReview } from './HostedAIReview'
+import { taskNames } from './review-labels'
+import { ReviewSettings } from './ReviewSettings'
+import { NewReview } from './NewReview'
 import { RepoConsent, FindingAdvisory } from './Provider'
 import { RepositoryAccess } from './Team'
 import { Authoring, PolicyEditor, PublicationReadiness } from './Authoring'
@@ -315,14 +318,16 @@ export function Repository({
     tab === 'proposals' ? base + '/proposals' : null,
     60000,
   )
+  const reviews = useResource<Model<'HostedReviewHistory'>>(tab === 'overview' ? base + '/inference/hosted/history?limit=1' : null)
+  const lastReview = reviews.data?.data[0]
   const activation = useResource<Model<'Activation'>>(base + '/activation')
   const policy = useResource<Model<'EffectivePolicy'>>(tab === 'policy' ? base + '/policy' : null)
   const [detail, setDetail] = useState<{ kind: 'finding' | 'proposal' | 'run'; id: string; run?: string }>(),
     [consent, setConsent] = useState(false)
   const [scheduleWrites,setScheduleWrites]=useState(true),[prChecks,setPrChecks]=useState(false)
   const act = useAction()
-  const writable = ['owner', 'maintainer', 'admin'].includes(workspace.role)
-  const admin = ['owner', 'admin'].includes(workspace.role)
+  const writable = repo.can_maintain
+  const admin = repo.can_administer
   const route=useRoute(), requestedFinding=route.searchParams.get('finding'), requestedRun=route.searchParams.get('run')
   useEffect(() => {
     setDetail(tab==='findings' && requestedFinding && requestedRun ? {kind:'finding',id:requestedFinding,run:requestedRun} : undefined)
@@ -344,7 +349,7 @@ export function Repository({
     })
     runs.refresh()
     if(!stayOnReview)navigate(href('runs'))
-    return 'Assessment ' + run.status + '.'
+    if (!stayOnReview) return 'Assessment ' + run.status + '.'
   }
   async function toggle(active: boolean) {
     const digest=active?policy.data?.policy_digest:activation.data?.approved_policy_digest
@@ -377,24 +382,27 @@ export function Repository({
       : schedule
         ? 'Eligible windows follow ' + schedule.cron + ' in ' + schedule.timezone + ', with at least ' + minimumHours + ' hours between scheduled assessments.'
         : 'The default schedule checks each Monday at 09:00 UTC.'
+  const reviewable = repo.status === 'active' || repo.status === 'preview'
+  const canStartReview = admin && reviewable
+  const newReview = tab === 'ai' && route.searchParams.get('action') === 'new'
   const allTabs: Record<string, string> = {
     overview: 'Overview',
     findings: 'Findings',
-    ai:'AI review',
+    ai: 'History',
     proposals: 'Proposals',
     map: 'Documentation map',
-    runs: 'Runs',
+    runs: 'Assessments',
     policy: 'Policy',
-    ...(admin ? { authoring: 'Authoring', access: 'Access' } : {}),
+    ...(admin ? { authoring: 'Authoring', access: 'Access', 'review-settings': 'AI and scheduling' } : {}),
   }
   const areas = [
     { label: 'Overview', tabs: ['overview'] },
-    { label: 'Review', tabs: ['findings', 'ai', 'proposals', 'runs'] },
+    { label: 'Reviews', tabs: ['ai', 'findings', 'proposals', 'runs'] },
     { label: 'Documentation', tabs: admin ? ['map', 'authoring'] : ['map'] },
-    { label: 'Settings', tabs: admin ? ['policy', 'access'] : ['policy'] },
+    { label: 'Settings', tabs: admin ? ['policy', 'review-settings', 'access'] : ['policy'] },
   ]
   const currentArea = areas.find(area => area.tabs.includes(tab)) ?? areas[0]
-  const section = allTabs[tab] || 'Repository'
+  const section = newReview ? 'New review' : tab === 'ai' ? 'Reviews' : allTabs[tab] || 'Repository'
   usePageTitle(section + ' · ' + repo.full_name)
   const findingList = finding.error ? (
     <Fault error={finding.error} retry={finding.refresh} />
@@ -472,7 +480,7 @@ export function Repository({
           </div>
         </div>
         {(tab === 'overview' || tab === 'runs') && <div className="button-row">
-          {tab === 'overview' && <Button asChild><Link href={href('ai')}><Sparkles size={15}/>Review with AI</Link></Button>}
+          {tab === 'overview' && canStartReview && <Button asChild><Link href={href('ai') + '&action=new'}><Sparkles size={15}/>New review</Link></Button>}
           {writable && <Button variant={tab === 'runs' ? 'primary' : 'outline'}
             disabled={!!pending || act.pending || repo.status === 'revoked'}
             onClick={() => void act.execute(() => check())}>
@@ -494,17 +502,17 @@ export function Repository({
       {act.feedback}
       {tab === 'overview' && (
         <div className="repository-overview">
-          <section aria-labelledby="maintenance-heading">
+          <section aria-labelledby="latest-review-heading">
             <div className="repository-section-head">
-              <h2 id="maintenance-heading">Maintenance</h2>
-              <Link className="text-link" href={href('policy')}>{admin ? 'Manage maintenance' : 'View policy'} <ArrowRight size={15} /></Link>
+              <h2 id="latest-review-heading">Latest review</h2>
+              <Link className="text-link" href={href('ai')}>All reviews <ArrowRight size={15}/></Link>
             </div>
-            <dl className="repository-facts">
-              <div><dt>Scheduled pull requests</dt><dd>{activation.data?.maintenance_enabled ? 'Enabled' : activation.data ? 'Off' : 'Checking…'}</dd></div>
-              <div><dt>Pull request checks</dt><dd>{activation.data?.review_enabled ? 'Enabled' : activation.data ? 'Off' : 'Checking…'}</dd></div>
-              {approvedSchedule?.enabled && <div><dt>Approved schedule</dt><dd><code>{approvedSchedule.cron}</code> · {approvedSchedule.timezone}</dd></div>}
-            </dl>
-            {activation.error && <Fault error={activation.error} retry={activation.refresh} />}
+            {reviews.error ? <Fault error={reviews.error} retry={reviews.refresh}/> : !reviews.data ? <Loading>Loading reviews…</Loading> :
+              lastReview ? <div className="list-row"><div>
+                {lastReview.readable ? <Link className="text-link" href={href('ai') + '&review=' + enc(lastReview.id)}>{taskNames[lastReview.reader_task]} <ArrowRight size={14}/></Link> :
+                  <strong>{taskNames[lastReview.reader_task]}</strong>}<small>{date(lastReview.created_at)}</small></div>
+                <span>{lastReview.state === 'completed' && lastReview.finding_count !== null ? lastReview.finding_count + (lastReview.finding_count === 1 ? ' finding' : ' findings') : human(lastReview.state)}</span></div> :
+              <p className="help">No recent reviews. A review checks your documentation for conflicting instructions and missing steps.</p>}
           </section>
           <section aria-labelledby="latest-assessment-heading">
             <div className="repository-section-head">
@@ -525,9 +533,16 @@ export function Repository({
           </section>
         </div>
       )}
-      {tab === 'ai' && <HostedAIReview base={base} runId={runs.data?.data.find(run=>run.mode==='check' && ['succeeded','incomplete'].includes(run.status))?.id}
-        admin={admin} owner={workspace.role==='owner'} policyLink={href('policy')} repository={repo.full_name} settings={'/workspace?workspace='+enc(workspace.id)+'&view=settings&section=providers'}
-        proposalsLink={href('proposals')} pending={!!pending||act.pending} onAssess={()=>void act.execute(()=>check(true))} inbox={'/workspace?workspace='+enc(workspace.id)+'&view=findings'}/>}
+      {newReview && !reviewable && <section className="review-page"><h2>New review</h2>
+        <p>Reviews are unavailable while this repository is {human(repo.status)}.</p>
+        <Link className="text-link" href={href('ai')}>View review history</Link></section>}
+      {newReview && reviewable && <NewReview base={base} repository={repo.full_name} historyLink={href('ai')} settingsLink={href('review-settings')}
+        canStart={canStartReview} pending={!!pending || act.pending} onAssess={() => void act.execute(() => check(true))}
+        recent={runs.data?.data.find(run => run.mode === 'check' && ['succeeded', 'incomplete'].includes(run.status))?.id}/>}
+      {tab === 'ai' && !newReview && <HostedAIReview base={base} repository={repo.full_name} historyLink={href('ai')}
+        proposalsLink={href('proposals')} admin={canStartReview} canStart={canStartReview}/>}
+      {tab === 'review-settings' && (admin ? <ReviewSettings base={base} owner={workspace.role === 'owner'} policyLink={href('policy')}
+        usageLink={'/workspace?workspace=' + enc(workspace.id) + '&view=usage'}/> : <p>Repository administrators can manage review settings.</p>)}
       {tab === 'findings' && <div className="panel">{findingList}</div>}
       {tab === 'proposals' && <div className="panel">{proposalList}</div>}
       {tab === 'map' && <DocumentationMap base={base} repository={repo.full_name} tabLink={href('map')}/>}
@@ -592,6 +607,7 @@ export function Repository({
           )}
         </div>
       )}
+      {!admin && ['access','authoring'].includes(tab) && <p>This page requires repository administrator access.</p>}
       {tab === 'access' && admin && <><RepositoryAccess base={base} workspace={workspace} /><RepoConsent workspace={workspace} base={base}/></>}
       {tab === 'authoring' && admin && (
         <Authoring

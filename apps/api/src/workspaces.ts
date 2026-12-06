@@ -410,15 +410,11 @@ export function registerWorkspaces(app: Hono<Service>) {
         "CONFLICT",
         "Repository selection is unavailable or at capacity.",
       );
-    await requestRun(
-      c.env,
-      repo,
-      m.user_id,
-      "initial/" + repo.generation + "/" + m.user_id,
-      null,
-      "initial",
-    );
-    return c.json(repoFields(repo), 201);
+    const accessible = await authorizeRepo(c.env, m.workspace_id, repo.id, m.user_id);
+    if (accessible.can_maintain) {
+      await requestRun(c.env, accessible, m.user_id, "initial/" + accessible.generation + "/" + m.user_id, null, "initial");
+    }
+    return c.json(repoFields(accessible), 201);
   });
   app.get(ws + "/repos", async (c) => {
     const m = await requireMember(c);

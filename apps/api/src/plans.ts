@@ -5,7 +5,9 @@ export const plans = [
   { plan_id: 'pro', monthly_cents: 1000, active_repositories: 10 },
   { plan_id: 'team', monthly_cents: 3900, active_repositories: 25 },
 ] as const
-export type PaidPlan = 'plus' | 'pro' | 'team'
+export type PlanId = (typeof plans)[number]['plan_id']
+export type PaidPlan = Exclude<PlanId, 'free'>
+export const monthlyAIReviews = { free: 20, plus: 100, pro: 300, team: 1000 } as const satisfies Record<PlanId, number>
 export function isPaidPlan(value: unknown): value is PaidPlan {
   return value === 'plus' || value === 'pro' || value === 'team'
 }

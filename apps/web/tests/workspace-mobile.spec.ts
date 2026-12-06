@@ -21,6 +21,7 @@ async function signInOwner(page: Page) {
           default_branch: 'main',
           active: false,
           status: 'preview',
+          can_maintain: true, can_administer: true,
           revision: 0,
         },
       ],
@@ -127,7 +128,11 @@ test('navigation waits for the signed-in destination after navigating through pr
   await expect(page.getByRole('heading', { name: 'Workspace overview' })).toBeFocused()
   await page.getByRole('link', { name: new RegExp(repositoryName) }).press('Enter')
   await expect(page.getByRole('heading', { level: 1, name: /documentation-maintenance-examples · Overview/ })).toBeFocused()
-  await page.getByRole('navigation', { name: 'Repository sections' }).getByRole('link', { name: 'Settings' }).press('Enter')
+  const sections = page.getByRole('navigation', { name: 'Repository sections' })
+  await sections.getByRole('link', { name: 'Reviews', exact: true }).press('Enter')
+  await expect(page.getByRole('heading', { level: 1, name: / · Reviews$/ })).toBeFocused()
+  await expect(page.getByRole('navigation', { name: 'Reviews pages' }).getByRole('link', { name: 'History' })).toHaveAttribute('aria-current', 'page')
+  await sections.getByRole('link', { name: 'Settings' }).press('Enter')
   await expect(page.getByRole('heading', { level: 1, name: /documentation-maintenance-examples · Policy/ })).toBeFocused()
   await expect(page).toHaveTitle(/^Policy · platform\/documentation-maintenance-examples · /)
 })

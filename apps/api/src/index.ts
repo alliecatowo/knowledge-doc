@@ -13,6 +13,7 @@ import { registerWorkspaces } from "./workspaces";
 import { registerTeam } from "./team";
 import { githubHook } from "./webhooks";
 import { marketplaceHook, marketplaceTick } from "./marketplace";
+import { registerPublicPages } from "./public-pages";
 import { denied, Fault, id, type Bindings, type Service } from "./types";
 
 export const app = new Hono<Service>();
@@ -130,9 +131,11 @@ app.all("/api/*", () => {
 app.all("/webhooks/*", () => {
   throw denied();
 });
-app.on("GET", ["/workspace", "/connect", "/product", "/integrations", "/pricing", "/demo", "/sample", "/check"], (c) =>
+registerPublicPages(app);
+app.on("GET", ["/demo", "/sample", "/check"], c => c.redirect("/", 301));
+app.on("GET", ["/workspace", "/connect"], (c) =>
   c.env.ASSETS
-    ? c.env.ASSETS.fetch(new Request(new URL("/", c.req.url), c.req.raw))
+    ? c.env.ASSETS.fetch(new Request(new URL("/app-shell", c.req.url), { method: c.req.method }))
     : c.notFound(),
 );
 app.all("*", (c) =>

@@ -1,3 +1,4 @@
+import { monthlyAIReviews } from './plans'
 import { type Bindings, Fault, sql } from './types'
 const period = () => new Date().toISOString().slice(0, 7)
 const totals = `SELECT coalesce(sum(CASE WHEN status='reserved' THEN max_cost ELSE 0 END),0) AS reserved_micro_usd,
@@ -6,7 +7,8 @@ const totals = `SELECT coalesce(sum(CASE WHEN status='reserved' THEN max_cost EL
   coalesce(sum(CASE WHEN status='reserved' AND billing_kind='hosted' THEN units ELSE 0 END),0) AS units_reserved
   FROM usage_reservation WHERE workspace_id=? AND period=?`
 const allowance = `SELECT CASE coalesce((SELECT plan_id FROM billing_projection WHERE workspace_id=?),'free')
-  WHEN 'team' THEN 1000 WHEN 'pro' THEN 300 WHEN 'plus' THEN 100 ELSE 20 END`
+  ${Object.entries(monthlyAIReviews).map(([plan, units]) => `WHEN '${plan}' THEN ${units}`).join(' ')}
+  ELSE ${monthlyAIReviews.free} END`
 export async function readBudget(env: Bindings, workspace: string) {
   const result = await sql(
     env.DB,
@@ -30,6 +32,7 @@ export async function readBudget(env: Bindings, workspace: string) {
   return {
     budget: { ...budget, analysis_units_remaining: Math.max(0, capacity - units_used - units_reserved) },
     units_used,
+    allowance: capacity,
   }
 }
 export async function setSpendLimit(env: Bindings, workspace: string, value: number, revision: number) {
@@ -122,12 +125,19 @@ export async function reserveUsage(
     workspace,
     effect,
   ).first<{ max_cost: number; units: number; status: string; billing_kind: string; run_id: string | null }>()
-  if (!row)
+  if (!row) {
+    if (billingKind === 'hosted' && runBudget && units <= runBudget.maxUnits) {
+      const used = await sql(env.DB, `SELECT coalesce(sum(units),0) AS used FROM usage_reservation
+        WHERE workspace_id=? AND run_id=? AND status IN ('reserved','settled')`, workspace, runBudget.id).first<number>('used')
+      if ((used ?? 0) + units > runBudget.maxUnits)
+        throw new Fault(429, 'ASSESSMENT_BUDGET_EXHAUSTED', 'This assessment has reached its review limit. Gather fresh passages before starting another review.')
+    }
     throw new Fault(
       429,
       'QUOTA_EXCEEDED',
       'This review exceeds the repository run limit or workspace budget.',
     )
+  }
   if (
     row.max_cost !== maxCost ||
     row.units !== units ||

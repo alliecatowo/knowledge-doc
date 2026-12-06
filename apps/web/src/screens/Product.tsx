@@ -1,22 +1,13 @@
-import { ArrowRight, ArrowUpRight } from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
 import { Footer, PublicHeader, Signup } from './Landing'
 
 export function Product() {
   return <><PublicHeader/><main id="main" className="product-page">
     <header className="market-width product-lead">
-      <div><h1>Read the guide<br/><em>as a newcomer.</em></h1>
-        <p>Your team knows the setup steps by heart. A new contributor has only the page in front of them. Knowledge Doc helps maintainers find the instructions that got lost between the two.</p>
+      <h1>How AI reviews <em>your docs.</em></h1>
+      <div><p>Start with a task your reader needs to finish. The hosted AI checks the pages you select, cites the instructions behind each finding, and suggests wording you can review alongside the original.</p>
         <Signup/>
       </div>
-      <aside className="sample-finding" aria-labelledby="sample-finding-title">
-        <h2 id="sample-finding-title">From an onboarding review</h2>
-        <p>Can I connect my first repository on the free plan?</p>
-        <dl>
-          <div><dt>What the editor found</dt><dd>The onboarding guide asked readers to choose a paid plan. The plans page included one repository for free.</dd></div>
-          <div><dt>Suggested edit</dt><dd>“Choose Connect GitHub to add your first repository.”</dd></div>
-        </dl>
-        <a href="/docs/connect">Connect your first repository <ArrowUpRight size={16}/></a>
-      </aside>
     </header>
     <section className="market-width workflow-story" aria-labelledby="workflow-steps">
       <h2 id="workflow-steps">Inside the workflow</h2>

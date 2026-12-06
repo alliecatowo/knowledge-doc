@@ -43,13 +43,15 @@ export const runFields = (r: Run) => ({
   error_code: r.error_code,
   evaluation_id: r.evaluation_id,
 });
-export const repoFields = (r: Repository) => ({
+export const repoFields = (r: Awaited<ReturnType<typeof authorizeRepo>>) => ({
   id: r.id,
   github_repo_id: r.github_repo_id,
   full_name: r.full_name,
   visibility: r.visibility,
-  active: r.state === "active",
-  status: r.state,
+  active: r.state === "active" && !r.github_archived,
+  can_maintain: r.can_maintain,
+  can_administer: r.can_administer,
+  status: r.github_archived ? "paused" : r.state,
   default_branch: r.default_branch,
   revision: r.revision,
   coverage_note: "Static analysis of bounded repository content.",

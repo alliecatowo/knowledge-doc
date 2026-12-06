@@ -415,9 +415,10 @@ function WorkspaceShell({
                 {view === 'connect' ? (
                   <Connection
                     workspace={w}
-                    selected={(id) => {
+                    selected={(selectedRepo) => {
                       list.refresh()
-                      navigate(go('repos', id,'ai'))
+                      const start = selectedRepo.can_administer && (selectedRepo.status === 'active' || selectedRepo.status === 'preview')
+                      navigate(go('repos', selectedRepo.id, 'ai') + (start ? '&action=new' : ''))
                     }}
                   />
                 ) : view === 'billing' ? (
