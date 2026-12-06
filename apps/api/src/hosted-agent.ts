@@ -165,7 +165,7 @@ export async function editWithEvidence(
   await onBeforeModelCall?.()
   const request = JSON.stringify({
     available_pages:pageIds.map((path,i)=>({page:i+1,path})), review,
-    ...(retrieval ? {ranked_passages:compact(retrieval.initial)} : {}),
+    ...(retrieval ? {ranked_passage_ids:retrieval.initial.map(ref=>ref.id).filter(id=>supplied.has(id))} : {}),
   })
   // A full selection already contains all the material pagePassages could return.
   // Reserve the second model call for independently verifying the proposed change.
