@@ -418,6 +418,7 @@ test('review a guide with no implementation or deterministic findings, enforce e
   const created=await send(rr+'/reviews','POST',request)
   assert.equal(created.status,201,await created.clone().text())
   const observed=await created.json() as {findings:{kind:string;source:{blob_id:string}}[]}
+  assert.ok(!('navigation_coverage' in observed))
   assert.equal(observed.findings[0].kind,'editorial_question')
   assert.equal(observed.findings[0].source.blob_id,first.blob_id)
   assert.equal((await send(rr+'/reviews','POST',request)).status,200)
