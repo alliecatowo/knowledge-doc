@@ -9,8 +9,8 @@ export function Authoring({ base, onQueued }: { base: string; onQueued: () => vo
   const policy = useResource<Policy>(base + '/policy')
   const [mode, setMode] = useState('bootstrap'),
     [generatorChoice, setGenerator] = useState<'zola' | 'vitepress' | 'sphinx'>('vitepress'),
-    [audience, setAudience] = useState('Developers integrating the public API'),
-    [tasks, setTasks] = useState('Make a first request'),
+    [audience, setAudience] = useState(''),
+    [tasks, setTasks] = useState(''),
     [directoryChoice, setDir] = useState('site'),
     action = useAction()
   const bootstrap = policy.data?.config.bootstrap
@@ -18,15 +18,8 @@ export function Authoring({ base, onQueued }: { base: string; onQueued: () => vo
   const dir = bootstrap?.output_dir ?? directoryChoice
   return (
     <div className="panel section-body">
-      <span className="eyebrow">
-        <BookOpen size={15} />
-        Documentation proposals
-      </span>
-      <h2>Plan documentation changes</h2>
-      <p>
-        Hosted authoring requires an eligible plan. The plan produces reviewable files from the selected
-        snapshot. Publishing a site requires a separate decision.
-      </p>
+      <h2>Propose changes to repository files</h2>
+      <p>Create site source files or document a public API in a pull request. Available on paid plans.</p>
       <fieldset className="author-choice"><legend>What would you like to prepare?</legend>
         {([['bootstrap','Documentation site'],['source_docstrings','API docstrings']] as const).map(([value,label]) =>
           <label key={value}><input type="radio" name="author-mode" checked={mode===value} onChange={() => setMode(value)} /> {label}</label>)}

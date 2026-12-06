@@ -391,42 +391,44 @@ test('billing refuses an unexpected redirect destination', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Free plan' })).toBeVisible()
 })
 
-test('documentation sources show detected formats, authorized creation and paginated repository status', async ({ page }) => {
+test('Sites leads with deployment status and keeps Git-backed sources and pagination available', async ({ page }) => {
   await account(page)
-  const revision = 'b'.repeat(40)
-  const sources = '/api/v1/workspaces/' + workspace + '/documentation-sources'
-  await page.route('**' + sources + '**', route => {
-    const next = new URL(route.request().url()).searchParams.has('cursor')
-    return route.fulfill({ json: next ? {
-      data: [{ repository_id:'elsewhere', full_name:'example/unavailable', branch:'main', revision:null, assessment:null,
-        sources:[], limited:false, can_prepare_site:false }],
-      next_cursor:null,
-    } : {
-      data: [
-        { repository_id:repo, full_name:'example/library', branch:'main', revision, assessment:'succeeded', limited:false,
-          can_prepare_site:false, sources:[{ format:'vitepress', path:'guide/.vitepress/config.mts', page_count:6, first_page:'guide/index.md' }] },
-        { repository_id:'zola', full_name:'example/zola', branch:'main', revision, assessment:null, limited:false, can_prepare_site:false,
-          sources:[{ format:'zola', path:'site/zola.toml', page_count:0, first_page:null }] },
-        { repository_id:'new', full_name:'example/new-site', branch:'main', revision, assessment:null, limited:false,
-          sources:[], can_prepare_site:true },
-      ],
-      next_cursor:'3',
-    } })
-  })
-  await page.setViewportSize({ width: 320, height: 800 })
-  await page.goto('/workspace?workspace=' + workspace + '&view=sites')
-  await expect(page.getByRole('heading', { level: 1, name: 'Documentation sources' })).toBeVisible()
-  await expect(page.getByText('guide/.vitepress/config.mts')).toBeVisible()
-  await expect(page.getByText('site/zola.toml')).toBeVisible()
-  await expect(page.getByText('No in-scope Markdown pages')).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Browse pages' })).toHaveAttribute('href', /tab=map&page=guide%2Findex.md&revision=b{40}$/)
-  await expect(page.getByRole('link', { name: 'Prepare a site proposal' })).toHaveAttribute('href', /repo=new&tab=authoring$/)
-  await page.getByRole('link', { name: 'Next page' }).click()
-  await expect(page.getByText('Documentation could not be checked.', { exact: false })).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Prepare a site proposal' })).toHaveCount(0)
-  await page.getByRole('link', { name: 'First page' }).click()
-  await expect(page.getByRole('heading', { name: 'example/library' })).toBeVisible()
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+  const revision='b'.repeat(40), siteId='6abf8cad-bc51-4027-bf82-e337683a232d'
+  const sources='/api/v1/workspaces/'+workspace+'/documentation-sources'
+  const row={branch:'main',revision,assessment:null,sources:[],limited:false,can_prepare_site:false,can_deploy_site:false}
+  await page.route('**'+sources+'**',route=>route.fulfill({json:new URL(route.request().url()).searchParams.has('cursor') ? {
+    data:[{...row,repository_id:'other',full_name:'example/unavailable',revision:null}],next_cursor:null,
+  } : {data:[
+    {...row,repository_id:repo,full_name:'example/library',assessment:'succeeded',can_deploy_site:true,
+      hosted_site:{id:siteId,visibility:'private',state:'published'},sources:[{format:'vitepress',path:'guide/.vitepress/config.mts',page_count:6,first_page:'guide/index.md'}]},
+    {...row,repository_id:'pending',full_name:'example/pending',hosted_site:{id:siteId,visibility:'public',state:'refresh_pending'}},
+    {...row,repository_id:'new',full_name:'example/new',hosted_site:null,can_deploy_site:true},
+    {...row,repository_id:'reader',full_name:'example/reader',hosted_site:null,can_prepare_site:true},
+    {...row,repository_id:'bad',full_name:'example/invalid',hosted_site:{id:'../external',visibility:'private',state:'published'}},
+  ],next_cursor:'5'}}))
+  await page.setViewportSize({width:320,height:800})
+  await page.goto('/workspace?workspace='+workspace+'&view=sites')
+  await expect(page.getByRole('heading',{level:1,name:'Sites'})).toBeVisible()
+  const live=page.getByRole('region',{name:'example/library'})
+  await expect(live.getByText('Private site · Published')).toBeVisible()
+  await expect(live.getByRole('link',{name:'Open site'})).toHaveAttribute('href',new RegExp('/sites/'+siteId+'/$'))
+  await expect(live.getByRole('link',{name:'Manage site'})).toHaveAttribute('href',new RegExp('repo='+repo+'&tab=site$'))
+  const pending=page.getByRole('region',{name:'example/pending'})
+  await expect(pending.getByText('Public site · Refresh pending')).toBeVisible()
+  await expect(pending.getByRole('link',{name:'Site details'})).toHaveAttribute('href',/repo=pending&tab=site$/)
+  await expect(page.getByRole('link',{name:'Open site'})).toHaveCount(1)
+  await expect(page.getByRole('link',{name:'Create a site'})).toHaveCount(1)
+  await expect(page.getByRole('link',{name:'Create a site'})).toHaveAttribute('href',/repo=new&tab=site$/)
+  await expect(live.getByText('guide/.vitepress/config.mts')).toBeHidden()
+  await live.locator('summary').press('Enter')
+  await expect(live.getByText('guide/.vitepress/config.mts')).toBeVisible()
+  await expect(live.getByRole('link',{name:'Browse pages'})).toHaveAttribute('href',/tab=map&page=guide%2Findex.md&revision=b{40}$/)
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320)
+  await page.getByRole('link',{name:'Next page'}).click()
+  await expect(page.getByText('Site status unavailable')).toBeVisible()
+  await expect(page.getByRole('link',{name:'Create a site'})).toHaveCount(0)
+  await page.getByRole('link',{name:'First page'}).click()
+  await expect(live).toBeVisible()
 })
 
 test('the findings inbox expands only the selected item and links to cited evidence', async ({ page }) => {
@@ -580,11 +582,50 @@ for (const width of [320, 1440]) {
     expect(requests).not.toContain('providers')
     expect(submissions).toHaveLength(0)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
-    await page.getByRole('button', {name: 'Send passages and run review'}).click()
+    await page.getByRole('button', {name: 'Run review', exact:true}).click()
     await expect(page).toHaveURL(/&review=review-1$/)
     expect(submissions).toEqual([{path: expect.stringMatching(/\/hosted\/reviews$/), body: {
       run_id: 'assessment-1', reader_task: 'guide', defaults_revision: 0, context_digest: 'context', disclosure_digest: 'included-terms', consent: true, model_id: 'llama',
     }}])
+  })
+}
+
+for (const width of [320,1440]) {
+  test('review defaults and optional keyboard controls at '+width+'px', async ({page}) => {
+    const {submissions}=await reviewAccount(page)
+    await page.setViewportSize({width,height:850})
+    await page.goto(reviewsUrl+'&action=new')
+    const run=page.getByRole('button',{name:'Run review',exact:true})
+    const options=page.locator('summary').filter({hasText:'Review options'})
+    const evidence=page.locator('summary').filter({hasText:'1 passage for review'})
+    const focus=page.getByRole('combobox',{name:'Review focus'})
+    for (const theme of ['Light','Dark'] as const) {
+      await page.getByRole('radiogroup',{name:'Appearance'}).getByRole('radio',{name:theme,exact:true}).click()
+      await expect(run).toBeEnabled()
+      await expect(focus).toHaveCount(0)
+      await expect(page.getByText('1 credit · 17 remaining this month')).toBeVisible()
+      await expect(page.getByText(/sends the selected passages to Cloudflare Workers AI/)).toBeVisible()
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+      await evidence.press('Enter')
+      await expect(page.getByText('Choose a paid plan.',{exact:true})).toBeVisible()
+      await evidence.press('Space')
+      await options.press('Enter')
+      await page.keyboard.press('Tab')
+      await expect(focus).toBeFocused()
+      await focus.press('g')
+      await expect(focus).toHaveValue('setup')
+      await expect(options).toContainText('Getting started')
+      await expect(run).toBeEnabled()
+      const audit=await new AxeBuilder({page}).include('.review-page').withTags(['wcag2a','wcag2aa','wcag21aa']).analyze()
+      expect(audit.violations).toEqual([])
+      await focus.selectOption('guide')
+      await expect(focus).toHaveValue('guide')
+      await options.press('Enter')
+    }
+    expect(submissions).toHaveLength(0)
+    await run.press('Enter')
+    await expect.poll(()=>submissions.length).toBe(1)
+    expect(submissions[0].body.reader_task).toBe('guide')
   })
 }
 
@@ -618,8 +659,8 @@ for (const width of [320,1440]) {
     })
     await page.route('**/hosted/history/review-1',route=>route.fulfill({json:{...review,page_path:path}}))
     await page.goto(reviewsUrl+'&action=new')
-    await page.locator('summary').filter({hasText:'Review focus'}).click()
-    await page.getByRole('radio',{name:'Getting started'}).check()
+    await page.locator('summary').filter({hasText:'Review options'}).click()
+    await page.getByRole('combobox',{name:'Review focus'}).selectOption('setup')
     await page.getByRole('link',{name:'Choose a page to review'}).click()
     await page.getByLabel('Find a page').fill('first-project')
     await page.getByRole('link',{name:'first-project.md'}).click()
@@ -628,8 +669,8 @@ for (const width of [320,1440]) {
     const link=page.getByRole('link',{name:'Review this page'})
     await link.click()
     await expect(page.getByText('Page to review')).toBeVisible()
-    await expect(page.locator('summary').filter({hasText:'Review focus'})).toContainText('Getting started')
-    const send=page.getByRole('button',{name:'Send passages and run review'})
+    await expect(page.locator('summary').filter({hasText:'Review options'})).toContainText('Getting started')
+    const send=page.getByRole('button',{name:'Run review',exact:true})
     await expect(send).toBeEnabled()
     const preview=previews.at(-1)!
     expect([preview.get('page_path'),preview.get('page_revision'),preview.get('reader_task')]).toEqual([path,revision,'setup'])
@@ -663,7 +704,7 @@ test('read-only repository access can browse a page without requesting a review 
   await expect(page.getByRole('link',{name:'Review this page'})).toHaveCount(0)
   await page.goto(reviewsUrl+'&action=new&'+new URLSearchParams({page_path:path,page_revision:revision}))
   await expect(page.getByText('Ask a repository administrator to start a review.')).toBeVisible()
-  await expect(page.getByRole('button',{name:'Send passages and run review'})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'Run review',exact:true})).toHaveCount(0)
   expect(inference).toEqual([])
 })
 
@@ -690,18 +731,18 @@ test('a stale guide link returns to the same page on the current branch and Navi
   await page.getByRole('link',{name:'Open this page at its current revision'}).click()
   await expect(page.getByRole('heading',{name:'Recovery guide'})).toBeVisible()
   await page.getByRole('link',{name:'Review this page'}).click()
-  const send=page.getByRole('button',{name:'Send passages and run review'})
+  const send=page.getByRole('button',{name:'Run review',exact:true})
   await expect(page.getByRole('status')).toContainText('No outgoing link')
   await expect(send).toHaveCount(0)
-  await page.locator('summary').filter({hasText:'Review focus'}).click()
-  await page.getByRole('radio',{name:'Getting started'}).check()
+  await page.locator('summary').filter({hasText:'Review options'}).click()
+  await page.getByRole('combobox',{name:'Review focus'}).selectOption('setup')
   await expect(send).toBeEnabled()
   await page.goto(reviewsUrl+'&action=new&'+new URLSearchParams({page_path:path,page_revision:old,review_focus:'setup'}))
   await expect(page.getByRole('alert')).toContainText('stale')
   await expect(send).toHaveCount(0)
   await page.getByRole('link',{name:'Open this page at its current revision'}).click()
   await page.getByRole('link',{name:'Review this page'}).click()
-  await expect(page.locator('summary').filter({hasText:'Review focus'})).toContainText('Getting started')
+  await expect(page.locator('summary').filter({hasText:'Review options'})).toContainText('Getting started')
   await expect(send).toBeEnabled()
   expect(new URL(page.url()).searchParams.get('page_revision')).toBe(current)
   expect(submissions).toEqual([])
@@ -719,7 +760,7 @@ test('paused repositories expose the page outline without a review action', asyn
   await expect(page.getByRole('link',{name:'Review this page'})).toHaveCount(0)
   await page.goto(reviewsUrl+'&action=new&'+new URLSearchParams({page_path:path,page_revision:revision}))
   await expect(page.getByText('Reviews are unavailable while this repository is paused.')).toBeVisible()
-  await expect(page.getByRole('button',{name:'Send passages and run review'})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'Run review',exact:true})).toHaveCount(0)
 })
 
 test('navigation results report the number of supplied links assessed', async ({page}) => {
@@ -776,16 +817,17 @@ test('fresh passages preserve review focus and require a new confirmation after 
       excerpts:[{id:'d1',kind:'documentation',path:id+'-'+task+'.md',line:1,excerpt:'Read the selected guide.'}]}})
   })
   await page.goto(reviewsUrl + '&action=new')
-  await page.locator('summary').filter({hasText:'Review focus'}).click()
-  await page.getByRole('radio',{name:'Getting started'}).check()
-  const run = page.getByRole('button', {name:'Send passages and run review'})
-  await expect(page.getByText('assessment-1-setup.md')).toBeVisible()
+  await page.locator('summary').filter({hasText:'Review options'}).click()
+  await page.getByRole('combobox',{name:'Review focus'}).selectOption('setup')
+  const run = page.getByRole('button', {name:'Run review',exact:true})
+  await page.locator('.review-evidence > summary').click()
+  await expect(page.getByText('assessment-1-setup.md · L1')).toBeVisible()
   await run.click()
   await expect(page.getByRole('alert')).toContainText('This attempt used no included credit.')
   await expect(run).toBeDisabled()
   await page.getByRole('button', {name:'Gather fresh passages'}).click()
-  await expect(page.getByText('fresh-setup.md')).toBeVisible()
-  await expect(page.locator('summary').filter({hasText:'Review focus'})).toContainText('Getting started')
+  await expect(page.locator('.review-evidence')).toContainText('fresh-setup.md')
+  await expect(page.locator('summary').filter({hasText:'Review options'})).toContainText('Getting started')
   await expect(run).toBeEnabled()
   expect(assessments).toBe(1)
   expect(dispatches).toHaveLength(1)
@@ -796,7 +838,7 @@ test('fresh passages preserve review focus and require a new confirmation after 
   expect(dispatches[1].key).not.toBe(dispatches[0].key)
   await page.getByRole('link',{name:'Reviews',exact:true}).filter({has:page.locator('svg')}).click()
   await page.getByRole('link',{name:'New review'}).click()
-  await expect(page.getByText('fresh-guide.md')).toBeVisible()
+  await expect(page.locator('.review-evidence')).toContainText('fresh-guide.md')
 })
 
 for (const width of [320, 1440]) {
@@ -927,7 +969,7 @@ test('repository settings persist the project provider for the next review', asy
   await page.getByRole('navigation', {name:'Repository sections'}).getByRole('link', {name:'Reviews'}).click()
   await page.getByRole('link', {name:'New review'}).click()
   await expect(page.getByText('Up to $0.01 on your OpenAI project')).toBeVisible()
-  await expect(page.getByRole('button',{name:'Send passages and run review'})).toBeDisabled()
+  await expect(page.getByRole('button',{name:'Run review',exact:true})).toBeDisabled()
   await page.getByRole('link',{name:'Adjust workspace spending cap'}).click()
   await expect(page).toHaveURL(/&view=usage$/)
   await page.getByLabel('New hard spending cap (USD)').fill('1')
@@ -935,7 +977,7 @@ test('repository settings persist the project provider for the next review', asy
   await expect(page.getByText('Budget limit updated.')).toBeVisible()
   await page.goBack()
   expect(submissions).toHaveLength(0)
-  await page.getByRole('button', {name:'Send passages and run review'}).click()
+  await page.getByRole('button', {name:'Run review',exact:true}).click()
   await expect(page).toHaveURL(/&review=review-1$/)
   expect(submissions).toEqual([{path: expect.stringMatching(/\/providers\/openai\/reviews$/), body: {
     run_id: 'assessment-1', reader_task: 'guide', defaults_revision: 1, context_digest: 'context', disclosure_digest: 'project-terms',
@@ -990,7 +1032,7 @@ test('repository review actions follow the repository grant and current state', 
   item.status = 'paused'
   await page.goto(path+'&tab=ai&action=new')
   await expect(page.getByText('Reviews are unavailable while this repository is paused.')).toBeVisible()
-  await expect(page.getByRole('button',{name:'Send passages and run review'})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'Run review',exact:true})).toHaveCount(0)
   await page.getByRole('link',{name:'View review history'}).click()
   await expect(page.getByRole('heading',{name:'Reviews',exact:true})).toBeVisible()
   await expect(page.getByRole('link',{name:'New review'})).toHaveCount(0)

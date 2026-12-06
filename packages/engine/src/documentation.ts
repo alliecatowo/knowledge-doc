@@ -1,4 +1,4 @@
-import { parser } from "@lezer/markdown";
+import { parser, Table } from "@lezer/markdown";
 import type { SyntaxNode } from "@lezer/common";
 import { markdownBodyStart, markdownDestinations } from "./parse.ts";
 import { safePath, secretOrVendor } from "./policy.ts";
@@ -175,6 +175,12 @@ function headingAnchor(title: string, format?: Format) {
   return title.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu,"").trim().replace(/\s+/g,"-");
 }
 
+const tableMarkdown=parser.configure(Table)
+export function publicationMarkdown(text:string, wiki=false, tables=false) {
+  const front=markdownBodyStart(text), body=text.slice(front), tree=(tables?tableMarkdown:parser).parse(body)
+  return {front,body,tree,destination:markdownDestinations(tree,body,wiki)}
+}
+
 export function documentPage(path: string, text: string, input: PublicationNavigation | readonly string[], root?: string) {
   const navigation = "resolve" in input ? input : buildNavigation(input,{},root);
   const headings: {title:string; level:number; line:number; anchor:string}[] = [];
@@ -187,10 +193,8 @@ export function documentPage(path: string, text: string, input: PublicationNavig
     while (lo+1<hi) {const mid=(lo+hi)>>>1; if(starts[mid]!<=offset)lo=mid;else hi=mid}
     return lo+1;
   }
-  const front = markdownBodyStart(text), body = text.slice(front);
-  const tree = parser.parse(body);
   const wiki = navigation.rootFor(path)?.format === "wiki";
-  const destination = markdownDestinations(tree,body,wiki);
+  const {front,body,tree,destination} = publicationMarkdown(text,wiki);
   let truncated=false;
   function addLink(offset:number,label:string,raw:string) {
     if (links.length >= 300) {truncated=true;return}

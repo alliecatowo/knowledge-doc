@@ -16,6 +16,7 @@
       "/api/*",
       "/webhooks/*",
       "/setup/github",
+      "/sites/*",
       "/",
       "/sign-in/github",
       "/robots.txt",

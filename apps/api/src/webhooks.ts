@@ -8,6 +8,7 @@ import {
   id,
   now,
 } from "./types";
+import { sitePush } from "./managed-site";
 export async function boundedBytes(req: Request, max: number) {
   const reader = req.body?.getReader();
   if (!reader) throw invalid("The request body is required.");
@@ -211,6 +212,7 @@ export async function githubHook(c: Ctx) {
     /^[0-9a-f]{40}$/.test(data.after) &&
     typeof data.ref === "string"
   ) {
+    statements.push(sitePush(env,install,repo,data.ref,data.after));
     const runId = id(),
       key = "push/" + data.after;
     statements.push(
@@ -238,8 +240,13 @@ export async function githubHook(c: Ctx) {
       ),
     );
   }
+  if (event === "repository" && data.action === "privatized")
+    statements.push(sql(env.DB, `UPDATE managed_site SET visibility='private',version=lower(hex(randomblob(16))),bundle_json=NULL,scope_json=NULL,dirty=1,retry_at=0
+      WHERE visibility='public' AND (workspace_id,repository_id) IN (SELECT workspace_id,id FROM repository WHERE installation_id=? AND github_repo_id=?)`,install,repo));
   if (event === "installation" || event === "installation_repositories")
     statements.push(
+      sql(env.DB, `DELETE FROM managed_site WHERE (workspace_id,repository_id) IN
+        (SELECT workspace_id,id FROM repository WHERE installation_id=? AND state='revoked')`,install),
       sql(
         env.DB,
         `DELETE FROM repo_grant WHERE repository_id IN (SELECT id FROM repository WHERE installation_id=? AND state='revoked')`,

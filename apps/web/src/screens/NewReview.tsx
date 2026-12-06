@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowUpRight, FileText } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, ChevronDown, FileText, SlidersHorizontal } from 'lucide-react'
 import { Button } from '../components/ui/button'
 import { Fault, Loading, useAction } from '../components/common'
 import { api, RequestError, useResource, type Model } from '../lib/api'
@@ -41,14 +41,9 @@ function ReviewPreview({base, state, scope, currentPageLink, usageLink, task, se
   const budgetLow = !!native && !!budget.data && availableBudget < native.max_cost_micro_usd
   const allowed = defaults.available && (native ? !!native.enabled && !!native.credential && !!budget.data && !budgetLow : !!model?.available && units <= state.remaining_units)
   const excerpts = data?.excerpts ?? []
+  const fileCount = new Set(excerpts.map(item=>item.path)).size
 
   return <div className="review-composer">
-    <details className="review-focus"><summary>Review focus <span>{taskNames[task]}</span></summary>
-      <fieldset disabled={action.pending}><legend className="sr-only">Review focus</legend>
-        {(Object.keys(taskNames) as Task[]).map(id => <label key={id}><input type="radio" name="reader-task"
-          checked={id === task} onChange={() => setTask(id)}/>{taskNames[id]}</label>)}
-      </fieldset>
-    </details>
     {preview.error ? <>
       <Fault error={preview.error} retry={stalePagePreview ? undefined : preview.refresh}/>
       {stalePagePreview && <div className="button-row">
@@ -61,20 +56,20 @@ function ReviewPreview({base, state, scope, currentPageLink, usageLink, task, se
     </div> : !data ? <Loading>Gathering passages from this revision…</Loading> :
       scope && task === 'navigation' && data.can_review_navigation === false ?
         <p className="notice" role="status">No outgoing link from this page to another supplied guide could be verified. Choose another review focus or page.</p> : <>
-      <div className="review-subhead"><h3>Passages for review</h3><code>{data.head_sha.slice(0, 8)}</code></div>
-      {excerpts.length > 0 && <ul className="review-passages">{excerpts.map(excerpt => <li key={excerpt.id}>
-        <details><summary><FileText size={16} aria-hidden/><span>{excerpt.path}</span><small>Line {excerpt.line}</small></summary>
+      <details className="review-evidence" key={data.context_digest}>
+        <summary><FileText size={19} aria-hidden/><span><strong>{excerpts.length} {excerpts.length === 1 ? 'passage' : 'passages'} for review</strong>
+          <small>{fileCount === 1 ? excerpts[0].path : fileCount + ' files'} · <code>{data.head_sha.slice(0,8)}</code></small></span><ChevronDown size={16} aria-hidden/></summary>
+        <ul className="review-passages">{excerpts.map(excerpt => <li key={excerpt.id}>
+          <a href={evidenceLink(repository,data.head_sha,excerpt.path,'L'+excerpt.line)} target="_blank" rel="noreferrer">
+            {excerpt.path} · L{excerpt.line}<ArrowUpRight size={13} aria-hidden/></a>
           <blockquote>{excerpt.excerpt}</blockquote>
-          <a href={evidenceLink(repository, data.head_sha, excerpt.path, 'L' + excerpt.line)} target="_blank" rel="noreferrer">Open on GitHub <ArrowUpRight size={13}/></a>
-        </details></li>)}</ul>}
+        </li>)}</ul>
+        {!!data.limitations.length && <div className="review-evidence-limits"><strong>Coverage limits</strong><ul>
+          {data.limitations.map(item=><li key={item}>{item.replaceAll('_',' ')}</li>)}</ul></div>}
+      </details>
       {!excerpts.some(excerpt => excerpt.kind === 'documentation') && <p className="notice">This revision has no eligible documentation passages for the selected focus.</p>}
-      {!!data.limitations.length && <details className="review-focus"><summary>Coverage limits</summary><ul>
-        {data.limitations.map(item => <li key={item}>{item.replaceAll('_', ' ')}</li>)}</ul></details>}
       <div className="review-confirm">
-        <h3>Run this review</h3>
-        <p>Running the review sends these passages to {provider}{defaults.index_repository && !native ? ' for semantic indexing and review' : ' for review'}.</p>
-        <details className="review-disclosure"><summary>Model and data handling</summary><p>{disclosure.disclosure}</p>
-          <p>{native?.model ?? model?.label ?? modelNames[defaults.model_id]}{defaults.index_repository && !native && ' · Private index retained up to 24 hours'}</p></details>
+        <p>Running this review sends the selected passages to {provider}{defaults.index_repository && !native ? ' for semantic indexing and review' : ''}.</p>
         <div className="review-confirm-actions"><Button disabled={!allowed || needsAssessment || pending || errorCode === 'STALE_REVISION' || !excerpts.some(entry => entry.kind === 'documentation') || action.pending} onClick={() => void action.execute(async () => {
           const hash = [scope?.page_path, scope?.page_revision, data.run_id, task, data.context_digest, disclosure.disclosure_digest, defaults.model_id, defaults.revision, native?.credential?.revision].join('/')
           if (!request.current || request.current.hash !== hash) request.current = {hash, key: crypto.randomUUID()}
@@ -86,7 +81,7 @@ function ReviewPreview({base, state, scope, currentPageLink, usageLink, task, se
                 : {model_id: defaults.model_id, ...(defaults.index_repository ? {index_repository: true} : {})})},
           })
           navigate(historyLink + '&review=' + encodeURIComponent(result.id))
-        })}>{action.pending ? 'Reviewing passages…' : 'Send passages and run review'}</Button><span>{cost}</span></div>
+        })}>{action.pending ? 'Reviewing passages…' : 'Run review'}</Button><span>{cost}</span></div>
         {budget.error && <Fault error={budget.error} retry={budget.refresh}/>}
         {budgetLow && <p className="notice">The remaining workspace spending cap is below the maximum charge for this review. {usageLink ? <Link href={usageLink}>Adjust workspace spending cap</Link> : 'Ask a workspace owner or administrator to adjust the cap.'}</p>}
         {!native && !allowed && <p className="notice">{defaults.reason || 'The workspace has too few credits for this review.'} <Link href={settingsLink}>Review settings</Link></p>}
@@ -97,6 +92,17 @@ function ReviewPreview({base, state, scope, currentPageLink, usageLink, task, se
           <Button variant="outline" onClick={reloadSettings}>Reload review</Button>)}
       </div>
     </>}
+    <details className="review-options">
+      <summary><SlidersHorizontal size={15} aria-hidden/>Review options{task !== 'guide' && <span>{taskNames[task]}</span>}<ChevronDown size={14} aria-hidden/></summary>
+      <div className="review-options-body">
+        <label className="review-focus-select">Review focus
+          <span><select disabled={action.pending} value={task} onChange={event=>setTask(event.target.value as Task)}>
+            {(Object.keys(taskNames) as Task[]).map(id => <option key={id} value={id}>{taskNames[id]}</option>)}
+          </select><ChevronDown size={15} aria-hidden/></span>
+        </label>
+        <div><strong>Model and data handling</strong><p>{native?.model ?? model?.label ?? modelNames[defaults.model_id]}</p><p>{disclosure.disclosure}</p></div>
+      </div>
+    </details>
   </div>
 }
 
@@ -121,9 +127,10 @@ export function NewReview({base, repository, historyLink, settingsLink, mapLink,
   useEffect(() => { if (recent) { refreshState(); refreshDefaults() } }, [recent, refreshState, refreshDefaults])
   const reloadSettings = () => { refreshState(); refreshDefaults(); providers.refresh(); setReload(value => value + 1) }
   return <section className="review-page"><Link className="back" href={historyLink}><ArrowLeft size={14}/>Reviews</Link>
-    <header className="review-heading"><div><h2>New review</h2><p>Inspect the passages the agent will read.</p></div></header>
+    <header className="review-heading"><div><h1>New review</h1>{scoped && <p>{repository}</p>}</div></header>
     {canStart && <div className="review-scope">
-      {scope && <p><strong>Page to review</strong> <span>{scope.page_path}</span> · <code>{scope.page_revision.slice(0,12)}</code></p>}
+      {scope ? <p><strong>Page to review</strong> <span>{scope.page_path}</span> · <code>{scope.page_revision.slice(0,12)}</code></p>
+        : <p><strong>Repository</strong> <span>{repository}</span></p>}
       <Link className="text-link" href={choosePage}>{scoped ? 'Choose another page' : 'Choose a page to review'}</Link>
       {scoped && <Link className="text-link" href={historyLink+'&action=new'}>Review the repository</Link>}
     </div>}

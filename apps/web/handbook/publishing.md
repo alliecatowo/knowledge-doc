@@ -8,7 +8,7 @@ Check the destination, guide wording and source revision. Accepted decision reco
 
 ## Send it to GitHub
 
-Authorize the proposal from an account with the required repository rights. Follow the returned pull request to review the diff, run the documentation build and merge through your usual process. Your own workflow publishes the site.
+Authorize the proposal from an account with the required repository rights. Follow the returned pull request to review the diff and merge through your usual process. A [Knowledge Doc hosted site](./publications#create-and-deploy-a-site) tracks the default branch. For a site on another host, your usual deployment workflow publishes the change.
 
 ## Schedule maintenance
 

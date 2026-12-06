@@ -13,6 +13,7 @@ import { registerWorkspaces } from "./workspaces";
 import { registerTeam } from "./team";
 import { githubHook } from "./webhooks";
 import { marketplaceHook, marketplaceTick } from "./marketplace";
+import { refreshManagedSites, registerManagedSites } from "./managed-site";
 import { registerPublicPages } from "./public-pages";
 import { denied, Fault, id, type Bindings, type Service } from "./types";
 
@@ -112,6 +113,7 @@ app.use("/api/v1/*", async (c, next) => {
   if (!["GET", "HEAD"].includes(c.req.method) && c.res.ok)
     c.executionCtx.waitUntil(dispatch(c.env));
 });
+registerManagedSites(app);
 registerInference(app);
 registerHostedInference(app);
 registerBilling(app);
@@ -175,6 +177,7 @@ export default {
     // Dispatch after newly due work is durable. Even a scheduler failure must allow earlier outbox rows to drain.
     ctx.waitUntil(schedules(env).finally(() => dispatch(env)));
     for (const task of [
+      refreshManagedSites,
       billingTick,
       marketplaceTick,
       retention,

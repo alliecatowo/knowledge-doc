@@ -3,6 +3,7 @@ import { declarations, markdownFacts, selectedSourceLanguage } from "./parse.ts"
 import { inScope, safePath } from "./policy.ts";
 import { reservedWritePath, withinProposalLimits } from "./write-policy.ts";
 import type { Policy, Snapshot } from "./types.ts";
+import { suspicious, containsControl } from "./reader-review.ts";
 
 export const scaffoldNames: Record<string, readonly string[]> = {
   zola: ["zola.toml","content/_index.md","content/getting-started.md","content/reference.md","templates/index.html","templates/page.html"],
@@ -44,21 +45,48 @@ export function planBootstrap(snapshot: Snapshot, policy: Policy) {
   if (!Object.hasOwn(scaffoldNames, generator))
     throw new Error("generator_unavailable");
   const paths = snapshot.paths ?? snapshot.files.map((f) => f.path);
-  if (paths.some((p) => p === prefix || p.startsWith(prefix + "/")))
+  if ([...paths,...(snapshot.opaquePaths ?? [])].some(p => p === prefix || p.startsWith(prefix + "/") || prefix.startsWith(p + "/")))
     throw new Error("existing_site_preserved");
-  if (snapshot.limitations?.length) throw new Error("incomplete_snapshot");
+  if (snapshot.pathsComplete===false || snapshot.limitations?.length) throw new Error("incomplete_snapshot");
   if(paths.some(siteConfiguration))throw new Error("existing_site_preserved");
-  const guides = snapshot.files.filter(f=>inScope(f.path,policy.docs)&&(!policy.docs.formats || policy.docs.formats.includes("markdown"))&&/\.md$/.test(f.path)).map(f=>({path:f.path,headings:markdownFacts(f).headings})).filter(f=>f.headings.length);
-  const symbols:{name:string;signature:string;path:string}[]=[];
-  for(const f of snapshot.files.filter(f=>inScope(f.path,policy.source) && selectedSourceLanguage(f.path,policy))){
-    const parsed=declarations(f);
-    if(parsed.limitation)continue;
-    for(const symbol of parsed.symbols) {
-      symbols.push({name:symbol.rule==="manifest.script"?symbol.signature:symbol.name,signature:symbol.signature,path:f.path});
-      if(symbols.length===50)break;
+  const publishable=(value:string)=>!suspicious(value) && !containsControl(value)
+  const guides=snapshot.files.filter(f=>publishable(f.path) && inScope(f.path,policy.docs) && !reservedWritePath(f.path,policy) &&
+    (!policy.docs.formats || policy.docs.formats.includes("markdown")) && /\.md$/i.test(f.path))
+    .map(f=>({path:f.path,headings:markdownFacts(f).headings.filter(publishable)})).filter(f=>f.headings.length)
+  const symbols:{name:string; signature:string; path:string; line:number; section:string}[]=[]
+  const commands:{name:string; invocation:string; file:string; line:number}[]=[]
+  let project="", description="", nodeVersion="", managerVersion=""
+  const taskNames=new Map([["test","Run the tests"],["check","Run project checks"],["typecheck","Check types"],
+    ["lint","Run the linter"],["build","Build the project"],["dev","Start development"],["start","Start the application"]])
+  const sources=snapshot.files.filter(f=>inScope(f.path,policy.source) && selectedSourceLanguage(f.path,policy) && !reservedWritePath(f.path,policy))
+  for (const file of sources) {
+    const parsed=declarations(file)
+    let manager="npm"
+    if (file.path==="package.json" && !parsed.limitation) {
+      const manifest=JSON.parse(file.text)
+      if (typeof manifest.name==="string" && /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]{0,99}$/.test(manifest.name) &&
+          manifest.name.length<=150 && publishable(manifest.name)) project=manifest.name
+      if (typeof manifest.description==="string" && manifest.description.length<=240 && publishable(manifest.description)) description=manifest.description.trim()
+      if (typeof manifest.engines?.node==="string" && /^[\dA-Za-z*^~|.+=< >-]{1,60}$/.test(manifest.engines.node)) nodeVersion=manifest.engines.node
+      if (typeof manifest.packageManager==="string") {
+        const pinned=/^(npm|pnpm|yarn|bun)@(\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?)(?:\+sha(?:224|256|512)\.[a-f0-9]+)?$/.exec(manifest.packageManager)
+        manager=pinned?.[1] ?? ""
+        if (pinned) managerVersion=manager+"@"+pinned[2]
+      }
     }
-    if(symbols.length===50)break;
+    for (const symbol of parsed.symbols) {
+      if (!publishable(symbol.signature) || !publishable(file.path)) continue
+      if (symbol.rule==="manifest.script") {
+        const name=symbol.signature.slice("npm run ".length)
+        if (file.path==="package.json" && taskNames.has(name) && manager && !/no test specified/i.test(symbol.name))
+          commands.push({name,invocation:manager+" run "+name,file:file.path,line:file.text.slice(0,symbol.start).split("\n").length})
+        continue
+      }
+      if (symbols.length<32 && publishable(symbol.name)) symbols.push({name:symbol.name,signature:symbol.signature,path:file.path,line:file.text.slice(0,symbol.start).split("\n").length,
+        section:symbol.rule==="openapi.operation"?"HTTP endpoints":symbol.rule==="graphql.field"?"GraphQL fields":"Functions"})
+    }
   }
+  commands.sort((a,b)=>[...taskNames.keys()].indexOf(a.name)-[...taskNames.keys()].indexOf(b.name))
   // Numeric entities also prevent reader-task text or code from introducing Markdown links,
   // image loads, HTML, Zola shortcodes and block syntax in generated content.
   const escape=(value:string)=>value.replace(/[^\p{L}\p{N} .,-]/gu,ch=>"&#"+ch.codePointAt(0)+";");
@@ -67,61 +95,53 @@ export function planBootstrap(snapshot: Snapshot, policy: Policy) {
   const plain = (value: string) => "<span" + inert + ">" + escape(value.slice(0, 500)) + "</span>";
   const entry = (title: string, body: string) =>
     "+++\ntitle = " + JSON.stringify(title) + "\n+++\n\n" + body + "\n";
-  const reference = symbols
-    .map(
-      (s) =>
-        "<h3" + inert + ">" + escape(s.name) + "</h3>\n\n" + code(s.signature) + "\n\nDeclared in " + code(s.path) + ".",
-    )
-    .join("\n\n");
-  const guideList = guides
-    .slice(0, 20)
-    .map(
-      (f) =>
-        "- Open " +
-        code(f.path) +
-        " for " +
-        plain(f.headings[0] ?? "project guidance") +
-        ".",
-    )
-    .join("\n");
-  const audience = policy.bootstrap?.audience;
-  const tasks = (policy.bootstrap?.tasks ?? [])
-    .map((task) => {
-      const words = task
-        .toLowerCase()
-        .split(/[^a-z0-9]+/)
-        .filter((w) => w.length > 3);
-      const candidates = guides
-        .map((f) => ({
-          file: f,
-          score: words.filter((w) => f.headings.join(" ").toLowerCase().includes(w)).length,
-        }))
-        .filter((x) => x.score)
-        .sort((a, b) => b.score - a.score);
-      const match = candidates[0]?.file;
-      return (
-        "- " +
-        plain(task) +
-        (match
-          ? " — start with " + code(match.path) + "."
-          : " — ask the maintainer for a verified procedure.")
-      );
-    })
-    .join("\n");
-  const landing =
-    (audience ? "For " + plain(audience) + ".\n\n" : "") +
-    "[Get started](@/getting-started.md) · [Public interface](@/reference.md)";
-  const guide =
-    (tasks ? "## Reader tasks\n\n" + tasks + "\n\n" : "") +
-    "## Repository guides\n\n" +
-    (guideList ||
-      "The selected snapshot contains no introductory guide. Ask the maintainer for the supported setup steps.");
+  const sourceAt=(path:string,line:number)=>code(path+":"+line)
+  const sections=[...new Set(symbols.map(symbol=>symbol.section))]
+  const reference=[...sections.map(section=>"## "+section+"\n\n"+symbols.filter(symbol=>symbol.section===section)
+    .map(s=>"- "+code(s.signature)+" — "+sourceAt(s.path,s.line)).join("\n")),
+    commands.length ? "## Package scripts\n\n"+commands.map(c=>"- "+code(c.invocation)+" — "+sourceAt(c.file,c.line)).join("\n") : "",
+  ].filter(Boolean).join("\n\n")
+  const guideList=guides.slice(0,16).map(f=>"- "+plain(f.headings[0]!)+" — "+code(f.path)).join("\n")
+  const audience=policy.bootstrap?.audience
+  const requestedCommands=new Map<string,string>()
+  const tasks=(policy.bootstrap?.tasks ?? []).filter(publishable).map(task=>{
+    const words=task.toLowerCase().split(/[^a-z0-9]+/).filter(w=>w.length>2)
+    const match=guides.map(f=>({f,score:words.filter(w=>f.headings.join(" ").toLowerCase().includes(w)).length}))
+      .sort((a,b)=>b.score-a.score)[0]
+    const command=commands.find(c=>words.includes(c.name) || (c.name==="test" && words.includes("tests")))
+    if (command && !match?.score && !requestedCommands.has(command.name)) {
+      requestedCommands.set(command.name,task)
+      return ""
+    }
+    return "- "+plain(task)+" — "+(match?.score ? "see "+code(match.f.path)+"." : command ? code(command.invocation)+"." : "confirm the procedure with the project maintainer.")
+  }).filter(Boolean).join("\n")
+  const pageTitle=project ? project+" documentation" : "Developer documentation"
+  const entryPoint=symbols[0]
+  const landing=[
+    description ? plain(description) : project ? "Developer guide and source reference for "+code(project)+"." : "",
+    audience && publishable(audience) ? "For "+plain(audience)+"." : "",
+    "- [Get started](@/getting-started.md) — "+(commands.length?"project requirements and commands.":guides.length?"reader tasks and repository guides.":"where to begin in the source.")+
+      "\n- [Public interface](@/reference.md) — "+(sections.length?sections.join(", ").toLowerCase()+" and their source locations.":"reference coverage for this project."),
+    entryPoint ? "The reference includes "+code(entryPoint.name)+", declared in "+sourceAt(entryPoint.path,entryPoint.line)+"." : "",
+  ].filter(Boolean).join("\n\n")
+  const guide=[
+    nodeVersion || managerVersion ? "## Development environment\n\nThe root "+code("package.json")+" specifies "+
+      [nodeVersion ? "Node.js "+code(nodeVersion) : "",managerVersion ? code(managerVersion) : ""].filter(Boolean).join(" and ")+"." : "",
+    commands.length ? "## Run a project command\n\nFrom the directory containing "+code("package.json")+", use its declared scripts:"+
+      "\n\n"+commands.map(c=>"- **"+(requestedCommands.has(c.name)?plain(requestedCommands.get(c.name)!):taskNames.get(c.name))+
+        "** — "+code(c.invocation)+" · "+sourceAt(c.file,c.line)).join("\n") : "",
+    tasks ? "## Reader tasks\n\n"+tasks : "",
+    guideList ? "## Repository guides\n\n"+guideList : "",
+    entryPoint && !commands.length ? "## Start with the interface\n\nFind "+code(entryPoint.name)+" in "+sourceAt(entryPoint.path,entryPoint.line)+
+      ". Its declaration is "+code(entryPoint.signature)+". See the [public interface]("+ (generator==="zola"?"@/":"") +"reference.md) for related entries." : "",
+    !guides.length && !commands.length ? "## Setup details\n\nThe selected files do not establish an installation procedure. Confirm prerequisites with the maintainer before installing or deploying." : "",
+  ].filter(Boolean).join("\n\n")
   const zolaFiles = [
     {
       path: "zola.toml",
       text: 'base_url = "http://127.0.0.1:1111"\ntitle = "Developer documentation"\ncompile_sass = false\nbuild_search_index = false\n',
     },
-    { path: "content/_index.md", text: entry("Developer documentation", landing) },
+    { path: "content/_index.md", text: entry(pageTitle, landing) },
     { path: "content/getting-started.md", text: entry("Get started", guide) },
     {
       path: "content/reference.md",
@@ -165,7 +185,7 @@ export function planBootstrap(snapshot: Snapshot, policy: Policy) {
   ];
   const home = landing.replaceAll("](@/", "](");
   const markdownFiles = [
-    { path: "index.md", text: "# Developer documentation\n\n" + home + "\n" +
+    { path: "index.md", text: "# " + pageTitle + "\n\n" + home + "\n" +
       (generator === "sphinx" ? "\n```{toctree}\n:maxdepth: 2\n\ngetting-started\nreference\n```\n" : "") },
     { path: "getting-started.md", text: "# Get started\n\n" + guide + "\n" },
     { path: "reference.md", text: "# Public interface\n\n" +

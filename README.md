@@ -17,6 +17,7 @@ Sign in with GitHub and select the repository that holds your guides. Knowledge 
 
 - **Reviews** holds completed reviews and their evidence. Open **New review** to check your guides, or select **Review this page** from a guide in the documentation map. A navigation review can flag a working link that takes readers to instructions for a different task.
 - **Findings** in the workspace shows items across the repositories you can access. Open a citation to read its passage at the reviewed commit. A supported correction can become a draft pull request for a maintainer to review.
+- **Documentation → Site → Create and deploy** builds a private site from the default branch. The installed GitHub App reads the guides and keeps the same URL current as changes merge. If there are no guides, the service can generate a starter from supported manifests and source declarations. [Host a documentation site](https://knowledge-doc.alliecatowo.workers.dev/docs/publications#create-and-deploy-a-site)
 - **Settings → AI and scheduling** in a repository holds its default model, provider connection and schedule. You can also run a local review using an eligible ChatGPT plan. [Codex device sign-in](https://knowledge-doc.alliecatowo.workers.dev/docs/codex)
 
 The hosted app is open for free evaluation. Production checkout is closed. [Release record](docs/release.md)

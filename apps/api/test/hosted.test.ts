@@ -15,7 +15,8 @@ import { hasAuthoring } from "../src/authoring";
 import { snapshots } from "../src/snapshot";
 import { githubHook } from "../src/webhooks";
 import { assess, requestRun, getArtifact } from "../src/runs";
-import { consume, dispatch, schedules } from "../src/jobs";
+import { refreshManagedSites } from "../src/managed-site";
+import { consume, dispatch, retention, schedules } from "../src/jobs";
 import { defaultScheduleFor, nextWindow } from "../src/schedule";
 import { purgeWorkspace, exportWorkspace } from "../src/privacy";
 import {
@@ -388,6 +389,24 @@ test("the public signup form creates GitHub state and rejects foreign origins be
     assert.equal((await signUp({ Origin: origin, "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate" })).status, 403);
   }
 });
+test("reader sign-in remembers the chosen site page and only accepts local site destinations", async () => {
+  const page = "/sites/086ff468-e1d0-498f-8fdd-e5a8548a81cf/guide/setup";
+  const start = (next: string) => workerApp.request(env.APP_ORIGIN + "/sign-in/github?" +
+    new URLSearchParams({return: next}), {method: "POST", headers: {Origin: env.APP_ORIGIN!}}, env);
+  const response = await start(page);
+  assert.equal(response.status, 303);
+  const target = new URL(response.headers.get("Location")!);
+  assert.equal(target.origin, "https://github.com");
+  const state = target.searchParams.get("state");
+  assert.ok(state);
+  const saved = await sql(env.DB,
+    "SELECT json_extract(value, '$.callbackURL') AS callback FROM verification WHERE json_extract(value, '$.oauthState')=?",
+    state).first<{callback:string}>();
+  assert.equal(saved?.callback, env.APP_ORIGIN + page);
+  for (const invalid of ["//elsewhere.example", "https://elsewhere.example", "/workspace", "/sites/not-a-site/", page + "/../../../.."]) {
+    assert.equal((await start(invalid)).status, 422);
+  }
+});
 test("Better Auth uses D1 state for GitHub sign-in and decrypts the authorized account's token", async () => {
   const r = await auth(env).handler(
     new Request(env.APP_ORIGIN + "/api/auth/sign-in/social", {
@@ -421,6 +440,140 @@ test("Better Auth uses D1 state for GitHub sign-in and decrypts the authorized a
     ).status,
     403,
   );
+});
+test("managed sites publish privately, pin public approval, refresh merged guides, and revoke old pages",async()=>{
+  const ctx=await auth(env).$context, session=await ctx.internalAdapter.createSession(owner)
+  const cookie=ctx.authCookies.sessionToken.name+'='+encodeURIComponent(session.token+'.'+createHmac('sha256',env.AUTH_SECRET!).update(session.token).digest('base64'))
+  const origin=env.APP_ORIGIN!, base=origin+'/api/v1/workspaces/'+workspace+'/repos/'+repoId+'/site'
+  const request=(url:string,method='GET',value?:unknown)=>workerApp.request(url,{method,
+    headers:{cookie,origin,'content-type':'application/json'},body:value===undefined ? undefined : JSON.stringify(value)},env,{waitUntil:()=>{}} as never)
+  const data=async(response:Response)=>{const out=await response.json() as any; assert.equal(response.status,200,JSON.stringify(out));return out}
+  const create=(visibility:string,options:{expected_head?:string;plan_digest?:string;public_consent?:boolean}={})=>request(base,'POST',{visibility,...options})
+  const publicRead=(url:string)=>workerApp.request(url,{},env)
+  const changeMain=(name:string)=>{ main=createHash('sha1').update(name).digest('hex') }
+  const initialSha=main, initialVisibility=gitRepository.visibility
+  const registry=()=>sql(env.DB,"SELECT * FROM managed_site WHERE workspace_id=? AND repository_id=?",workspace,repoId).first<any>()
+  try {
+    const guide=blob('docs/index.md','# Launch guide\n\nA sentence visible only to the fixture audience.')
+    documentationTreeOverride=[guide,blob('notes/working.md','# Secret unpublished notes'),blob('.github/private.md','# Private')]
+    assert.deepEqual(await data(await request(base)),{site:null})
+    assert.equal((await request(base+'/preview')).status,403)
+    assert.equal((await create('public',{public_consent:true})).status,403)
+    const first=(await data(await create('private'))).site
+    assert.equal(first.visibility,'private');assert.equal(first.head_sha,main);assert.equal(first.state,'published');assert.equal(first.page_count,1)
+    const anonymous=await publicRead(first.url)
+    assert.equal(anonymous.status,401);assert.doesNotMatch(await anonymous.text(),/fixture audience|Launch guide/)
+    const privateView=await request(first.url)
+    assert.equal(privateView.status,200);assert.match(await privateView.text(),/visible only to the fixture audience/)
+    assert.match(privateView.headers.get('content-security-policy')!,/form-action 'none'/);assert.match(privateView.headers.get('cache-control')!,/no-store/)
+    userHasAccess=false
+    assert.equal((await request(first.url)).status,404)
+    userHasAccess=true
+    await sql(env.DB,"UPDATE membership SET role='billing' WHERE user_id=? AND workspace_id=?",owner,workspace).run()
+    assert.equal((await request(first.url)).status,404)
+    await sql(env.DB,"UPDATE membership SET role='owner' WHERE user_id=? AND workspace_id=?",owner,workspace).run()
+    gitRepository.visibility='public'
+    const preview=await data(await request(base+'/preview'))
+    assert.deepEqual(preview.paths,['docs/index.md']);assert.deepEqual(preview.source_paths,[])
+    assert.equal((await create('public',{public_consent:true})).status,422)
+    assert.equal((await create('public',{expected_head:main,plan_digest:preview.plan_digest})).status,422)
+    assert.equal((await create('public',{public_consent:true,expected_head:main,plan_digest:'0'.repeat(64)})).status,409)
+    const args={public_consent:true,expected_head:main,plan_digest:preview.plan_digest}
+    const launched=(await data(await create('public',args))).site
+    assert.equal(launched.url,first.url);assert.match(await (await publicRead(first.url)).text(),/fixture audience/)
+    assert.deepEqual((await data(await create('public',args))).site,launched)
+    const originalTransport=globalThis.fetch
+    globalThis.fetch=async(input,init)=>{
+      const req=new Request(input,init)
+      return req.url.endsWith('/repositories/'+gitRepo) ? Response.json({}, {status:429}) : originalTransport(input,init)
+    }
+    try {
+      const limited=await publicRead(first.url)
+      assert.equal(limited.status,503);assert.doesNotMatch(await limited.text(),/fixture audience|Launch guide/)
+    } finally { globalThis.fetch=originalTransport }
+    changeMain('managed-site-v2')
+    documentationTreeOverride=[blob('docs/index.md','# New guide\n\nNew revision published by merge.'),blob('docs/new.md','# Newly eligible page')]
+    const update=await publicRead(first.url)
+    assert.equal(update.status,503);assert.doesNotMatch(await update.text(),/fixture audience|New revision|Newly eligible/)
+    const event={ref:'refs/heads/main',after:main,repository:{id:gitRepo},installation:{id:install}}
+    assert.equal((await hook('managed-site-push-v2','push',event)).status,202)
+    assert.equal((await hook('managed-site-push-v2','push',event)).status,202)
+    await refreshManagedSites(env)
+    const updated=(await data(await request(base))).site
+    assert.deepEqual([updated.id,updated.head_sha,updated.page_count,updated.state],[first.id,main,1,'published'])
+    assert.match(await (await publicRead(first.url)).text(),/New revision published by merge/)
+    assert.equal((await create('public',args)).status,409)
+    const next=await data(await request(base+'/preview'))
+    assert.deepEqual(next.paths,['docs/index.md','docs/new.md'])
+    const republished=(await data(await create('public',{public_consent:true,expected_head:next.head_sha,plan_digest:next.plan_digest}))).site
+    assert.equal(republished.page_count,2)
+    changeMain('managed-site-policy-change')
+    documentationTreeOverride=[...documentationTreeOverride,changedConfig]
+    assert.equal((await hook('managed-policy-push','push',{...event,after:main})).status,202)
+    await refreshManagedSites(env)
+    assert.equal((await publicRead(first.url)).status,503);assert.equal((await registry()).bundle_json,null)
+    changeMain('managed-site-clear-policy')
+    documentationTreeOverride=[guide]
+    gitRepository.visibility='private'
+    assert.equal((await publicRead(first.url)).status,404)
+    assert.equal((await registry()).visibility,'private')
+    assert.equal((await publicRead(first.url)).status,401)
+    let signalBuild!:()=>void, resumeBuild!:()=>void
+    const started=new Promise<void>(resolve=>{signalBuild=resolve}), resume=new Promise<void>(resolve=>{resumeBuild=resolve})
+    let gate=true
+    globalThis.fetch=async(input,init)=>{
+      if (gate && new Request(input,init).url.includes('/git/blobs/')) {
+        gate=false; signalBuild(); await resume
+      }
+      return originalTransport(input,init)
+    }
+    try {
+      const delayed=create('private')
+      await started
+      assert.equal((await request(base,'DELETE')).status,204)
+      resumeBuild()
+      assert.equal((await delayed).status,409)
+    } finally { resumeBuild(); globalThis.fetch=originalTransport }
+    assert.equal((await publicRead(first.url)).status,404)
+    const empty=await registry()
+    assert.deepEqual([empty.bundle_json,empty.scope_json,empty.actor_id],[null,null,null])
+    assert.equal((await data(await request(base))).site,null)
+    const scopedPolicy=blob('docs-maintenance.yaml',JSON.stringify({schema_version:'1',docs:{include:['manuals/**/*.md','**/*.md'],exclude:['manuals/drafts/**']},source:{include:['src/**']}}))
+    changeMain('explicit-guide-root')
+    documentationTreeOverride=[scopedPolicy,blob('manuals/install.md','# Configure the client'),blob('manuals/drafts/internal.md','# Draft'),blob('manuals/.private.md','# Hidden'),blob('manuals/secrets.md','# Excluded by path'),blob('working/notes.md','# Unpublished notes')]
+    const custom=(await data(await create('private'))).site
+    assert.equal(custom.page_count,1);assert.match(await (await request(custom.url)).text(),/Configure the client/)
+    gitRepository.visibility='public'
+    assert.deepEqual((await data(await request(base+'/preview'))).paths,['manuals/install.md'])
+    changeMain('potential-credential')
+    documentationTreeOverride=[scopedPolicy,blob('manuals/install.md','Fixture marker: ghp_'+'x'.repeat(32))]
+    assert.equal((await request(base+'/preview')).status,422)
+    changeMain('code-only-starter')
+    gitRepository.visibility='private'
+    const starterFiles=Array.from({length:36},(_,i)=>blob('src/module'+i+'.ts','export function number'+i+'(n: number): number { return n }\n'))
+    documentationTreeOverride=[blob('package.json','{"name":"fixture","scripts":{"test":"node --test"}}'),...starterFiles]
+    const starter=(await data(await create('private'))).site
+    assert.notEqual(starter.id,first.id);assert.equal(starter.page_count,3)
+    gitRepository.visibility='public'
+    const starterPreview=await data(await request(base+'/preview'))
+    assert.equal(starterPreview.paths.length,3);assert.equal(starterPreview.source_paths.length,16);assert.ok(starterPreview.source_paths.includes('package.json'))
+    await sql(env.DB,"UPDATE repository SET generation=generation+1 WHERE id=?",repoId).run()
+    assert.equal((await publicRead(starter.url)).status,404)
+    await retention(env)
+    assert.equal(await registry(),null)
+    // A signed installation-selection removal erases the bundle immediately, even without a subsequent reader.
+    const beforeRemove=(await data(await create('private'))).site
+    assert.ok((await registry()).bundle_json)
+    const removed={action:'removed',installation:{id:install},repositories_removed:[{id:gitRepo}]}
+    assert.equal((await hook('managed-remove-repository','installation_repositories',removed)).status,202)
+    assert.equal(await registry(),null);assert.equal((await publicRead(beforeRemove.url)).status,404)
+  } finally {
+    gitRepository.visibility=initialVisibility;userHasAccess=true;main=initialSha;documentationTreeOverride=undefined
+    await sql(env.DB,"UPDATE membership SET role='owner' WHERE workspace_id=? AND user_id=?",workspace,owner).run()
+    await sql(env.DB,"DELETE FROM managed_site WHERE repository_id=?",repoId).run()
+    await sql(env.DB,"UPDATE repository SET generation=0,state='preview',revoked_at=NULL,revision=0 WHERE id=?",repoId).run()
+    await sql(env.DB,"INSERT OR IGNORE INTO repo_grant(workspace_id,repository_id,user_id,role) VALUES(?,?,?,'admin')",workspace,repoId,owner).run()
+  }
 });
 test("repository content needs current GitHub access, membership AND a matching repository grant", async () => {
   assert.equal((await authorizeRepo(env, workspace, repoId, owner)).id, repoId);
@@ -506,7 +659,8 @@ test("documentation sources use current repository authority, tree metadata and 
     const response = await request();
     assert.equal(response.status, 200, await response.clone().text());
     const {data, next_cursor} = await response.json() as {
-      data: {sources: unknown[]; revision: string; can_prepare_site: boolean}[]; next_cursor: string | null
+      data: {sources: unknown[]; revision: string; can_prepare_site: boolean; can_deploy_site: boolean;
+        hosted_site: {id:string;visibility:string;state:string} | null}[]; next_cursor: string | null
     };
     assert.equal(data.length, 1);
     assert.equal(next_cursor, null);
@@ -521,6 +675,8 @@ test("documentation sources use current repository authority, tree metadata and 
     assert.equal(detected.revision, main);
     assert.deepEqual(detected.sources, [{format:"vitepress", path:"docs/.vitepress/config.mts", page_count:1, first_page:"docs/api-reference.md"}]);
     assert.equal(detected.can_prepare_site, false);
+    assert.equal(detected.can_deploy_site, true);
+    assert.equal(detected.hosted_site, null);
     assert.equal(metadataBlobReads, 0);
 
     await env.DB.batch([
@@ -546,7 +702,9 @@ test("documentation sources use current repository authority, tree metadata and 
     assert.equal((await item()).can_prepare_site, true);
 
     await sql(env.DB,"UPDATE repo_grant SET role='read' WHERE repository_id=? AND user_id=?",repoId,owner).run();
-    assert.equal((await item()).can_prepare_site, false);
+    const readOnly = await item();
+    assert.equal(readOnly.can_prepare_site, false);
+    assert.equal(readOnly.can_deploy_site, false);
 
     userHasAccess = false;
     const response = await request();

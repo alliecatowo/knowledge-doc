@@ -80,6 +80,8 @@ async function fixture(t, {beforePageScope=false}={}) {
       INSERT INTO audit VALUES('key-history','survivor','owner','credential.created','key','fixture');
     `)
     if (!beforePageScope) source.exec("UPDATE hosted_review SET page_path='docs/private-recovery-fixture.md',page_patch_allowed=0 WHERE state='completed'")
+    if (!beforePageScope) source.exec(`INSERT INTO managed_site(workspace_id,repository_id,generation,id,version,actor_id,visibility,bundle_json,scope_json)
+      SELECT workspace_id,id,generation,'site-'||id,'old','owner','public','fixture-published-secret','fixture-approved-source-list' FROM repository`)
     await backup(source, current)
   } finally { source.close() }
   const store = join(dir, 'old-artifacts')
@@ -134,7 +136,7 @@ test('an old backup cannot serve purged evidence or resume queued effects after 
   const file = join(options.output,'candidate.sqlite')
   assert.equal(digest(file), receipt.candidateSha256)
   const candidate = readFileSync(file)
-  for (const marker of ['fixture-key-envelope','fixture-native-envelope','fixture-project-label','fixture-private-review-quote','docs/private-recovery-fixture.md']) {
+  for (const marker of ['fixture-key-envelope','fixture-native-envelope','fixture-project-label','fixture-private-review-quote','docs/private-recovery-fixture.md','fixture-published-secret','fixture-approved-source-list']) {
     assert.equal(candidate.includes(Buffer.from(marker)), false, marker)
   }
   const db = new DatabaseSync(file)
@@ -144,7 +146,7 @@ test('an old backup cannot serve purged evidence or resume queued effects after 
   assert.deepEqual(db.prepare('SELECT id,state FROM repository').all().map((r) => [r.id,r.state]), [['kept','paused']])
   assert.equal(db.prepare('SELECT count(*) n FROM inference_credential').get().n, 0)
   assert.equal(db.prepare('SELECT count(*) n FROM inference_consent').get().n, 0)
-  for (const table of ['reader_credential','repository_review_defaults','scheduled_review_grant','hosted_finding_disposition','hosted_review','proposal','marketplace_delivery','marketplace_account']) {
+  for (const table of ['managed_site','reader_credential','repository_review_defaults','scheduled_review_grant','hosted_finding_disposition','hosted_review','proposal','marketplace_delivery','marketplace_account']) {
     assert.equal(db.prepare('SELECT count(*) n FROM ' + table).get().n, 0, table)
   }
   assert.equal(db.prepare("SELECT status FROM usage_reservation WHERE effect_id='dispatch-kept'").get().status, 'reserved')

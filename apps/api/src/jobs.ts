@@ -161,6 +161,11 @@ export async function retention(env: Bindings) {
   const current = Date.now();
   const historyCutoff = reviewHistoryCutoff(current);
   await env.DB.batch([
+    sql(env.DB, `DELETE FROM managed_site WHERE NOT EXISTS (SELECT 1 FROM repository r
+      JOIN installation i ON (r.installation_id,r.workspace_id)=(i.id,i.workspace_id) JOIN workspace w ON w.id=r.workspace_id
+      WHERE (r.id,r.workspace_id,r.generation)=(managed_site.repository_id,managed_site.workspace_id,managed_site.generation)
+      AND r.state NOT IN ('revoked','deleting') AND i.state='active' AND w.status!='deleting'
+      AND NOT EXISTS(SELECT 1 FROM deletion_tombstone WHERE workspace_id=w.id))`),
     // A stopped Worker cannot deliver a review after its retained source expires.
     // Retire its dispatch identity and release only undelivered included units.
     sql(env.DB, "UPDATE hosted_review SET state='uncertain' WHERE expires_at<=? AND state IN ('prepared','dispatched')", current),

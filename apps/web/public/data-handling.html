@@ -17,7 +17,7 @@
     </header>
     <main>
       <h1>Repository data handling</h1>
-      <p class="updated">Updated <time datetime="2026-12-04">December 4, 2026</time></p>
+      <p class="updated">Updated <time datetime="2026-12-06">December 6, 2026</time></p>
       <p class="intro">The hosted workspace reads the repositories you select through the GitHub App.</p>
       <section>
         <h2>Account and repository access</h2>
@@ -29,8 +29,8 @@
         <p>Private reports and proposed patches are available for 24 hours. Exports expire within one hour, or sooner when an included assessment or review expires. The service stores these files in Cloudflare R2, runs cleanup jobs, and sets bucket expiration to one day. Backups and provider billing records have separate retention periods.</p>
       </section>
       <section>
-        <h2>Hosted AI guide review</h2>
-        <p>Before starting a hosted AI review, an administrator can inspect the selected repository excerpts and reader task. Approving the review sends that context to the chosen model through Cloudflare Workers AI. The workspace stores the resulting findings with the review and repository revision.</p>
+        <h2>Hosted documentation sites</h2>
+        <p>Creating a site stores its rendered pages and publication details in Cloudflare D1. A private site requires current workspace and GitHub repository access. A workspace owner can approve public access to selected pages from a public repository. Later commits can update those pages. The site stays stored while published. Unpublishing removes the active site and its pages. Backups have separate retention periods.</p>
       </section>
       <section>
         <h2>AI reviews</h2>

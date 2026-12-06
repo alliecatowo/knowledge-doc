@@ -2,6 +2,12 @@
 
 **Decision: limited evaluation release. Production sales are closed.** Both Cloudflare installations serve the application. The GitHub App has opened draft PRs from deterministic checks and from an approved edit by the hosted AI documentation editor. The commercial release still requires live merchant configuration and independent quality and usability review.
 
+## Managed documentation sites
+
+The hosted GitHub App can deploy a private site from a connected repository. The workspace's Sites directory links to each deployment. A workspace owner who administers a public repository can approve a public site after inspecting the file list at the current commit. The reader checks repository access and revision before serving a page.
+
+A repository without Markdown guides produced a three-page starter from a package manifest and supported declarations. The guide included the declared package manager, runtime requirement, script names and reference line numbers. The Zola, VitePress and Sphinx scaffolds built locally. Browser checks followed links between the three hosted pages on desktop and mobile. [Hosted site guide](../apps/web/handbook/publications.md)
+
 ## Review a selected guide
 
 The repository documentation map can open a hosted review for the selected page and revision. In a pinned local evaluation against VitePress 1.6.4, the ordinary repository snapshot read 18 files and contained zero passages from `docs/en/guide/deploy.md`. Selecting that page read two verified Git blobs. The ordinary preview supplied nine deployment passages and a passage from the linked asset guide. The indexed preview supplied 22 deployment passages and the same supporting guide. The verified link led to line 29, where VitePress documents how it copies public assets. [Published deployment guide](https://vuejs.github.io/vitepress/v1/guide/deploy) · [Pinned supporting passage](https://github.com/vuejs/vitepress/blob/1fc537b78cda287fa23c1129a815ad9455fd8106/docs/en/guide/asset-handling.md#L29)

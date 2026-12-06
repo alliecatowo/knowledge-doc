@@ -23,12 +23,12 @@ const knownTables = new Set((
   'run proposal webhook_receipt job audit data_job deletion_tombstone billing_customer billing_projection ' +
   'checkout_attempt stripe_receipt invitation finding_decision spend_limit usage_reservation creation_request ' +
   'github_feedback inference_credential inference_grant inference_consent inference_effect ' +
-  'hosted_review hosted_finding_disposition reader_credential scheduled_review_grant repository_review_defaults pages_publication marketplace_delivery marketplace_account ' +
+  'hosted_review hosted_finding_disposition reader_credential scheduled_review_grant repository_review_defaults pages_publication managed_site marketplace_delivery marketplace_account ' +
   'd1_migrations _cf_KV _cf_METADATA sqlite_sequence sqlite_stat1 sqlite_stat4'
 ).split(' '))
 
 const triggerName = 'erase_review_page_with_findings'
-const migrationCutoff = '0028_review_page_scope.sql'
+const migrationCutoff = '0029_managed_site.sql'
 const triggerDigest = 'a370929632295480a083aa286b9da26327cb385a5a8e1dfb556a294e41c76a32'
 let reviewedObjects
 
@@ -159,7 +159,7 @@ function applyRegistry(db, registry) {
     // fire a trigger. Some exports omit triggers even when the columns are present.
     if (checkSchema(db)) db.exec(recoverySchema().trigger)
     // Drop optional state on restore, including saved provider and indexing preferences.
-    for (const table of ['marketplace_delivery', 'marketplace_account', 'repository_review_defaults', 'hosted_finding_disposition']) {
+    for (const table of ['marketplace_delivery', 'marketplace_account', 'repository_review_defaults', 'hosted_finding_disposition', 'managed_site']) {
       if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table))
         db.exec('DELETE FROM ' + table)
     }

@@ -16,6 +16,7 @@ import { Badge, Dialog, Empty, Fault, Loading, useAction } from '../components/c
 import { Button } from '../components/ui/button'
 import { Link, navigate, usePageTitle, useRoute } from '../lib/nav'
 import { DocumentationMap } from './DocumentationMap'
+import { RepositorySite } from './RepositorySite'
 import { PolicyOutline } from './PolicyOutline'
 import { FindingsInbox } from './FindingsInbox'
 import { HostedAIReview } from './HostedAIReview'
@@ -391,6 +392,7 @@ export function Repository({
     ai: 'History',
     proposals: 'Proposals',
     map: 'Documentation map',
+    site: 'Site',
     runs: 'Assessments',
     policy: 'Policy',
     ...(admin ? { authoring: 'Authoring', access: 'Access', 'review-settings': 'AI and scheduling' } : {}),
@@ -398,12 +400,22 @@ export function Repository({
   const areas = [
     { label: 'Overview', tabs: ['overview'] },
     { label: 'Reviews', tabs: ['ai', 'findings', 'proposals', 'runs'] },
-    { label: 'Documentation', tabs: admin ? ['map', 'authoring'] : ['map'] },
+    { label: 'Documentation', tabs: admin ? ['site', 'map', 'authoring'] : ['site', 'map'] },
     { label: 'Settings', tabs: admin ? ['policy', 'review-settings', 'access'] : ['policy'] },
   ]
   const currentArea = areas.find(area => area.tabs.includes(tab)) ?? areas[0]
   const section = newReview ? 'New review' : tab === 'ai' ? 'Reviews' : allTabs[tab] || 'Repository'
   usePageTitle(section + ' · ' + repo.full_name)
+  if (newReview) return reviewable ? <>
+    <NewReview base={base} repository={repo.full_name} historyLink={href('ai')} settingsLink={href('review-settings')} mapLink={href('map')}
+      usageLink={['owner','admin'].includes(workspace.role) ? usageLink : undefined}
+      canStart={canStartReview} pending={!!pending || act.pending} onAssess={() => void act.execute(() => check(true))}
+      recent={runs.data?.data.find(run => run.mode === 'check' && ['succeeded', 'incomplete'].includes(run.status))?.id}/>
+    {act.feedback}
+  </> : <section className="review-page">
+    <Link className="back" href={href('ai')}><ArrowLeft size={15}/>View review history</Link>
+    <h1>New review</h1><p>Reviews are unavailable while this repository is {human(repo.status)}.</p>
+  </section>
   const proposalList = proposals.error ? (
     <Fault error={proposals.error} retry={proposals.refresh} />
   ) : !proposals.data ? (
@@ -502,19 +514,15 @@ export function Repository({
           </section>
         </div>
       )}
-      {newReview && !reviewable && <section className="review-page"><h2>New review</h2>
-        <p>Reviews are unavailable while this repository is {human(repo.status)}.</p>
-        <Link className="text-link" href={href('ai')}>View review history</Link></section>}
-      {newReview && reviewable && <NewReview base={base} repository={repo.full_name} historyLink={href('ai')} settingsLink={href('review-settings')} mapLink={href('map')} usageLink={['owner','admin'].includes(workspace.role) ? usageLink : undefined}
-        canStart={canStartReview} pending={!!pending || act.pending} onAssess={() => void act.execute(() => check(true))}
-        recent={runs.data?.data.find(run => run.mode === 'check' && ['succeeded', 'incomplete'].includes(run.status))?.id}/>}
-      {tab === 'ai' && !newReview && <HostedAIReview base={base} repository={repo.full_name} historyLink={href('ai')}
+      {tab === 'ai' && <HostedAIReview base={base} repository={repo.full_name} historyLink={href('ai')}
         proposalsLink={href('proposals')} canMaintain={writable && (reviewable || repo.status === 'paused')} canPrepare={writable && reviewable} canStart={canStartReview}/>}
       {tab === 'review-settings' && (admin ? <ReviewSettings base={base} owner={workspace.role === 'owner'} policyLink={href('policy')}
         usageLink={usageLink}/> : <p>Repository administrators can manage review settings.</p>)}
       {tab === 'findings' && <FindingsInbox key={base + '/' + inboxVersion} path={base + '/inbox'} repository repoLink={(_, t) => href(t)}/>}
       {tab === 'proposals' && <div className="panel">{proposalList}</div>}
-      {tab === 'map' && <DocumentationMap base={base} repository={repo.full_name} tabLink={href('map') + focusQuery}
+      {tab === 'site' && <RepositorySite key={base} base={base} repository={repo.full_name} branch={repo.default_branch}
+        active={reviewable} admin={admin} owner={workspace.role === 'owner'} publicRepo={repo.visibility === 'public'}/>}
+      {tab === 'map' && <DocumentationMap base={base} repository={repo.full_name} tabLink={href('map') + focusQuery} siteLink={href('site')}
         reviewLink={canStartReview ? href('ai')+'&action=new'+focusQuery : undefined}/>}
       {tab === 'runs' && (
         <div className="panel">
