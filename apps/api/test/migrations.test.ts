@@ -20,6 +20,20 @@ test("historical review counts migrate from surviving results and stay unknown a
       {zero:0,one:1,erased:null,malformed:null,failed:null});
   } finally { db.close(); }
 });
+test("paired navigation coverage starts unknown on historical receipts and remains internally consistent", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec("CREATE TABLE hosted_review(id TEXT PRIMARY KEY); INSERT INTO hosted_review VALUES ('legacy')");
+    db.exec(migration("0027_navigation_review_coverage"));
+    const read = () => db.prepare("SELECT navigation_assessed,navigation_total FROM hosted_review").get();
+    assert.deepEqual({...read()}, {navigation_assessed:null,navigation_total:null});
+    const update = db.prepare("UPDATE hosted_review SET navigation_assessed=?,navigation_total=?");
+    for (const [assessed,total] of [[1,null],[null,1],[2,1],[0,1],[1.5,2]])
+      assert.throws(() => update.run(assessed,total), /CHECK constraint failed/);
+    update.run(1,2);
+    assert.deepEqual({...read()}, {navigation_assessed:1,navigation_total:2});
+  } finally { db.close(); }
+});
 for (const variant of ["before-source-opt-in", "after-source-opt-in"]) {
   test("export migration preserves jobs from " + variant, () => {
     const db = new DatabaseSync(":memory:");

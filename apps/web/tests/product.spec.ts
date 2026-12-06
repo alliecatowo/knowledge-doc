@@ -588,28 +588,81 @@ for (const width of [320, 1440]) {
   })
 }
 
-test('an undelivered included review can gather fresh passages without resending the model request', async ({page}) => {
-  await reviewAccount(page)
-  let dispatches = 0, assessments = 0
+test('navigation results report the number of supplied links assessed', async ({page}) => {
+  const {review} = await reviewAccount(page)
+  await page.setViewportSize({width:320,height:850})
+  const results = [
+    {...review, navigation_coverage:{assessed:1,total:2}},
+    {...review, findings:[], navigation_coverage:{assessed:1,total:2}},
+    {...review, findings:[], navigation_coverage:{assessed:1,total:1}},
+    {...review, findings:[]},
+  ]
+  await page.route('**/hosted/history/coverage-*', route => {
+    const index=Number(route.request().url().split('coverage-').pop())
+    return route.fulfill({json:{...results[index], reader_task:'navigation'}})
+  })
+  await page.goto(reviewsUrl+'&review=coverage-0')
+  await expect(page.getByText('1 of 2 supplied links assessed')).toBeVisible()
+  await expect(page.getByRole('article',{name:review.findings[0].summary})).toBeVisible()
+  await page.goto(reviewsUrl+'&review=coverage-1')
+  await expect(page.getByText('1 of 2 supplied links assessed')).toBeVisible()
+  await expect(page.getByRole('heading',{name:'No findings in the assessed links'})).toBeVisible()
+  await page.goto(reviewsUrl+'&review=coverage-2')
+  await expect(page.getByText('1 of 1 supplied link assessed')).toBeVisible()
+  await expect(page.getByRole('heading',{name:'No findings in the assessed links'})).toBeVisible()
+  await page.goto(reviewsUrl+'&review=coverage-3')
+  await expect(page.getByRole('heading',{name:'No findings',exact:true})).toBeVisible()
+  await expect(page.getByText(/supplied links? assessed/)).toHaveCount(0)
+})
+
+test('fresh passages preserve review focus and require a new confirmation after an undelivered review', async ({page}) => {
+  const {review} = await reviewAccount(page)
+  let assessments = 0
+  const dispatches: {run_id:string;reader_task:string;context_digest:string;consent:boolean;key:string}[] = []
   await page.route('**/inference/hosted/reviews', route => {
-    dispatches++
-    return route.fulfill({status:503, json:{code:'REVIEW_UNDELIVERED', message:'This attempt used no included credit.'}})
+    dispatches.push({...route.request().postDataJSON(),key:route.request().headers()['idempotency-key']})
+    if (dispatches.length === 1) return route.fulfill({status:503, json:{code:'REVIEW_UNDELIVERED', message:'This attempt used no included credit.'}})
+    return route.fulfill({status:201,json:review})
   })
   await page.route('**/repos/*/runs', route => {
     if (route.request().method() === 'POST') {
       assessments++
       return route.fulfill({status:202, json:{id:'fresh', status:'queued'}})
     }
+    if (assessments) return route.fulfill({json:{data:[{id:'fresh',mode:'check',status:'succeeded'}],next_cursor:null}})
     return route.fallback()
   })
+  await page.route('**/inference/hosted', route => assessments ? route.fulfill({json:{
+    assessment_run_id:'fresh',remaining_units:17,models:[{id:'llama',units:1,available:true}],disclosure_digest:'included-terms',
+  }}) : route.fallback())
+  await page.route('**/inference/hosted/context?**', route => {
+    const query=new URL(route.request().url()).searchParams
+    const id=query.get('run_id'), task=query.get('reader_task')
+    return route.fulfill({json:{run_id:id,head_sha:review.head_sha,context_digest:id+'/'+task,limitations:[],
+      excerpts:[{id:'d1',kind:'documentation',path:id+'-'+task+'.md',line:1,excerpt:'Read the selected guide.'}]}})
+  })
   await page.goto(reviewsUrl + '&action=new')
+  await page.locator('summary').filter({hasText:'Review focus'}).click()
+  await page.getByRole('radio',{name:'Getting started'}).check()
   const run = page.getByRole('button', {name:'Send passages and run review'})
+  await expect(page.getByText('assessment-1-setup.md')).toBeVisible()
   await run.click()
   await expect(page.getByRole('alert')).toContainText('This attempt used no included credit.')
   await expect(run).toBeDisabled()
   await page.getByRole('button', {name:'Gather fresh passages'}).click()
-  await expect.poll(() => assessments).toBe(1)
-  expect(dispatches).toBe(1)
+  await expect(page.getByText('fresh-setup.md')).toBeVisible()
+  await expect(page.locator('summary').filter({hasText:'Review focus'})).toContainText('Getting started')
+  await expect(run).toBeEnabled()
+  expect(assessments).toBe(1)
+  expect(dispatches).toHaveLength(1)
+  await run.click()
+  await expect(page).toHaveURL(/&review=review-1$/)
+  expect(dispatches[1]).toMatchObject({run_id:'fresh',reader_task:'setup',context_digest:'fresh/setup',consent:true})
+  expect(dispatches[1].key).toBeTruthy()
+  expect(dispatches[1].key).not.toBe(dispatches[0].key)
+  await page.getByRole('link',{name:'Reviews',exact:true}).filter({has:page.locator('svg')}).click()
+  await page.getByRole('link',{name:'New review'}).click()
+  await expect(page.getByText('fresh-guide.md')).toBeVisible()
 })
 
 for (const width of [320, 1440]) {
@@ -660,6 +713,7 @@ for (const width of [320, 1440]) {
     await page.keyboard.press('Escape')
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(page).toHaveURL(/tab=findings$/)
+    await expect(page.getByRole('heading',{level:1})).toBeFocused()
     const sources = inbox.getByRole('group',{name:'Source'})
     await expect(sources.getByRole('radio',{name:'All',exact:true})).toBeChecked()
     await sources.getByRole('radio',{name:'All',exact:true}).press('ArrowRight')

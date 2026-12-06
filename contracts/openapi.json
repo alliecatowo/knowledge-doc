@@ -13421,6 +13421,25 @@
           "cost_micro_usd": {
             "type": "integer",
             "minimum": 0
+          },
+          "navigation_coverage": {
+            "type": "object",
+            "description": "How many supplied link destinations the hosted navigation review assessed. Present when paired-link coverage was recorded.",
+            "additionalProperties": false,
+            "required": [
+              "assessed",
+              "total"
+            ],
+            "properties": {
+              "assessed": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "total": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
           }
         },
         "required": [

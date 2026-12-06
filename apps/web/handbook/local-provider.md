@@ -4,7 +4,7 @@ Use the Knowledge Doc CLI to send approved excerpts from selected Markdown or MD
 
 ## Set up the CLI
 
-Download the standalone CLI archive and matching checksum from [Knowledge Doc preview 6](https://github.com/alliecatowo/knowledge-doc/releases/tag/v0.1.0-preview.6). Verify the checksum and extract the archive. Run `node /path/to/doc-maintain.mjs` in place of `doc-maintain` in the examples below. You can also [run the CLI from a source checkout](https://github.com/alliecatowo/knowledge-doc/blob/main/docs/local-tools.md#run-from-a-source-checkout).
+Download the standalone CLI archive and matching checksum from [Knowledge Doc preview 7](https://github.com/alliecatowo/knowledge-doc/releases/tag/v0.1.0-preview.7). Verify the checksum and extract the archive. Run `node /path/to/doc-maintain.mjs` in place of `doc-maintain` in the examples below. You can also [run the CLI from a source checkout](https://github.com/alliecatowo/knowledge-doc/blob/main/docs/local-tools.md#run-from-a-source-checkout).
 
 Use the full chat-completions endpoint URL supplied by your provider. The CLI accepts HTTPS or literal HTTP loopback at `127.0.0.1` or `[::1]`. Supply a credential through an environment variable for HTTPS and authenticated loopback services. Omit `--key-env` only for a keyless loopback service. Keep the credential out of the repository, the browser workspace and command-line arguments.
 

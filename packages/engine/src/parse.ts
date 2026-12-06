@@ -1,7 +1,7 @@
 import { parser as javascript } from "@lezer/javascript";
 import { parser as python } from "@lezer/python";
 import { parser as markdown } from "@lezer/markdown";
-import type { SyntaxNode } from "@lezer/common";
+import type { SyntaxNode, Tree } from "@lezer/common";
 import { packageScripts } from "./manifest.ts";
 import { graphqlFields, openApiOperations } from "./schemas.ts";
 import type { Policy, SourceFile } from "./types.ts";
@@ -97,25 +97,60 @@ export function declarations(file: SourceFile): { symbols: Declaration[]; limita
     return { symbols: [], limitation: "ambiguous_overloads" };
   return { symbols, limitation };
 }
+export function markdownBodyStart(text: string) {
+  return /^---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)(?:\r?\n|$)/.exec(text)?.[0].length ?? 0;
+}
+// Reference destinations live at their definition, while the visible link can occur elsewhere in the guide.
+export function markdownDestinations(tree: Tree, body: string, wiki = false) {
+  const definitions = new Map<string,Span>();
+  const normalize = (label: string) => label.trim().replace(/\s+/g, " ").toLowerCase();
+  const span = (url: SyntaxNode): Span => ({ start:url.from, end:url.to, value:body.slice(url.from,url.to) });
+  if (body.includes("]:")) tree.iterate({enter(node) {
+    if (node.name !== "LinkReference") return;
+    const label = node.node.getChild("LinkLabel"), url = node.node.getChild("URL");
+    if (label && url) {
+      const key = normalize(body.slice(label.from+1,label.to-1));
+      if (!definitions.has(key)) definitions.set(key,span(url));
+    }
+    return false;
+  }});
+  return (node: SyntaxNode): Span | undefined => {
+    const direct = node.getChild("URL");
+    if (direct) return span(direct);
+    if (!definitions.size || (wiki && body[node.from-1] === "[" && body[node.to] === "]")) return;
+    const reference = node.getChild("LinkLabel");
+    if (reference && reference.to-reference.from > 2) return definitions.get(normalize(body.slice(reference.from+1,reference.to-1)));
+    const [open,close] = node.getChildren("LinkMark");
+    if (open && close) return definitions.get(normalize(body.slice(open.to,close.from)));
+  };
+}
 export function markdownFacts(file: SourceFile) {
   const code: Span[] = [],
     links: Span[] = [],
     headings: string[] = [];
+  const offset = markdownBodyStart(file.text);
+  const body = file.text.slice(offset);
   const staticMdx =
-    !/\.mdx$/i.test(file.path) || !/(^\s*(?:import|export)\s|\{|<[A-Za-z])/m.test(file.text);
-  const tree = markdown.parse(file.text);
+    !/\.mdx$/i.test(file.path) || !/(^\s*(?:import|export)\s|\{|<[A-Za-z])/m.test(body);
+  const tree = markdown.parse(body);
+  const destination = markdownDestinations(tree, body), seen = new Set<number>();
   tree.iterate({
     enter: (n) => {
       if (n.name === "InlineCode") {
         const first = n.node.firstChild,
           last = n.node.lastChild;
         if (first && last && last.from >= first.to)
-          code.push({ start: first.to, end: last.from, value: file.text.slice(first.to, last.from) });
-      } else if (n.name === "URL" && ["Link", "Image"].includes(n.node.parent?.name ?? "")) {
-        links.push({ start: n.from, end: n.to, value: file.text.slice(n.from, n.to) });
+          code.push({ start: offset+first.to, end: offset+last.from, value: body.slice(first.to, last.from) });
+      } else if (n.name === "Link" || n.name === "Image") {
+        const target = destination(n.node);
+        // A reused reference has one source destination and needs only one patch.
+        if (target && !seen.has(target.start)) {
+          seen.add(target.start);
+          links.push({start:offset+target.start, end:offset+target.end, value:target.value});
+        }
       } else if (/^ATXHeading\d$/.test(n.name)) {
         headings.push(
-          file.text
+          body
             .slice(n.from, n.to)
             .replace(/^#+\s*/, "")
             .replace(/\s+#+$/, "")

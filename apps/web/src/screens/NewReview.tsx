@@ -12,10 +12,10 @@ type Defaults = Model<'HostedReviewDefaults'>
 type Task = Model<'HostedReview'>['reader_task']
 type Native = Model<'ReaderProviderList'>['providers'][number]
 
-function ReviewPreview({base, state, defaults, native, repository, historyLink, settingsLink, onAssess, pending, reloadSettings}: {
+function ReviewPreview({base, state, task, setTask, defaults, native, repository, historyLink, settingsLink, onAssess, pending, reloadSettings}: {
+  task: Task; setTask: (task: Task) => void
   base: string; state: State; defaults: Defaults; native?: Native; repository: string; historyLink: string; settingsLink: string; onAssess: () => void; pending: boolean; reloadSettings: () => void
 }) {
-  const [task, setTask] = useState<Task>('guide')
   const action = useAction()
   const errorCode = action.error instanceof RequestError ? action.error.code : null
   const needsAssessment = errorCode === 'ASSESSMENT_BUDGET_EXHAUSTED' || errorCode === 'REVIEW_UNDELIVERED'
@@ -60,7 +60,7 @@ function ReviewPreview({base, state, defaults, native, repository, historyLink, 
         <details className="review-disclosure"><summary>Model and data handling</summary><p>{disclosure.disclosure}</p>
           <p>{native?.model ?? model?.label ?? modelNames[defaults.model_id]}{defaults.index_repository && !native && ' · Private index retained up to 24 hours'}</p></details>
         <div className="review-confirm-actions"><Button disabled={!allowed || needsAssessment || pending || errorCode === 'STALE_REVISION' || !excerpts.some(entry => entry.kind === 'documentation') || action.pending} onClick={() => void action.execute(async () => {
-          const hash = [data.context_digest, disclosure.disclosure_digest, defaults.model_id, defaults.revision, native?.credential?.revision].join('/')
+          const hash = [data.run_id, task, data.context_digest, disclosure.disclosure_digest, defaults.model_id, defaults.revision, native?.credential?.revision].join('/')
           if (!request.current || request.current.hash !== hash) request.current = {hash, key: crypto.randomUUID()}
           const result = await api<Model<'HostedReview'>>(base + (native ? '/inference/providers/' + native.id + '/reviews' : '/inference/hosted/reviews'), {
             method: 'POST', idempotency: request.current.key,
@@ -87,6 +87,7 @@ export function NewReview({base, repository, historyLink, settingsLink, recent, 
 }) {
   const state = useResource<State>(canStart ? base + '/inference/hosted' : null)
   const defaults = useResource<Defaults>(canStart ? base + '/inference/hosted/defaults' : null)
+  const [task, setTask] = useState<Task>('guide')
   const [reload, setReload] = useState(0)
   const id = defaults.data?.model_id
   const isNative = id === 'openai' || id === 'anthropic' || id === 'gemini'
@@ -106,6 +107,6 @@ export function NewReview({base, repository, historyLink, settingsLink, recent, 
       !defaults.data.available || (isNative && !native?.credential) ?
         <p className="notice">{defaults.data.reason || 'The saved model needs a provider connection.'} <Link href={settingsLink}>Open review settings</Link></p> :
       <ReviewPreview key={[state.data.assessment_run_id, id, defaults.data.revision, native?.credential?.revision, reload].join('/')} base={base} state={state.data} defaults={defaults.data}
-        native={native} repository={repository} historyLink={historyLink} settingsLink={settingsLink} onAssess={onAssess} pending={pending} reloadSettings={reloadSettings}/>}
+        task={task} setTask={setTask} native={native} repository={repository} historyLink={historyLink} settingsLink={settingsLink} onAssess={onAssess} pending={pending} reloadSettings={reloadSettings}/>}
   </section>
 }

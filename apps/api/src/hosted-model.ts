@@ -1,5 +1,6 @@
 import { evidenceGraph, indexEvidence, type EvidenceEdge, type IndexCache } from './editor-retrieval'
-import { editWithEvidence } from './hosted-agent'
+import { editWithEvidence, InvalidReviewOutput } from './hosted-agent'
+export { InvalidReviewOutput } from './hosted-agent'
 import {
   declarations, selectedSourceLanguage, inScope,
   replaceGuideProse, reservedWritePath,
@@ -10,7 +11,7 @@ import {
 } from '@doc-maintain/engine'
 import { eligibleLine, suspicious, containsControl, readerPrompt, parseReaderOutput, needsCorroboration, qualifyReaderFindings, type Excerpt, type ReaderTask, type HostedFinding } from '@doc-maintain/engine/reader-review'
 export { readerTasks, type ReaderTask, type HostedFinding, type Excerpt } from '@doc-maintain/engine/reader-review'
-import { Fault, invalid } from './types'
+import { invalid } from './types'
 
 export const hostedModels = [
   {
@@ -28,7 +29,9 @@ export const hostedDisclosure =
 // The model cites a passage. Take maintainers directly to the line containing its
 // exact quote. The writer still checks the complete document against GitHub.
 export function presentFinding(retained: HostedFinding) {
-  const [{corroborating_quote: _internal, ...finding}] = qualifyReaderFindings([retained])
+  const [qualified] = qualifyReaderFindings([retained])
+  if (!qualified) return null
+  const {corroborating_quote: _internal, ...finding} = qualified
   const { documentation, original, replacement } = finding
   const lines = documentation.excerpt.split('\n')
   const offset = original ? lines.findIndex(line => line.includes(original)) : -1
@@ -69,6 +72,9 @@ export function hostedContext(head: Snapshot, base: Snapshot, policy: Policy, in
   const previous = new Map(base.files.map((file) => [file.path, file]))
   type Candidate = { ref: Excerpt; changed: boolean; words: Set<string>; score: number }
   const candidates: Record<Excerpt['kind'], Candidate[]> = { documentation: [], source: [] }
+  const probes = new Map<string, Candidate>()
+  const documentPools: Candidate[][] = []
+  let hasPotentialLinks = false
   for (const file of head.files) {
     if (
       !file.blobId ||
@@ -131,8 +137,62 @@ export function hostedContext(head: Snapshot, base: Snapshot, policy: Policy, in
         score,
       })
     }
-    local.sort((a, b) => b.score - a.score)
-    candidates[kind].push(...local.slice(0, 30))
+    if (doc) {
+      // Candidate discovery precedes ranking: a link late in a long guide should
+      // not disappear behind 30 earlier snippets containing inline code. Only
+      // the parsed evidence graph below can establish an actual relationship.
+      const possibleLinks = local.filter(row => row.ref.excerpt.split('\n',1)[0].includes('['))
+      if (possibleLinks.length) hasPotentialLinks = true
+      const sections = local.filter(row => /^#{1,6}\s/.test(row.ref.excerpt) ||
+        (row.ref.line > 1 && /^#{1,6}\s/.test(lines[row.ref.line - 2])))
+      const endOfMetadata = lines[0]?.trim() === '---' ? lines.findIndex((line,i) => i > 0 && /^(?:---|\.\.\.)\s*$/.test(line)) : -1
+      const openings = local.filter(row => row.ref.line > endOfMetadata + 1).slice(0,3)
+      const probeRows = [...new Set([...possibleLinks.slice(0,32), ...sections.slice(0,32), ...openings])]
+        .sort((a,b) => b.score - a.score || a.ref.line - b.ref.line)
+      for (const row of probeRows) probes.set('p' + probes.size, row)
+      local.sort((a,b) => b.score - a.score)
+      documentPools.push([...new Set([...local.slice(0,30), ...probeRows])])
+    } else {
+      local.sort((a, b) => b.score - a.score)
+      candidates.source.push(...local.slice(0, 30))
+    }
+  }
+  const probeRefs = [...probes].map(([id,row]) => ({...row.ref,id}))
+  const pairs = (hasPotentialLinks ? evidenceGraph(head,probeRefs,policy) : []).filter(edge => edge.relation === 'links')
+    .map(edge => ({from:probes.get(edge.from)!,to:probes.get(edge.to)!}))
+  // Prefer a link across guides and changed instructions, then the cheaper
+  // pair. Reserving at most two passages per file leaves room for other findings.
+  const costs = new Map([...probes.values()].map(row => [row, utf8.encode(row.ref.path + row.ref.excerpt).length]))
+  const cost = (row: Candidate) => costs.get(row)!
+  const priority = (pair: typeof pairs[number]) =>
+    Number(pair.from.ref.path !== pair.to.ref.path) * 4 + Number(pair.from.changed) * 2 + Number(pair.to.changed)
+  pairs.sort((a,b) => priority(b) - priority(a) || cost(a.from) + cost(a.to) - cost(b.from) - cost(b.to))
+  const reserved = new Set<Candidate>()
+  const perFile = new Map<string,Candidate[]>()
+  const endLine = (row: Candidate) => row.ref.line + row.ref.excerpt.split('\n').length
+  const overlaps = (a: Candidate, b: Candidate) => a.ref.line < endLine(b) && b.ref.line < endLine(a)
+  let reservedBytes = 0
+  for (const {from,to} of pairs) {
+    if (from.ref.path === to.ref.path && overlaps(from,to)) continue
+    const pending = [from,to].filter(row => !reserved.has(row))
+    const size = pending.reduce((sum,row) => sum + cost(row), 0)
+    if (!pending.length || (!indexed && (reserved.size + pending.length > 4 || reservedBytes + size > 1350))) continue
+    const fits = pending.every(row => {
+      const prior = perFile.get(row.ref.path) ?? []
+      const additions = pending.filter(other => other.ref.path === row.ref.path).length
+      return prior.length + additions <= 2 && !prior.some(other => overlaps(row,other))
+    })
+    if (!fits) continue
+    for (const row of pending) {
+      perFile.set(row.ref.path,[...(perFile.get(row.ref.path) ?? []),row])
+      reserved.add(row)
+    }
+    reservedBytes += size
+  }
+  for (const pool of documentPools) {
+    for (const row of pool) if (reserved.has(row)) row.score += 50
+    pool.sort((a,b) => b.score - a.score)
+    candidates.documentation.push(...pool.slice(0,30))
   }
   if (indexed) {
     const refs: Excerpt[] = []
@@ -189,37 +249,42 @@ export function hostedContext(head: Snapshot, base: Snapshot, policy: Policy, in
     limitations.push('The assessment read a partial repository snapshot.')
   if (!excerpts.some((e) => e.kind === 'documentation'))
     limitations.push('No eligible guide excerpts were available.')
-  return { excerpts, limitations }
+  return { excerpts, limitations, graph: evidenceGraph(head, excerpts, policy) }
 }
-export function hostedPrompt(excerpts: Excerpt[], readerTask: ReaderTask = 'guide') {
-  return readerPrompt(excerpts, readerTask, invalid)
-}
-export class InvalidReviewOutput extends Fault {
-  constructor() { super(503, 'INVALID_MODEL_OUTPUT', 'The model could not substantiate its suggestions against the approved passages.') }
+export function hostedPrompt(excerpts: Excerpt[], readerTask: ReaderTask = 'guide', graph?: EvidenceEdge[]) {
+  return readerPrompt(excerpts, readerTask, invalid, graph?.map(({from,to,relation})=>({from,to,relation})))
 }
 export function parseHostedOutput(text: string, excerpts: Excerpt[], task: ReaderTask = 'guide', draft = false) {
   return parseReaderOutput(text, excerpts, () => new InvalidReviewOutput(), false, task, draft)
 }
-export async function runHostedModel(
+export async function runHostedReview(
   binding: Ai,
   model: HostedModel,
   excerpts: Excerpt[],
   readerTask: ReaderTask = 'guide',
   onBeforeModelCall?: () => Promise<void>,
-  graph?: EvidenceEdge[],
-  cache?: IndexCache,
-  authorizeRetrieval?: () => Promise<void>,
+  evidence?: { graph: EvidenceEdge[]; index?: { cache?: IndexCache; authorize?: () => Promise<void> } },
 ) {
-  const retrieval = graph && onBeforeModelCall ? await indexEvidence(binding, excerpts, graph, readerTask, authorizeRetrieval ?? onBeforeModelCall, cache, onBeforeModelCall) : undefined
+  const retrieval = evidence?.index && onBeforeModelCall
+    ? await indexEvidence(binding, excerpts, evidence.graph, readerTask, evidence.index.authorize ?? onBeforeModelCall, evidence.index.cache, onBeforeModelCall)
+    : undefined
   const selected = retrieval && retrieval.initial.some(p => p.kind === 'documentation') ? retrieval.initial :
     retrieval ? [excerpts.find(e => e.kind === 'documentation')!, ...retrieval.initial] : excerpts
-  const {system, prompt} = hostedPrompt(selected, readerTask)
+  const {system, prompt} = hostedPrompt(selected, readerTask, evidence?.graph)
   const result = await editWithEvidence(binding, model, system, prompt, excerpts, onBeforeModelCall, retrieval, async (text, supplied) => {
     try {
       const findings = await parseHostedOutput(text, supplied, readerTask, true)
-      return findings.filter(needsCorroboration)
+      return readerTask === 'navigation' ? findings : findings.filter(needsCorroboration)
     } catch (error) { if (error instanceof InvalidReviewOutput) return null; throw error }
-  })
+  }, evidence?.graph)
+  if (result.navigationReview) return {findings:result.navigationReview.findings,navigation_coverage:result.navigationReview.coverage}
   const findings = await parseHostedOutput(result.text, result.supplied, readerTask, true)
-  return qualifyReaderFindings(findings.filter(finding => !result.offTask.has(finding.id)), result.verified, result.corrections)
+  const selectedFindings = findings.filter(finding=>!result.omitted.has(finding.id))
+  const qualified = qualifyReaderFindings(selectedFindings, result.verified, result.corrections, result.conflicts)
+  if ((selectedFindings.length && !qualified.length) || (readerTask==='navigation' && qualified.some(finding=>finding.kind==='supported_edit'))) throw new InvalidReviewOutput()
+  return {findings:qualified}
+}
+
+export async function runHostedModel(...args:Parameters<typeof runHostedReview>) {
+  return (await runHostedReview(...args)).findings
 }

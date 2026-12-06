@@ -531,6 +531,20 @@ test("documentation sources use current repository authority, tree metadata and 
       sql(env.DB,"INSERT INTO billing_projection(workspace_id,plan_id,status,capacity) VALUES(?,'plus','active',3)",workspace),
     ]);
     assert.equal((await item()).can_prepare_site, false);
+    const guide = blob("docs/start.md", "# Start\n[Setup](./setup)\n[Missing](./lost.md)\n[Private](./hidden.md)\n[Alias](./alias.md)");
+    documentationTreeOverride = [
+      guide, blob("docs/setup.md","# Setup"), blob("docs/hidden.md","# Internal"),
+      {...blob("docs/alias.md","setup.md"),mode:"120000"}, blob("docs/.vitepress/config/index.ts","export default {}"),
+      blob("docs-maintenance.yaml",'schema_version: "1"\ndocs:\n  include: ["docs/**/*.md"]\n  exclude: ["docs/hidden.md"]\nsource:\n  include: ["src/**"]'),
+    ];
+    const outline = await workerApp.request(env.APP_ORIGIN+"/api/v1/workspaces/"+workspace+"/repos/"+repoId+"/documentation?page=docs%2Fstart.md", {headers:{cookie}},env);
+    assert.equal(outline.status,200,await outline.clone().text());
+    const mapped = await outline.json() as {kind:string;selected:{links:{status:string;path:string|null}[]}};
+    assert.equal(mapped.kind,"vitepress");
+    assert.deepEqual(mapped.selected.links.map(link=>[link.status,link.path]),[
+      ["page","docs/setup.md"],["missing",null],["unverified",null],["unverified",null],
+    ]);
+
     documentationTreeOverride = [...headFiles];
     assert.equal((await item()).can_prepare_site, true);
 
@@ -717,7 +731,7 @@ test("separately approved scheduled how-to corrections use the ordinary draft wr
   const call=(method:string,body?:unknown,rev=0)=>app.request(path,{method,headers:{'content-type':'application/json','If-Match':String(rev)},body:body?JSON.stringify(body):undefined},env)
   const repo=(await repository())!, run=crypto.randomUUID(), key=workspace+'/'+repoId+'/'+run+'/fixture.json'
   const policy={...defaultPolicy,inference:{enabled:true},pull_requests:{maintenance:true,scheduled_ai_drafts:true}}
-  const hash=await policyDigest(policy), original='Choose a paid plan to connect your first repository.', replacement='Choose Connect GitHub to add your first repository.'
+  const hash=await policyDigest(policy), original='Choose a paid plan to connect your first repository.', replacement='Connect your first repository for free with Connect GitHub.'
   const guide=blob('docs/guide.md',original), support=blob('docs/plans.md','Free includes one connected repository.\n' + replacement)
   const excerpts=[{id:'d1',kind:'documentation',path:guide.path,line:1,blob_id:guide.sha,excerpt:original},{id:'d2',kind:'documentation',path:support.path,line:1,blob_id:support.sha,excerpt:texts.get(support.sha)}]
   const artifact={policy,policySource:{path:'docs-maintenance.yaml'},report:{completed:true,head_sha:main,policy_digest:hash},hostedContext:{excerpts,limitations:[]}}
@@ -914,6 +928,9 @@ test("the workspace inbox serves retained findings, checks live grants, and link
     assert.equal((await callEdit()).status,422);
     await sql(env.DB,"UPDATE hosted_review SET findings_json=? WHERE id=?",JSON.stringify([{...edits[0],source:{...edits[0].source,kind:"documentation",excerpt:"A conflicting requirement from another guide."}}]),reviewId).run();
     assert.equal((await callEdit()).status,422);
+    assert.equal((await routed.request(draftRoute+"/patch",{},env)).status,422);
+    const filteredInbox=await (await routed.request(root+"/findings",{},env)).json() as {data:{id:string}[]};
+    assert.ok(!filteredInbox.data.some(f=>f.id===edits[0].id));
     await sql(env.DB,"DELETE FROM hosted_review WHERE id=?",reviewId).run();
     assert.equal((await routed.request(draftRoute+"/patch",{},env)).status,404);
     const mapRoute=root+"/repos/"+repo.id+"/documentation";

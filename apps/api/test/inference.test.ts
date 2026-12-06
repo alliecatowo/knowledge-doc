@@ -358,15 +358,15 @@ test('uncertain generation retains its reservation, redacts provider text and ca
 test('editorial findings locate the quoted line and identify manual code edits', () => {
   const doc = {id:'d1', kind:'documentation' as const, path:'docs/start.md', line:8, excerpt:'# Start\n\nOpen Billing.', blob_id:'a'.repeat(40)}
   const finding = {id:'example', kind:'supported_edit' as const, summary:'Update first steps', recommendation:'Connect the repository.', original:'Open Billing.', replacement:'Connect your repository.', documentation:doc, source:{...doc,id:'d2',path:'docs/connections.md',excerpt:'Connect your repository.'}}
-  const prose = presentFinding(finding)
+  const prose = presentFinding({...finding,source:{...finding.source,kind:'source' as const}})
+  assert.ok(prose)
   assert.equal(prose.documentation.line,10)
   assert.equal(prose.documentation.excerpt,'Open Billing.')
   assert.equal(prose.can_prepare_patch,true)
   const legacy = presentFinding({...finding, replacement:'Open Billing and connect your repository.'})
-  assert.equal(legacy.kind,'editorial_question')
-  assert.equal(legacy.can_prepare_patch,false)
-  assert.equal(legacy.replacement,null)
-  const inline = presentFinding({...finding, documentation:{...doc,excerpt:'Use `--port` to start.'}, original:'`--port`',replacement:'`--listen`'})
+  assert.equal(legacy,null)
+  const inline = presentFinding({...finding, source:{...finding.source,kind:'source' as const}, documentation:{...doc,excerpt:'Use `--port` to start.'}, original:'`--port`',replacement:'`--listen`'})
+  assert.ok(inline)
   assert.equal(inline.can_prepare_patch,false)
 })
 
@@ -418,6 +418,7 @@ test('review a guide with no implementation or deterministic findings, enforce e
   const created=await send(rr+'/reviews','POST',request)
   assert.equal(created.status,201,await created.clone().text())
   const observed=await created.json() as {findings:{kind:string;source:{blob_id:string}}[]}
+  assert.ok(!('navigation_coverage' in observed))
   assert.equal(observed.findings[0].kind,'editorial_question')
   assert.equal(observed.findings[0].source.blob_id,first.blob_id)
   assert.equal((await send(rr+'/reviews','POST',request)).status,200)
@@ -436,8 +437,24 @@ test('review a guide with no implementation or deterministic findings, enforce e
   const opened = await send(rr + '/history/' + history.data[0].id)
   assert.equal(opened.status, 200)
   assert.match(await opened.text(), /Which workspace should a first-time reader/)
+  const reviewId = history.data[0].id
+  const raw = await sql(env.DB,'SELECT findings_json FROM hosted_review WHERE id=?',reviewId).first<string>('findings_json')
+  const [valid] = JSON.parse(raw!)
+  const suppressed = {...valid, id:'legacy-unsupported', kind:'supported_edit', original:'Open Billing.',
+    replacement:'Open Billing and connect your repository.', documentation:{...valid.documentation,excerpt:'Open Billing.'},
+    source:{...valid.source,path:'docs/connect.md',kind:'documentation',excerpt:'Connect your repository.'}}
+  await sql(env.DB,'UPDATE hosted_review SET findings_json=?, finding_count=2 WHERE id=?',JSON.stringify([suppressed,valid]),reviewId).run()
+  for (const result of [await send(rr+'/history/'+reviewId),await send(rr+'/reviews','POST',request)]) {
+    assert.equal(result.status,200)
+    assert.deepEqual((await result.json() as {findings:unknown[]}).findings,observed.findings)
+  }
+  assert.equal(calls,1)
+  assert.equal((await readBudget(env,workspace)).units_used,before+1)
+  const current = await (await send(rr+'/history?limit=1')).json() as typeof history
+  assert.equal(current.data[0].finding_count,1)
   await sql(env.DB,'UPDATE repository SET source_sha=? WHERE id=?','c'.repeat(40),repo).run()
-  const earlier = await (await send(rr + '/history')).json() as {data:{readable:boolean}[]}
+  const earlier = await (await send(rr + '/history')).json() as typeof history
+  assert.equal(earlier.data[0].finding_count,2)
   assert.equal(earlier.data[0].readable, false)
   assert.equal((await send(rr + '/history/' + history.data[0].id)).status, 404)
   await sql(env.DB,'UPDATE repository SET source_sha=? WHERE id=?',fixture.report.head_sha,repo).run()
@@ -478,7 +495,6 @@ test('review a guide with no implementation or deterministic findings, enforce e
   assert.equal(await sql(env.DB,'SELECT state FROM hosted_review WHERE workspace_id=? AND run_id=?',workspace,invalidRun).first('state'),'failed')
   assert.equal(await sql(env.DB,'SELECT status FROM usage_reservation WHERE workspace_id=? AND run_id=?',workspace,invalidRun).first('status'),'released')
 
-  const reviewId = history.data[0].id
   const receipt = async () => {
     const response = await send(rr + '/history?limit=100')
     assert.equal(response.status, 200)
@@ -496,7 +512,7 @@ test('review a guide with no implementation or deterministic findings, enforce e
   const archived = await receipt()
   assert.ok(archived)
   assert.equal(archived.state, 'completed')
-  assert.equal(archived.finding_count, 1)
+  assert.equal(archived.finding_count, 2)
   assert.equal(archived.readable, false)
   assert.deepEqual(Object.keys(archived).sort(), ['created_at','finding_count','head_sha','id','readable','reader_task','scheduled','state'])
   assert.equal(await sql(env.DB,'SELECT findings_json FROM hosted_review WHERE id=?',reviewId).first('findings_json'),null)
@@ -988,5 +1004,70 @@ test('finding triage binds the retained review, current grant and revision, and 
       sql(env.DB,"UPDATE repo_grant SET role='admin' WHERE workspace_id=? AND repository_id=? AND user_id=?",workspace,repo,owner),
       sql(env.DB,'DELETE FROM run WHERE id IN (?,?)',a.run,b.run),
     ])
+  }
+})
+
+test('a partial paired navigation result preserves measured coverage on replay and expires with its details',async()=>{
+  const route='/repos/'+repo+'/inference/hosted', run=crypto.randomUUID(), artifactKey=run+'/coverage.json'
+  const expires=Date.now()+600000
+  const original=await sql(env.DB,'SELECT generation,policy_digest,source_sha FROM repository WHERE id=?',repo)
+    .first<{generation:number;policy_digest:string;source_sha:string}>()
+  assert.ok(original)
+  const previousAI=env.AI, previousEnabled=env.HOSTED_AI_ENABLED
+  const excerpts=[
+    ['guide.md','Read [usage](./usage).'],['usage.md','Configure your workspace to see usage.'],
+    ['index.md','Read [help](./help).'],['help.md','Look up your account before asking for help.'],
+  ].map(([path,excerpt],i)=>({id:'d'+(i+1),kind:'documentation',path:'docs/'+path,line:1,excerpt,blob_id:'a'.repeat(40)}))
+  const hostedContext={excerpts,limitations:[],graph:[{from:'d1',to:'d2',relation:'links'},{from:'d3',to:'d4',relation:'links'}]}
+  const coverage={assessed:1,total:2}
+  let calls=0
+  try {
+    env.HOSTED_AI_ENABLED='true'
+    env.AI={run:async()=>{
+      calls++
+      const readings=[{pair:'p1',verdict:'aligned',evidence:'L1'},{pair:'p2',verdict:'insufficient',evidence:'none'}]
+      return Response.json({choices:[{index:0,finish_reason:'stop',message:{role:'assistant',content:JSON.stringify({readings})}}],
+        usage:{prompt_tokens:110,completion_tokens:80,total_tokens:190}})
+    }} as unknown as Ai
+    await env.DB.batch([
+      sql(env.DB,'UPDATE repository SET source_sha=?,policy_digest=? WHERE id=?',canonical,fixture.report.policy_digest,repo),
+      sql(env.DB,`INSERT INTO run(id,workspace_id,repository_id,actor_id,request_key,request_hash,mode,status,created_at,artifact_key,expires_at,generation)
+        VALUES(?,?,?,?,?,?,'check','succeeded',?,?,?,?)`,run,workspace,repo,owner,run,run,new Date().toISOString(),artifactKey,expires,original.generation),
+    ])
+    await env.ARTIFACTS.put(artifactKey,JSON.stringify({report:fixture.report,findings:[],proposals:[],
+      policy:{...defaultPolicy,inference:{enabled:true}},hostedContext}))
+    const preview=await send(route+'/context?run_id='+run+'&reader_task=navigation')
+    assert.equal(preview.status,200,await preview.clone().text())
+    const context=await preview.json() as {context_digest:string}
+    assert.ok(!('navigation_coverage' in context))
+    const profile=await (await send(route)).json() as {disclosure_digest:string}
+    const request={run_id:run,model_id:'llama',reader_task:'navigation',context_digest:context.context_digest,disclosure_digest:profile.disclosure_digest,consent:true}
+    const created=await send(route+'/reviews','POST',request)
+    assert.equal(created.status,201,await created.clone().text())
+    const review=await created.json() as {id:string;findings:unknown[];navigation_coverage:typeof coverage}
+    assert.deepEqual(review.navigation_coverage,coverage)
+    assert.deepEqual(review.findings,[])
+    for(const response of [await send(route+'/reviews','POST',request),await send(route+'/history/'+review.id)]) {
+      assert.equal(response.status,200)
+      assert.deepEqual((await response.json() as typeof review).navigation_coverage,coverage)
+    }
+    assert.equal(calls,1)
+    const history=await (await send(route+'/history')).json() as {data:{id:string}[]}
+    const listed=history.data.find(row=>row.id===review.id)
+    assert.ok(listed && !('navigation_coverage' in listed))
+    await sql(env.DB,'UPDATE hosted_review SET expires_at=? WHERE id=?',Date.now()-1,review.id).run()
+    await retention(env)
+    assert.deepEqual(await sql(env.DB,'SELECT navigation_assessed,navigation_total FROM hosted_review WHERE id=?',review.id).first(),
+      {navigation_assessed:null,navigation_total:null})
+    assert.equal((await send(route+'/history/'+review.id)).status,404)
+  } finally {
+    env.AI=previousAI
+    env.HOSTED_AI_ENABLED=previousEnabled
+    await env.DB.batch([
+      sql(env.DB,'UPDATE repository SET source_sha=?,policy_digest=? WHERE id=?',original.source_sha,original.policy_digest,repo),
+      sql(env.DB,'DELETE FROM usage_reservation WHERE workspace_id=? AND run_id=?',workspace,run),
+      sql(env.DB,'DELETE FROM run WHERE id=?',run),
+    ])
+    await env.ARTIFACTS.delete(artifactKey)
   }
 })

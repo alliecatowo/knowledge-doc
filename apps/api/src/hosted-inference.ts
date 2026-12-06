@@ -1,3 +1,4 @@
+import type { NavigationCoverage } from './hosted-navigation'
 import { initialDisposition, receiptDispositions, type ReviewDisposition } from './review-dispositions'
 import { allowPolicy, hostedEnabled as enabled, repositoryReviewDefaults, updateReviewDefaults, verifyReviewDefaults } from './review-defaults'
 import { page, slicePage } from './pagination'
@@ -12,7 +13,7 @@ import {
   hostedModels,
   presentFinding,
   readerTasks,
-  runHostedModel,
+  runHostedReview,
   type ReaderTask,
   type HostedFinding,
   type HostedModel,
@@ -69,6 +70,8 @@ const conflict = () =>
 type Provider = 'cloudflare' | NativeModel['id']
 type ModelId = NativeModel['id'] | HostedModel['id']
 type Receipt = {
+  navigation_assessed: number | null
+  navigation_total: number | null
   dispositions_json?: string
   provider: Provider
   cost_micro_usd: number
@@ -85,6 +88,7 @@ type Receipt = {
   disclosure_digest: string
 }
 export type HostedReview = {
+  navigation_coverage?: NavigationCoverage
   provider: Provider
   billing_mode: 'included' | 'byok'
   cost_micro_usd: number
@@ -98,9 +102,13 @@ export type HostedReview = {
   units: number
   findings: (ReturnType<typeof presentFinding> & {disposition: ReviewDisposition})[]
 }
-function presentReviewFinding(finding: HostedFinding, disposition: ReviewDisposition = initialDisposition) {
-  const result = presentFinding(finding)
-  return {...result, disposition, can_prepare_patch: result.can_prepare_patch && disposition.status === 'open'}
+function presentReviewFindings(findings: HostedFinding[], decisions: Record<string, ReviewDisposition> = {}): HostedReview['findings'] {
+  return findings.flatMap(finding => {
+    const result = presentFinding(finding)
+    if (!result) return []
+    const disposition = Object.hasOwn(decisions, finding.id) ? decisions[finding.id] : initialDisposition
+    return [{...result, disposition, can_prepare_patch: result.can_prepare_patch && disposition.status === 'open'}]
+  })
 }
 function reviewFields(row: Receipt): HostedReview {
   if (row.provider === 'cloudflare' && ['failed','uncertain'].includes(row.state))
@@ -108,6 +116,7 @@ function reviewFields(row: Receipt): HostedReview {
   if (row.state !== 'completed' || !row.findings_json) throw conflict()
   const decisions = JSON.parse(row.dispositions_json ?? '{}') as Record<string,ReviewDisposition>
   return {
+    ...(row.navigation_assessed != null && row.navigation_total != null ? {navigation_coverage:{assessed:row.navigation_assessed,total:row.navigation_total}} : {}),
     provider: row.provider,
     cost_micro_usd: row.cost_micro_usd,
     billing_mode: row.provider === 'cloudflare' ? 'included' : 'byok',
@@ -119,7 +128,7 @@ function reviewFields(row: Receipt): HostedReview {
     status: 'completed',
     created_at: row.created_at,
     units: row.provider === 'cloudflare' ? 1 : 0,
-    findings: (JSON.parse(row.findings_json) as HostedFinding[]).map(f => presentReviewFinding(f, Object.hasOwn(decisions, f.id) ? decisions[f.id] : initialDisposition)),
+    findings: presentReviewFindings(JSON.parse(row.findings_json), decisions),
   }
 }
 export type ReviewPosition = {created_at:string; id:string}
@@ -230,11 +239,15 @@ async function preview(env: Bindings, r: Repository, runId: string, task: Reader
       context,
     ]),
   )
+  const graph = context.graph ?? []
+  const limitations = task === 'navigation' && !graph.some(edge => edge.relation === 'links')
+    ? [...context.limitations, 'No link between two guide passages could be verified in this selection.']
+    : context.limitations
   return {
     run,
     policy: artifact.policy,
-    data: { reader_task: task, run_id: run.id, head_sha: head, context_digest, excerpts: context.excerpts, limitations: context.limitations },
-    graph: indexed ? context.graph : undefined,
+    data: { reader_task: task, run_id: run.id, head_sha: head, context_digest, excerpts: context.excerpts, limitations },
+    graph,
   }
 }
 async function prior(
@@ -467,16 +480,17 @@ async function performReview(
       requireEnabled(env)
       return ''
     }
+    let coverage: NavigationCoverage | undefined
     let findings: HostedFinding[],
       cost = 0
     if (native) {
       const result = await nativeGeneration(native, data.excerpts, data.reader_task, recheck, () => {
         dispatched = true
-      })
+      }, graph)
       findings = result.findings
       cost = result.cost
     } else {
-      const cache = graph ? {
+      const cache = b.index_repository === true ? {
         bucket: env.ARTIFACTS,
         key: run.artifact_key! + '.index',
         expires: run.expires_at!,
@@ -485,10 +499,12 @@ async function performReview(
           data.head_sha, r.policy_digest, disclosureDigest, data.excerpts, graph,
         ])),
       } : undefined
-      findings = await runHostedModel(env.AI!, hosted!, data.excerpts, data.reader_task, async () => {
+      const result = await runHostedReview(env.AI!, hosted!, data.excerpts, data.reader_task, async () => {
         await recheck()
         dispatched = true
-      }, graph, cache, async () => { await recheck() })
+      }, {graph, index: cache ? {cache, authorize: async () => { await recheck() }} : undefined})
+      findings = result.findings
+      coverage = result.navigation_coverage
     }
     // Native providers may already have incurred an actual charge. Included units pay
     // for a retained result, so their settlement belongs in the same transaction.
@@ -496,13 +512,15 @@ async function performReview(
     const results = await env.DB.batch([
       sql(
         env.DB,
-        `UPDATE hosted_review SET state='completed',cost_micro_usd=?,findings_json=?,finding_count=? WHERE id=? AND state='dispatched'
+        `UPDATE hosted_review SET state='completed',cost_micro_usd=?,findings_json=?,finding_count=?,navigation_assessed=?,navigation_total=? WHERE id=? AND state='dispatched'
         AND expires_at>? AND EXISTS(SELECT 1 FROM repository WHERE id=? AND workspace_id=? AND generation=? AND source_sha=? AND policy_digest=? AND state IN ('active','preview'))
         AND EXISTS(SELECT 1 FROM usage_reservation u WHERE u.workspace_id=hosted_review.workspace_id
           AND u.effect_id=hosted_review.id AND u.status=? AND u.billing_kind=?)`,
         cost,
         JSON.stringify(findings),
         findings.length,
+        coverage?.assessed ?? null,
+        coverage?.total ?? null,
         reviewId,
         Date.now(),
         r.id,
@@ -536,7 +554,8 @@ async function performReview(
         status: 'completed',
         created_at: time,
         units: native ? 0 : 1,
-        findings: findings.map(f => presentReviewFinding(f)),
+        findings: presentReviewFindings(findings),
+        ...(coverage ? {navigation_coverage:coverage} : {}),
       } satisfies HostedReview,
       status: 201 as const,
     }
@@ -868,7 +887,9 @@ export function registerHostedInference(app: Hono<Service>) {
     const { size, offset } = page(c)
     const current = Date.now()
     // History may span revisions. Keep source text behind the current head and policy check.
-    const rows = await sql(c.env.DB, `SELECT h.id,h.head_sha,h.reader_task,h.created_at,h.state,
+    const rows = await sql(c.env.DB, `SELECT id,head_sha,reader_task,created_at,state,finding_count,scheduled,readable,
+      CASE WHEN readable THEN findings_json END AS current_findings FROM (
+      SELECT h.id,h.head_sha,h.reader_task,h.created_at,h.state,h.findings_json,
       h.finding_count,
       h.scheduled_ai_grant IS NOT NULL AS scheduled,
       (h.head_sha=live.source_sha AND h.policy_digest=live.policy_digest AND h.state='completed' AND h.findings_json IS NOT NULL
@@ -876,12 +897,14 @@ export function registerHostedInference(app: Hono<Service>) {
       FROM hosted_review h JOIN run r ON (r.workspace_id,r.repository_id,r.id)=(h.workspace_id,h.repository_id,h.run_id)
       JOIN repository live ON (live.workspace_id,live.id,live.generation)=(h.workspace_id,h.repository_id,h.generation)
       WHERE h.workspace_id=? AND h.repository_id=? AND h.generation=? AND r.generation=h.generation
-        AND h.created_at>? AND live.state NOT IN ('revoked','deleting')
-      ORDER BY h.created_at DESC,h.id DESC LIMIT ? OFFSET ?`,
+        AND h.created_at>? AND live.state NOT IN ('revoked','deleting'))
+      ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?`,
       current, current, repo.workspace_id, repo.id, repo.generation,
       reviewHistoryCutoff(current), size + 1, offset,
-    ).all<{id:string;head_sha:string;reader_task:ReaderTask;created_at:string;state:string;finding_count:number|null;scheduled:number;readable:number}>()
-    return c.json(slicePage(rows.results.map(row => ({...row, scheduled:!!row.scheduled, readable:!!row.readable})), size, offset))
+    ).all<{id:string;head_sha:string;reader_task:ReaderTask;created_at:string;state:string;finding_count:number|null;scheduled:number;readable:number;current_findings:string|null}>()
+    return c.json(slicePage(rows.results.map(({current_findings, ...row}) => ({...row,
+      finding_count: current_findings === null ? row.finding_count : presentReviewFindings(JSON.parse(current_findings)).length,
+      scheduled:!!row.scheduled, readable:!!row.readable})), size, offset))
   })
   app.get(route + '/history/:reviewId', async (c) => {
     const repo = await requireRepo(c)

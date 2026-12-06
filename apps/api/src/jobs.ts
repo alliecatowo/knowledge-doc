@@ -182,7 +182,7 @@ export async function retention(env: Bindings) {
     sql(env.DB, `UPDATE hosted_review SET finding_count=coalesce(finding_count, CASE
       WHEN state='completed' AND json_valid(findings_json) THEN CASE WHEN json_type(findings_json)='array'
       AND json_array_length(findings_json) BETWEEN 0 AND 3 THEN json_array_length(findings_json) END END),
-      findings_json=NULL WHERE expires_at<=? AND findings_json IS NOT NULL`, current),
+      findings_json=NULL,navigation_assessed=NULL,navigation_total=NULL WHERE expires_at<=? AND findings_json IS NOT NULL`, current),
     sql(env.DB, `DELETE FROM hosted_review WHERE created_at<=? AND NOT EXISTS (
       SELECT 1 FROM scheduled_review_grant g WHERE (g.id,g.workspace_id,g.repository_id)=
         (hosted_review.scheduled_ai_grant,hosted_review.workspace_id,hosted_review.repository_id) AND g.active=1 AND g.expires_at>?)`, historyCutoff, current),

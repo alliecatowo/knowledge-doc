@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {defaultPolicy, documentPage, documentationSources, inScope, policyDiagnostics} from '../src/index.ts'
 
-test('standalone VitePress pages preserve line anchors and resolve clean URLs, root links and wiki references from committed paths', () => {
+test('standalone VitePress pages preserve line anchors and resolve clean URLs, root links from committed paths', () => {
   const text=['---','title: Out of the outline','---','# Start here {#start}','## A setting','## A setting',
     '[Install](/guide/setup.html#tooling)', '[Next](./next/)', '[Gone](gone.md)', '[[Other page]]','',
     '```md','# Not a heading','[Fake](fake.md)','```','', '[Chat](https://example.invalid)','`[[Unlinked]]`'].join('\n')
@@ -11,7 +11,7 @@ test('standalone VitePress pages preserve line anchors and resolve clean URLs, r
   assert.equal(page.title,'Start here')
   assert.deepEqual(page.headings.map(h=>[h.anchor,h.line]),[['start',4],['a-setting',5],['a-setting-1',6]])
   assert.deepEqual(page.links.map(l=>[l.status,l.path,l.anchor]),[
-    ['page','docs/guide/setup.md','tooling'],['page','docs/next/index.md',null],['missing',null,null],['page','docs/Other-page.md',null],['external',null,null],
+    ['page','docs/guide/setup.md','tooling'],['page','docs/next/index.md',null],['missing',null,null],['external',null,null],
   ])
   assert.ok(inScope('Home.md',defaultPolicy.docs))
   assert.ok(inScope('Getting-Started.md',defaultPolicy.docs))

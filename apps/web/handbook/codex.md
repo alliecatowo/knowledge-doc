@@ -6,7 +6,7 @@ The Knowledge Doc CLI starts a dedicated local Codex app server and connects it 
 
 Use Node 24.12 or later and [OpenAI Codex CLI](https://learn.chatgpt.com/docs/cli) version `0.163.0` on macOS or Linux.
 
-Download the standalone Node CLI archive and its matching checksum from [Knowledge Doc preview 6](https://github.com/alliecatowo/knowledge-doc/releases/tag/v0.1.0-preview.6). Verify the checksum, extract the archive, and point `KNOWLEDGE_DOC_CLI` at its executable.
+Download the standalone Node CLI archive and its matching checksum from [Knowledge Doc preview 7](https://github.com/alliecatowo/knowledge-doc/releases/tag/v0.1.0-preview.7). Verify the checksum, extract the archive, and point `KNOWLEDGE_DOC_CLI` at its executable.
 
 In ChatGPT security settings, enable device code login. Managed ChatGPT workspaces may require an administrator to enable it. [OpenAI device code instructions](https://learn.chatgpt.com/docs/auth#login-on-headless-devices).
 
@@ -22,7 +22,7 @@ Open the address shown by the CLI and enter the one-time code in your browser. A
 
 ## Review a guide
 
-Guide review is available in preview 6. You can also [run the CLI from a source checkout](https://github.com/alliecatowo/knowledge-doc/blob/main/docs/local-tools.md#run-from-a-source-checkout).
+You can use the downloaded CLI or [run it from a source checkout](https://github.com/alliecatowo/knowledge-doc/blob/main/docs/local-tools.md#run-from-a-source-checkout).
 
 Commit this policy on the trusted base before reviewing a guide. The CLI defaults to `HEAD` and reads policy from the merge base or first parent. The selected commit must still permit the same profile and guide paths. Omit `credential_ref` or set it to `local-codex`. This profile permits one turn and cannot enforce a dollar ceiling.
 

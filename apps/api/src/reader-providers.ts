@@ -1,3 +1,4 @@
+import type { EvidenceEdge } from './editor-retrieval'
 import type { Hono } from 'hono'
 import { requireRepo } from './access'
 import { hostedPrompt, parseHostedOutput, type Excerpt, type ReaderTask } from './hosted-model'
@@ -255,8 +256,9 @@ export async function nativeGeneration(
   task: ReaderTask,
   recheck: () => Promise<string>,
   dispatched: () => void,
+  graph?: EvidenceEdge[],
 ) {
-  const { system, prompt } = hostedPrompt(excerpts, task)
+  const { system, prompt } = hostedPrompt(excerpts, task, graph)
   const anthropic = { model: m.model, system, messages: [{ role: 'user', content: prompt }] }
   const gemini = {
     systemInstruction: { parts: [{ text: system }] },

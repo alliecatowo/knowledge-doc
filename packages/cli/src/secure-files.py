@@ -11,10 +11,14 @@ import stat
 import subprocess
 import sys
 
-def parent(root_fd, path):
+def path_parts(path):
     parts = path.split("/")
     if any(p in ("", ".", "..") or p.lower() == ".git" or "\\" in p for p in parts):
         raise ValueError("unsafe_path")
+    return parts
+
+def parent(root_fd, path):
+    parts = path_parts(path)
     folder = os.dup(root_fd)
     try:
         for part in parts[:-1]:
@@ -25,6 +29,32 @@ def parent(root_fd, path):
     except BaseException:
         os.close(folder)
         raise
+
+def file_kind(root, path):
+    """Return the first opaque component, or the type of an accessible leaf."""
+    parts = path_parts(path)
+    folder = os.dup(root)
+    try:
+        for index, part in enumerate(parts):
+            prefix = "/".join(parts[:index + 1])
+            try:
+                if index == len(parts) - 1:
+                    info = os.stat(part, dir_fd=folder, follow_symlinks=False)
+                    return True if stat.S_ISREG(info.st_mode) else prefix
+                child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=folder)
+            except FileNotFoundError:
+                return None
+            except OSError:
+                return prefix
+            os.close(folder)
+            folder = child
+    finally:
+        os.close(folder)
+
+def inventory(root, request):
+    # The result is position-aligned. An opaque path can itself be named "regular",
+    # so use true for a regular file, null for missing, and a path for opaque.
+    return [file_kind(root, path) for path in request["paths"]]
 
 def read(folder, name, maximum):
     fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
@@ -38,7 +68,7 @@ def read(folder, name, maximum):
         return data, st
 
 def batch(root, request):
-    files, skipped, deleted = [], [], []
+    files, skipped, deleted, opaque = [], [], [], []
     remaining = request["maxTotal"]
     for path in request["paths"]:
         folder = None
@@ -52,12 +82,17 @@ def batch(root, request):
             remaining -= len(data)
         except FileNotFoundError:
             deleted.append(path)
-        except (OSError, ValueError):
+        except OSError:
+            skipped.append(path)
+            prefix = file_kind(root, path)
+            if isinstance(prefix, str):
+                opaque.append(prefix)
+        except ValueError:
             skipped.append(path)
         finally:
             if folder is not None:
                 os.close(folder)
-    return {"files": files, "skipped": skipped, "deleted": deleted}
+    return {"files": files, "skipped": skipped, "deleted": deleted, "opaque": opaque}
 
 def apply(root, request):
     folder, name = parent(root, request["path"])
@@ -179,7 +214,7 @@ def main():
     req = json.load(sys.stdin)
     root = os.open(req["root"], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        dispatch = {"read": batch, "apply": apply_at_head, "export_site": export_site}
+        dispatch = {"inventory": inventory, "read": batch, "apply": apply_at_head, "export_site": export_site}
         print(json.dumps(dispatch[req["op"]](root, req)))
     finally:
         os.close(root)
