@@ -907,6 +907,13 @@ test('repository overview opens its latest readable review', async ({page}) => {
 
 test('repository settings persist the project provider for the next review', async ({page}) => {
   const {submissions} = await reviewAccount(page)
+  let cap = 0
+  await page.route('**/budget',route=>{
+    if(route.request().method()==='PATCH') cap=route.request().postDataJSON().limit_micro_usd
+    return route.fulfill({json:{limit_micro_usd:cap,reserved_micro_usd:0,settled_micro_usd:0,revision:0}})
+  })
+  await page.route('**/usage',route=>route.fulfill({json:{period_start:'2026-12-01',period_end:'2027-01-01',
+    active_repositories:1,analysis_units_used:0,provider_cost_micro_usd:0}}))
   await page.goto(reviewsUrl)
   await page.getByRole('navigation', {name:'Repository sections'}).getByRole('link', {name:'Settings'}).click()
   await page.getByRole('link', {name:'AI and scheduling'}).click()
@@ -920,6 +927,13 @@ test('repository settings persist the project provider for the next review', asy
   await page.getByRole('navigation', {name:'Repository sections'}).getByRole('link', {name:'Reviews'}).click()
   await page.getByRole('link', {name:'New review'}).click()
   await expect(page.getByText('Up to $0.01 on your OpenAI project')).toBeVisible()
+  await expect(page.getByRole('button',{name:'Send passages and run review'})).toBeDisabled()
+  await page.getByRole('link',{name:'Adjust workspace spending cap'}).click()
+  await expect(page).toHaveURL(/&view=usage$/)
+  await page.getByLabel('New hard spending cap (USD)').fill('1')
+  await page.getByRole('button',{name:'Save cap'}).click()
+  await expect(page.getByText('Budget limit updated.')).toBeVisible()
+  await page.goBack()
   expect(submissions).toHaveLength(0)
   await page.getByRole('button', {name:'Send passages and run review'}).click()
   await expect(page).toHaveURL(/&review=review-1$/)

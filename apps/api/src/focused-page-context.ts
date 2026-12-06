@@ -24,7 +24,9 @@ function visibleLines(text:string, kind:Excerpt['kind']) {
       return null
     }
     if (kind === 'documentation' && (comment || line.includes('<!--'))) {
-      for (const match of line.matchAll(/<!--|-->/g)) comment = match[0] === '<!--'
+      // HTML accepts both --> and --!>. Drop the entire boundary line to
+      // preserve exact quotations and keep an unclosed comment masked to EOF.
+      for (const match of line.matchAll(/<!--|--!?>/g)) comment = match[0] === '<!--'
       return null
     }
     return suspicious(line) || containsControl(line,true) || line.length > 240 ? null : line

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { chmodSync, createReadStream, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, createReadStream, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { DatabaseSync, backup } from 'node:sqlite'
 import { parseArgs } from 'node:util'
@@ -27,6 +27,54 @@ const knownTables = new Set((
   'd1_migrations _cf_KV _cf_METADATA sqlite_sequence sqlite_stat1 sqlite_stat4'
 ).split(' '))
 
+const triggerName = 'erase_review_page_with_findings'
+const migrationCutoff = '0028_review_page_scope.sql'
+const triggerDigest = 'a370929632295480a083aa286b9da26327cb385a5a8e1dfb556a294e41c76a32'
+let reviewedObjects
+
+function recoverySchema() {
+  if (reviewedObjects) return reviewedObjects
+  const reference = new DatabaseSync(':memory:')
+  const indexes = new Set()
+  try {
+    // Include historical index definitions for supported older backups. New migrations
+    // need an explicit recovery review before they can add executable schema objects.
+    const directory = new URL('../apps/api/migrations/', import.meta.url)
+    const migrations = readdirSync(directory).filter(name => name.endsWith('.sql') && name <= migrationCutoff).sort()
+    for (const name of migrations) {
+      reference.exec(readFileSync(new URL(name, directory), 'utf8'))
+      for (const row of reference.prepare("SELECT name,tbl_name,sql FROM sqlite_schema WHERE type='index' AND sql IS NOT NULL").all())
+        indexes.add(JSON.stringify([row.name,row.tbl_name,row.sql]))
+    }
+    const trigger = reference.prepare("SELECT sql FROM sqlite_schema WHERE type='trigger' AND name=? AND tbl_name='hosted_review'").get(triggerName)?.sql
+    if (!trigger || sha(trigger) !== triggerDigest) throw Error('The reviewed page retention migration has changed.')
+    reviewedObjects = {indexes, trigger}
+    return reviewedObjects
+  } finally { reference.close() }
+}
+
+function checkSchema(db) {
+  const {indexes, trigger} = recoverySchema()
+  const objects = db.prepare('SELECT type,name,tbl_name,sql FROM sqlite_schema').all()
+  let hasTrigger = false
+  for (const row of objects) {
+    if (row.type==='table' && knownTables.has(row.name) && !/^CREATE VIRTUAL TABLE\b/i.test(row.sql)) continue
+    if (row.type==='index' && knownTables.has(row.tbl_name)) {
+      const prefix = 'sqlite_autoindex_'+row.tbl_name+'_'
+      if (row.sql===null && row.name.startsWith(prefix) && /^[1-9]\d*$/.test(row.name.slice(prefix.length))) continue
+      if (indexes.has(JSON.stringify([row.name,row.tbl_name,row.sql]))) continue
+    }
+    if (row.type==='trigger' && row.name===triggerName && row.tbl_name==='hosted_review' && row.sql===trigger) {
+      hasTrigger = true
+      continue
+    }
+    throw Error('Unreviewed database objects require a recovery schema review.')
+  }
+  const columns = db.prepare("SELECT name FROM pragma_table_info('hosted_review') WHERE name IN ('page_path','page_patch_allowed')").all()
+  if (columns.length === 1 || (hasTrigger && columns.length !== 2)) throw Error('Incomplete page retention data requires a recovery schema review.')
+  return columns.length === 2 && !hasTrigger
+}
+
 async function fileDigest(file) {
   const hash = createHash('sha256')
   for await (const chunk of createReadStream(file)) hash.update(chunk)
@@ -49,11 +97,6 @@ function required(value, label) {
 function readDatabase(file) {
   const db = new DatabaseSync(required(file, 'a local SQLite file'), { readOnly: true })
   db.exec('PRAGMA trusted_schema=OFF; PRAGMA query_only=ON')
-  const schema = db.prepare("SELECT type,name FROM sqlite_schema WHERE type IN ('table','view','trigger')").all()
-  if (schema.some((item) => item.type !== 'table' || !knownTables.has(item.name))) {
-    db.close()
-    throw Error('Unreviewed database objects require a recovery schema review.')
-  }
   return db
 }
 
@@ -64,6 +107,7 @@ export function capture({ source, manifest, environment, through }) {
   const db = readDatabase(source)
   try {
     db.exec('BEGIN')
+    checkSchema(db)
     const rows = {}
     for (const [name, query] of Object.entries(authority)) rows[name] = db.prepare(query).all()
     const registry = { version: 1, environment, through, capturedAt: new Date().toISOString(), rows }
@@ -111,6 +155,9 @@ function applyRegistry(db, registry) {
   const rows = registry.rows
   db.exec('PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA secure_delete=ON; BEGIN IMMEDIATE')
   try {
+    // Validate the actual copy inside the write transaction before any cleanup can
+    // fire a trigger. Some exports omit triggers even when the columns are present.
+    if (checkSchema(db)) db.exec(recoverySchema().trigger)
     // Drop optional state on restore, including saved provider and indexing preferences.
     for (const table of ['marketplace_delivery', 'marketplace_account', 'repository_review_defaults', 'hosted_finding_disposition']) {
       if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?").get(table))

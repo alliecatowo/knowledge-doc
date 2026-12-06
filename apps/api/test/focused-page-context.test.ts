@@ -86,6 +86,28 @@ test('explicit, eligible repository-file links can supply source evidence withou
   assert.ok(result.graph?.some(e=>e.relation==='documents'))
 })
 
+test('comment boundaries preserve line numbers and mask unfinished comments through the end of the guide',async()=>{
+  const lines=[
+    'Review the first repository before continuing.',
+    'A note for editors <!-- hidden inline comment',
+    'This hidden passage belongs to an internal draft.',
+    '--!>', '',
+    'Read the next approved collection of guides.', '',
+    '<!-- hidden block', 'This hidden draft uses the ordinary comment ending.', '-->', '',
+    'Continue the normal onboarding review.', '',
+    'Another editor note <!-- hidden --> <!-- hidden continuation',
+    'This hidden conclusion has no comment terminator.',
+  ]
+  for (const indexed of [false,true]) {
+    const t=transport({overrideText:lines.join('\n')})
+    const ctx=await focusedPageContext({} as Bindings,repository(head,await policyDigest(policy)),safe,policy,source,indexed,t.git)
+    for (const expected of [0,5,11]) {
+      assert.ok(ctx.excerpts.some(row=>row.excerpt.split('\n')[expected+1-row.line]===lines[expected]))
+    }
+    assert.doesNotMatch(JSON.stringify(ctx),/hidden|<!--|--!?>/)
+  }
+})
+
 test('eligibility, immutable object identities and policy budgets are enforced before reading extra sources',async()=>{
   const run=(t:ReturnType<typeof transport>,p=policy,path=source,r=safe)=>policyDigest(p).then(hash=>
     focusedPageContext({} as Bindings,repository(head,hash),r,p,path,false,t.git))

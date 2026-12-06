@@ -13,8 +13,8 @@ type Task = Model<'HostedReview'>['reader_task']
 type PageScope = {page_path:string; page_revision:string}
 type Native = Model<'ReaderProviderList'>['providers'][number]
 
-function ReviewPreview({base, state, scope, currentPageLink, task, setTask, defaults, native, repository, historyLink, settingsLink, onAssess, pending, reloadSettings}: {
-  scope?: PageScope; currentPageLink: string; task: Task; setTask: (task: Task) => void
+function ReviewPreview({base, state, scope, currentPageLink, usageLink, task, setTask, defaults, native, repository, historyLink, settingsLink, onAssess, pending, reloadSettings}: {
+  scope?: PageScope; usageLink?:string; currentPageLink: string; task: Task; setTask: (task: Task) => void
   base: string; state: State; defaults: Defaults; native?: Native; repository: string; historyLink: string; settingsLink: string; onAssess: () => void; pending: boolean; reloadSettings: () => void
 }) {
   const action = useAction()
@@ -88,7 +88,7 @@ function ReviewPreview({base, state, scope, currentPageLink, task, setTask, defa
           navigate(historyLink + '&review=' + encodeURIComponent(result.id))
         })}>{action.pending ? 'Reviewing passages…' : 'Send passages and run review'}</Button><span>{cost}</span></div>
         {budget.error && <Fault error={budget.error} retry={budget.refresh}/>}
-        {budgetLow && <p className="notice">The remaining workspace spending cap is below the maximum charge for this review. <Link href={settingsLink}>Review settings</Link></p>}
+        {budgetLow && <p className="notice">The remaining workspace spending cap is below the maximum charge for this review. {usageLink ? <Link href={usageLink}>Adjust workspace spending cap</Link> : 'Ask a workspace owner or administrator to adjust the cap.'}</p>}
         {!native && !allowed && <p className="notice">{defaults.reason || 'The workspace has too few credits for this review.'} <Link href={settingsLink}>Review settings</Link></p>}
         {action.feedback}
         {needsAssessment && <Button variant="outline" disabled={pending} onClick={onAssess}>{pending ? 'Gathering passages…' : 'Gather fresh passages'}</Button>}
@@ -100,8 +100,8 @@ function ReviewPreview({base, state, scope, currentPageLink, task, setTask, defa
   </div>
 }
 
-export function NewReview({base, repository, historyLink, settingsLink, mapLink, recent, canStart, onAssess, pending}: {
-  base: string; repository: string; historyLink: string; settingsLink: string; mapLink:string; recent?: string; canStart: boolean; onAssess: () => void; pending: boolean
+export function NewReview({base, repository, historyLink, settingsLink, mapLink, usageLink, recent, canStart, onAssess, pending}: {
+  base: string; repository: string; historyLink: string; settingsLink: string; mapLink:string; usageLink?:string; recent?: string; canStart: boolean; onAssess: () => void; pending: boolean
 }) {
   const state = useResource<State>(canStart ? base + '/inference/hosted' : null)
   const defaults = useResource<Defaults>(canStart ? base + '/inference/hosted/defaults' : null)
@@ -136,7 +136,7 @@ export function NewReview({base, repository, historyLink, settingsLink, mapLink,
         <Button disabled={pending} onClick={onAssess}>{pending ? 'Gathering passages…' : 'Gather passages'}</Button></div> :
       !defaults.data.available || (isNative && !native?.credential) ?
         <p className="notice">{defaults.data.reason || 'The saved model needs a provider connection.'} <Link href={settingsLink}>Open review settings</Link></p> :
-      <ReviewPreview scope={scope} currentPageLink={choosePage} key={[scope?.page_path,scope?.page_revision,state.data.assessment_run_id, id, defaults.data.revision, native?.credential?.revision, reload].join('/')} base={base} state={state.data} defaults={defaults.data}
+      <ReviewPreview usageLink={usageLink} scope={scope} currentPageLink={choosePage} key={[scope?.page_path,scope?.page_revision,state.data.assessment_run_id, id, defaults.data.revision, native?.credential?.revision, reload].join('/')} base={base} state={state.data} defaults={defaults.data}
         task={task} setTask={setTask} native={native} repository={repository} historyLink={historyLink} settingsLink={settingsLink} onAssess={onAssess} pending={pending} reloadSettings={reloadSettings}/>}
   </section>
 }

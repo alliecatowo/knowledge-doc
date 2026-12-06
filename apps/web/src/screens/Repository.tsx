@@ -380,6 +380,7 @@ export function Repository({
         ? 'Eligible windows follow ' + schedule.cron + ' in ' + schedule.timezone + ', with at least ' + minimumHours + ' hours between scheduled assessments.'
         : 'The default schedule checks each Monday at 09:00 UTC.'
   const reviewable = repo.status === 'active' || repo.status === 'preview'
+  const usageLink = '/workspace?workspace=' + enc(workspace.id) + '&view=usage'
   const canStartReview = admin && reviewable
   const mapFocus = route.searchParams.get('review_focus')
   const focusQuery = mapFocus ? '&review_focus=' + enc(mapFocus) : ''
@@ -504,13 +505,13 @@ export function Repository({
       {newReview && !reviewable && <section className="review-page"><h2>New review</h2>
         <p>Reviews are unavailable while this repository is {human(repo.status)}.</p>
         <Link className="text-link" href={href('ai')}>View review history</Link></section>}
-      {newReview && reviewable && <NewReview base={base} repository={repo.full_name} historyLink={href('ai')} settingsLink={href('review-settings')} mapLink={href('map')}
+      {newReview && reviewable && <NewReview base={base} repository={repo.full_name} historyLink={href('ai')} settingsLink={href('review-settings')} mapLink={href('map')} usageLink={['owner','admin'].includes(workspace.role) ? usageLink : undefined}
         canStart={canStartReview} pending={!!pending || act.pending} onAssess={() => void act.execute(() => check(true))}
         recent={runs.data?.data.find(run => run.mode === 'check' && ['succeeded', 'incomplete'].includes(run.status))?.id}/>}
       {tab === 'ai' && !newReview && <HostedAIReview base={base} repository={repo.full_name} historyLink={href('ai')}
         proposalsLink={href('proposals')} canMaintain={writable && (reviewable || repo.status === 'paused')} canPrepare={writable && reviewable} canStart={canStartReview}/>}
       {tab === 'review-settings' && (admin ? <ReviewSettings base={base} owner={workspace.role === 'owner'} policyLink={href('policy')}
-        usageLink={'/workspace?workspace=' + enc(workspace.id) + '&view=usage'}/> : <p>Repository administrators can manage review settings.</p>)}
+        usageLink={usageLink}/> : <p>Repository administrators can manage review settings.</p>)}
       {tab === 'findings' && <FindingsInbox key={base + '/' + inboxVersion} path={base + '/inbox'} repository repoLink={(_, t) => href(t)}/>}
       {tab === 'proposals' && <div className="panel">{proposalList}</div>}
       {tab === 'map' && <DocumentationMap base={base} repository={repo.full_name} tabLink={href('map') + focusQuery}
