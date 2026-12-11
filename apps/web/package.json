@@ -19,7 +19,7 @@
     "@radix-ui/react-slot": "1.5.1",
     "@radix-ui/react-tabs": "1.2.2",
     "class-variance-authority": "0.7.1",
-    "lucide-react": "1.87.0",
+    "lucide-react": "1.88.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "tslib": "2.9.1"
