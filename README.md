@@ -1,6 +1,8 @@
 # Knowledge Doc
 
 [![CI](https://github.com/alliecatowo/knowledge-doc/actions/workflows/ci.yml/badge.svg)](https://github.com/alliecatowo/knowledge-doc/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/alliecatowo/knowledge-doc?include_prereleases)](https://github.com/alliecatowo/knowledge-doc/releases)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 Knowledge Doc maintains documentation on GitHub. Its AI editor reads guides alongside related pages and source code, finds instructions that disagree, and proposes a correction with the evidence attached. A versioned repository policy sets the schedule and which pages the app can edit. Maintainers review changes in pull requests.
 
@@ -86,3 +88,7 @@ Install the Playwright Chromium binary before the first browser test using `mise
 | `actions`, `fixtures` | CI integration and reproducible synthetic examples |
 
 [Hosted workflows](docs/hosted-workflows.md) · [Deployment and self-hosting](docs/operations.md) · [Stripe setup and release controls](docs/billing.md) · [Data handling](https://knowledge-doc.alliecatowo.workers.dev/data-handling.html) · [Security reporting](SECURITY.md) · [Apache-2.0 license](LICENSE)
+
+## License
+
+Licensed under the [Apache License, Version 2.0](LICENSE). See [NOTICE](NOTICE) for attribution.
