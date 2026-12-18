@@ -42,7 +42,7 @@ const target = `WITH target AS (
 export function registerReviewDispositions(app: Hono<Service>) {
   app.put(rr + '/inference/reviews/:reviewId/findings/:findingId/disposition', async c => {
     const repo = await requireRepo(c, 'maintain')
-    const body = await c.req.json().catch(() => null)
+    const body = await c.req.json<any>().catch(() => null)
     if (!body || Object.keys(body).length !== 1 || !['open','dismissed'].includes(body.status))
       throw invalid('Choose open or dismissed for this finding.')
     const match = /^(?:"(0|[1-9]\d*)"|(0|[1-9]\d*))$/.exec(c.req.header('If-Match') ?? '')

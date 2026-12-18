@@ -20,7 +20,7 @@
     "@lezer/python": "1.1.21",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
-    "graphql": "16.15.0",
+    "graphql": "17.1.0",
     "yaml": "2.9.1"
   }
 }

@@ -110,7 +110,7 @@ export function registerReaderCredentials(app: Hono<Service>) {
   app.put(root + '/:provider/credential', async (c) => {
     const r = await requireRepo(c, 'admin'),
       m = nativeModel(c.req.param('provider')),
-      b = await c.req.json().catch(() => null)
+      b = await c.req.json<any>().catch(() => null)
     requireNative(c.env)
     if (
       !c.env.APP_ORIGIN?.startsWith('https://') ||

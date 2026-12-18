@@ -308,7 +308,7 @@ export function registerInference(app: Hono<Service>) {
     const k = await getCredential(c, m.workspace_id, c.req.param('credentialId')!)
     revision(c, k.revision)
     if (k.state === 'revoked') throw stale()
-    const b = await c.req.json().catch(() => null)
+    const b = await c.req.json<any>().catch(() => null)
     if (!b || b.commercial_data_policy_attested !== true)
       throw invalid('Attest the replacement commercial project settings.')
     if (new URL(c.req.url).origin !== c.env.APP_ORIGIN || !c.env.APP_ORIGIN.startsWith('https://'))
@@ -498,7 +498,7 @@ export function registerInference(app: Hono<Service>) {
   })
   app.post(rr + '/inference/reviews', async (c) => {
     const r = await requireRepo(c, 'admin'),
-      b = await c.req.json().catch(() => null)
+      b = await c.req.json<any>().catch(() => null)
     if (!b || typeof b.run_id !== 'string' || typeof b.finding_id !== 'string')
       throw invalid('Select an existing assessment and finding.')
     await requireEnabled(c.env)
