@@ -68,7 +68,7 @@ export async function body(
   c: Ctx,
   name: keyof typeof contract.components.schemas,
 ) {
-  const data = await c.req.json().catch(() => {
+  const data = await c.req.json<any>().catch(() => {
     throw invalid("Supply a JSON request matching the API contract.");
   });
   if (!valid(contract.components.schemas[name] as Schema, data))

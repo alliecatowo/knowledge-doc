@@ -324,7 +324,7 @@ export function registerBilling(app: Hono<Service>, connect = gateway) {
     if (c.env.CHECKOUT_ENABLED !== 'true') throw disabled()
     const { stripe, catalog } = connect(c.env)
     const requestKey = key(c)
-    const body = await c.req.json().catch(() => null)
+    const body = await c.req.json<any>().catch(() => null)
     if (!body || !isPaidPlan(body.plan_id) || body.interval !== 'monthly' || Object.keys(body).length !== 2)
       throw new Fault(422, 'INVALID_CONFIG', 'Choose an available monthly subscription.')
     const plan: PaidPlan = body.plan_id

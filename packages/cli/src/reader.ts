@@ -140,7 +140,7 @@ function reserve(root: string, id: string) {
     throw new Error("private_editor_state_outside_repository_required");
   try { writeFileSync(join(directory, id), "", {flag: "wx", mode: 0o600}); }
   catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("editor_review_already_attempted_for_snapshot");
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("editor_review_already_attempted_for_snapshot", {cause: error});
     throw error;
   }
 }

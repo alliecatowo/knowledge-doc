@@ -316,7 +316,7 @@ async function requireReviewableRepo(c: Ctx) {
 async function review(c: Ctx, native?: NativeModel) {
   const r = await requireReviewableRepo(c),
     request = key(c),
-    body = await c.req.json().catch(() => null)
+    body = await c.req.json<any>().catch(() => null)
   const response = await performReview(c.env, r, c.get('actor').id, request, body, native)
   return c.json(response.review, response.status)
 }
@@ -722,7 +722,7 @@ function registerSchedule(app: Hono<Service>) {
       old = await loadScheduleGrant(c.env, r)
     requireEnabled(c.env)
     revision(c, old?.revision ?? 0)
-    const b = await c.req.json().catch(() => null),
+    const b = await c.req.json<any>().catch(() => null),
       disclosure = await scheduleDigest(r)
     const model = hostedModels.find((m) => m.id === b?.model_id),
       expires = Date.parse(b?.expires_at)

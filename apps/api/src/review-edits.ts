@@ -51,7 +51,7 @@ export function registerReviewEdits(app:Hono<Service>) {
     if (!reviewId || !finding) throw denied();
     if (!["active","preview"].includes(repo.state)) throw new Fault(409,"CONFLICT","Resume the repository before preparing a patch.");
     key(c);
-    const b=await c.req.json().catch(()=>null);
+    const b=await c.req.json<any>().catch(()=>null);
     if(!b || Object.keys(b).length!==2 || typeof b.run_id!=="string" || !/^[0-9a-f]{40}$/.test(b.expected_head_sha??""))throw stale();
     const run=await findRun(c.env,repo,b.run_id),artifact=await getArtifact(c.env,run);
     if(artifact.report.head_sha!==b.expected_head_sha)throw stale();

@@ -340,7 +340,7 @@ export function registerWorkspaces(app: Hono<Service>) {
   });
   app.post(ws + "/repos", async (c) => {
     const m = await requireMember(c, ["owner", "admin"]),
-      b = await c.req.json(),
+      b = await c.req.json<any>(),
       iid = installId(b.github_installation_id),
       gid = installId(b.github_repo_id);
     const binding = await sql(

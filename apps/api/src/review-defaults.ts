@@ -94,7 +94,7 @@ export async function repositoryReviewDefaults(env: Bindings, r: Repository, pol
 export async function updateReviewDefaults(c: Ctx, r: Repository, policy: Policy | null, plan: string) {
   const current = await repositoryReviewDefaults(c.env, r, policy, plan)
   revision(c, current.revision)
-  const body = await c.req.json().catch(() => null)
+  const body = await c.req.json<any>().catch(() => null)
   if (!body || Object.keys(body).length !== 2 || typeof body.index_repository !== 'boolean')
     throw invalid('Choose a review model and repository indexing preference.')
   const chosen = current.options.find(o => o.model_id === body.model_id)
