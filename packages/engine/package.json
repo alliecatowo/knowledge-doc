@@ -17,7 +17,7 @@
     "@lezer/common": "1.5.7",
     "@lezer/javascript": "1.5.7",
     "@lezer/markdown": "1.8.3",
-    "@lezer/python": "1.1.21",
+    "@lezer/python": "1.1.22",
     "ajv": "8.20.0",
     "ajv-formats": "3.0.1",
     "graphql": "17.1.0",
