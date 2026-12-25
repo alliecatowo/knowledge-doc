@@ -16,7 +16,7 @@
     "agents": "0.35.0",
     "ai": "7.1.1",
     "better-auth": "1.7.29",
-    "cron-parser": "5.10.7",
+    "cron-parser": "5.11.0",
     "diff": "9.0.0",
     "drizzle-orm": "0.45.4",
     "hono": "5.0.0"
